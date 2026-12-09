@@ -57,11 +57,11 @@
                     <input type="text" id="deliveryAddress" placeholder="Calle y altura (ej. Av. Colón 2500)" autocomplete="street-address">
                     <button type="button" class="carta-ship-btn" id="cartaCalcShipBtn" onclick="quoteCartaShipping()">📍 Calcular</button>
                 </div>
-                <input type="text" id="deliveryFloor" placeholder="Piso / Depto (opcional)" maxlength="80" style="margin-top:6px;">
+                <input type="text" id="deliveryFloor" placeholder="Piso / Depto" maxlength="80" style="margin-top:6px;">
                 <div id="cartaShippingQuoteBox" class="carta-ship-box"></div>
             <?php else: ?>
                 <input type="text" id="deliveryAddress" placeholder="Dirección de entrega" autocomplete="street-address">
-                <input type="text" id="deliveryFloor" placeholder="Piso / Depto (opcional)" maxlength="80" style="margin-top:6px;">
+                <input type="text" id="deliveryFloor" placeholder="Piso / Depto" maxlength="80" style="margin-top:6px;">
             <?php endif; ?>
         </div>
     </div>
@@ -72,15 +72,19 @@
             <option value="Efectivo">Efectivo</option>
             <option value="Débito">Débito</option>
             <option value="Crédito">Crédito</option>
+            <option value="Mercado Pago">Mercado Pago</option>
         </select>
         <div class="credit-warning" id="creditWarning">
             Pago con crédito tiene un recargo del 10%.
+        </div>
+        <div class="credit-warning" id="mpWarning">
+            Pago con Mercado Pago tiene un recargo del 10%.
         </div>
         <div class="transfer-warning" id="transferWarning">
             Alias: <b><?php echo htmlspecialchars($transfer_alias ?? 'RRBBPIZZA', ENT_QUOTES, 'UTF-8'); ?></b> <br>Nombre: <?php echo htmlspecialchars($transfer_holder ?? 'Ezequiel Urquidi', ENT_QUOTES, 'UTF-8'); ?>.
         </div>
         <div class="delivery-payment-notice" id="deliveryPaymentNotice" style="display:none; margin-top:8px; font-size:0.9em; color:#b45309;">
-            Para envíos a domicilio el pago debe ser por <strong>Transferencia</strong> o <strong>Efectivo</strong>.
+            Para envíos a domicilio el pago debe ser por <strong>Transferencia</strong>, <strong>Efectivo</strong> o <strong>Mercado Pago</strong>.
         </div>
         <div class="shipping-cost-notice" id="shippingCostNotice" style="display:none; margin-top:8px; font-size:0.9em; color:#b45309;">
             <?php if ($__carta_dyn_ship): ?>
@@ -116,7 +120,7 @@
 
 <script>
 (function () {
-    var ENVIO_ALLOWED = ['Transferencia', 'Efectivo'];
+    var ENVIO_ALLOWED = ['Transferencia', 'Efectivo', 'Mercado Pago'];
 
     window.applyEnvioPaymentRestriction = function() {
         var select = document.getElementById('paymentMethod');

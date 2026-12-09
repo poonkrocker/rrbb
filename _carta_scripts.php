@@ -367,21 +367,10 @@
             cartItems.appendChild(cartItem);
         });
 
+        const mpWarning = document.getElementById('mpWarning');
         if (creditWarning) creditWarning.classList.remove('active');
+        if (mpWarning) mpWarning.classList.remove('active');
         if (transferWarning) transferWarning.classList.remove('active');
-
-        const pm = normalizePay(paymentMethod);
-        if (pm === 'transferencia' && transferWarning) {
-            transferWarning.classList.add('active');
-        } else if (pm === 'credito' && creditWarning) {
-            creditWarning.classList.add('active');
-            const surcharge = Number((total * 0.10).toFixed(2));
-            const surchargeRow = document.createElement('div');
-            surchargeRow.className = 'cart-item cart-surcharge';
-            surchargeRow.innerHTML = `<span class="cart-item-name">Recargo Tarjeta Crédito (10%)</span><span class="cart-item-price">$${fmtArs(surcharge)}</span>`;
-            cartItems.appendChild(surchargeRow);
-            total += surcharge;
-        }
 
         if (
             deliveryType === 'envio'
@@ -397,6 +386,27 @@
             shipRow.innerHTML = `<span class="cart-item-name">🛵 Envío a domicilio (${kmTxt} km)</span><span class="cart-item-price">${shipCost > 0 ? '$' + fmtArs(shipCost) : 'Gratis'}</span>`;
             cartItems.appendChild(shipRow);
             total += shipCost;
+        }
+
+        const pm = normalizePay(paymentMethod);
+        if (pm === 'transferencia' && transferWarning) {
+            transferWarning.classList.add('active');
+        } else if (pm === 'credito') {
+            if (creditWarning) creditWarning.classList.add('active');
+            const surcharge = Number((total * 0.10).toFixed(2));
+            const surchargeRow = document.createElement('div');
+            surchargeRow.className = 'cart-item cart-surcharge';
+            surchargeRow.innerHTML = `<span class="cart-item-name">Recargo Tarjeta Crédito (10%)</span><span class="cart-item-price">$${fmtArs(surcharge)}</span>`;
+            cartItems.appendChild(surchargeRow);
+            total += surcharge;
+        } else if (pm === 'mercado pago') {
+            if (mpWarning) mpWarning.classList.add('active');
+            const surcharge = Number((total * 0.10).toFixed(2));
+            const surchargeRow = document.createElement('div');
+            surchargeRow.className = 'cart-item cart-surcharge';
+            surchargeRow.innerHTML = `<span class="cart-item-name">Recargo Mercado Pago (10%)</span><span class="cart-item-price">$${fmtArs(surcharge)}</span>`;
+            cartItems.appendChild(surchargeRow);
+            total += surcharge;
         }
 
         cartCount.textContent = itemCount;
@@ -805,14 +815,6 @@
             gaItems.push({ item_id: String(item.id || item.name), item_name: item.name, price: unitPrice, quantity: qty });
         });
 
-        const pm = normalizePay(paymentMethod);
-        if (pm === 'credito') {
-            const surcharge = Number((total * 0.10).toFixed(2));
-            total += surcharge;
-            message += `- Recargo TC x1: $${fmtArs(surcharge)}\n`;
-            pizzalogItems.push({ name: 'Recargo Tarjeta Crédito (10%)', qty: 1, price: surcharge });
-        }
-
         if (hasDynamicShip) {
             total += shipCost;
             const shipLabel = `Envío a domicilio (${shipKmTxt} km)`;
@@ -823,6 +825,19 @@
                 pizzalogItems.push({ name: shipLabel, qty: 1, price: shipCost });
                 gaItems.push({ item_id: 'ENVIO', item_name: shipLabel, price: shipCost, quantity: 1 });
             }
+        }
+
+        const pm = normalizePay(paymentMethod);
+        if (pm === 'credito') {
+            const surcharge = Number((total * 0.10).toFixed(2));
+            total += surcharge;
+            message += `- Recargo TC x1: $${fmtArs(surcharge)}\n`;
+            pizzalogItems.push({ name: 'Recargo Tarjeta Crédito (10%)', qty: 1, price: surcharge });
+        } else if (pm === 'mercado pago') {
+            const surcharge = Number((total * 0.10).toFixed(2));
+            total += surcharge;
+            message += `- Recargo Mercado Pago (10%) x1: $${fmtArs(surcharge)}\n`;
+            pizzalogItems.push({ name: 'Recargo Mercado Pago (10%)', qty: 1, price: surcharge });
         }
 
         if (pm === 'transferencia') {

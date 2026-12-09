@@ -7,13 +7,19 @@ RewriteEngine On
 # --- Bloquear acceso a directorios .git ---
 RewriteRule (^|/)\.git(/|$) - [F,L]
 
-# --- Forzar HTTPS (dominios principales) ---
+# --- Unificar www -> sin www y forzar HTTPS (dominios principales) ---
+RewriteCond %{REQUEST_URI} !^/.well-known/acme-challenge/
+RewriteCond %{HTTP_HOST} ^www\.(arrabbiata|lafamosa)\.com\.ar$ [NC]
+RewriteRule ^(.*)$ https://%1.com.ar/$1 [R=301,L,QSA]
+
 RewriteCond %{HTTPS} off
 RewriteCond %{HTTP:CDN-LOOP} !cloudflare
 RewriteCond %{REQUEST_URI} !^/.well-known/acme-challenge/
-RewriteCond %{HTTP_HOST} ^(www\.)?lafamosa\.com\.ar [OR]
-RewriteCond %{HTTP_HOST} ^(www\.)?arrabbiata\.com\.ar
+RewriteCond %{HTTP_HOST} ^(arrabbiata|lafamosa)\.com\.ar$ [NC]
 RewriteRule (.*) https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L,QSA]
+
+# --- Sitemap XML dinámico ---
+RewriteRule ^sitemap\.xml$ sitemap.php [L,QSA]
 
 # --- Unificar carta.php legado hacia /carta/ ---
 RewriteRule ^carta\.php$ /carta/ [R=301,L,QSA]
@@ -39,11 +45,14 @@ RewriteRule .* - [F,L]
   Require all denied
 </Files>
 
-# --- Cabeceras de seguridad ---
+# --- Cabeceras de seguridad y control de indexación ---
 <IfModule mod_headers.c>
   Header always set X-Content-Type-Options "nosniff"
   Header always set X-Frame-Options "SAMEORIGIN"
   Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  <FilesMatch "^(editor|login|logout|panel|panel_concurso|tienda_checkout|tienda_gracias|tienda_webhook|shipping_quote|reviews_proxy|track)\.php$|^(bib|csv|dni|rena|tools)\.html$">
+    Header set X-Robots-Tag "noindex, nofollow"
+  </FilesMatch>
 </IfModule>
 
 # --- Caché estática para fuentes e imágenes ---

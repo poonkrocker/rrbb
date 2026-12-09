@@ -7,6 +7,17 @@ RewriteEngine On
 # Bloquear acceso a .git si existiera en el servidor
 RewriteRule (^|/)\.git(/|$) - [F,L]
 
+# Unificar www -> sin www y forzar HTTPS en subdominio carta
+RewriteCond %{REQUEST_URI} !^/.well-known/acme-challenge/
+RewriteCond %{HTTP_HOST} ^www\.carta\.arrabbiata\.com\.ar$ [NC]
+RewriteRule ^(.*)$ https://carta.arrabbiata.com.ar/$1 [R=301,L,QSA]
+
+RewriteCond %{HTTPS} off
+RewriteCond %{HTTP:CDN-LOOP} !cloudflare
+RewriteCond %{REQUEST_URI} !^/.well-known/acme-challenge/
+RewriteCond %{HTTP_HOST} ^carta\.arrabbiata\.com\.ar$ [NC]
+RewriteRule (.*) https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L,QSA]
+
 # Bloquear archivos internos, diagnósticos y copias viejas
 <FilesMatch "(\.(log|sql|bak|env|md|zip)$|^db_connect\.php$|^diag.*\.php$|^test\.php$|\-old\.(php|css|html)$|^index_old\.php$)">
   Require all denied
@@ -16,6 +27,9 @@ RewriteRule (^|/)\.git(/|$) - [F,L]
   Header always set X-Content-Type-Options "nosniff"
   Header always set X-Frame-Options "SAMEORIGIN"
   Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  <FilesMatch "^(track|shipping_quote)\.php$">
+    Header set X-Robots-Tag "noindex, nofollow"
+  </FilesMatch>
 </IfModule>
 
 <IfModule mod_expires.c>

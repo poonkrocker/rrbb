@@ -10,6 +10,7 @@ session_start();
 require_once __DIR__ . '/db_connect.php';
 require_once __DIR__ . '/_mp_store_helpers.php';
 require_once __DIR__ . '/_shipping_helpers.php';
+require_once __DIR__ . '/_seo_helpers.php';
 
 define('UPLOAD_DIR', $_SERVER['DOCUMENT_ROOT'] . '/Uploads/');
 define('UPLOAD_URL', '/Uploads/');
@@ -34,7 +35,7 @@ function verifyCsrf(): void {
     }
 }
 
-// ── Ajustes del sitio (site_settings): transferencia + trackers ─────────────
+// ── Ajustes del sitio (site_settings): transferencia + trackers + SEO ───────
 function ensureSiteSettings(PDO $pdo): void {
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS site_settings (
@@ -51,6 +52,28 @@ function ensureSiteSettings(PDO $pdo): void {
     $seed->execute(['ga4_id',              '']);
     $seed->execute(['store_shipping_cost', '0']);
 }
+function touchSeoLastmod(PDO $pdo): void {
+    try {
+        $today = date('Y-m-d');
+        $st = $pdo->prepare("
+            INSERT INTO site_settings (setting_key, setting_value) VALUES ('seo_last_modified', ?)
+            ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = CURRENT_TIMESTAMP
+        ");
+        $st->execute([$today]);
+    } catch (Throwable $e) {}
+}
+function ensureMenuSeoColumns(PDO $pdo): bool {
+    try {
+        $col = $pdo->query("SHOW COLUMNS FROM menu_items LIKE 'image_alt'")->fetch(PDO::FETCH_ASSOC);
+        if (!$col) {
+            $pdo->exec("ALTER TABLE menu_items ADD COLUMN image_alt VARCHAR(220) NULL DEFAULT NULL AFTER image_url");
+        }
+        return true;
+    } catch (Throwable $e) {
+        error_log('menu_items.image_alt migration: ' . $e->getMessage());
+        return false;
+    }
+}
 function getSetting(PDO $pdo, string $key, string $default = ''): string {
     try {
         $st = $pdo->prepare("SELECT setting_value FROM site_settings WHERE setting_key = ?");
@@ -62,6 +85,7 @@ function getSetting(PDO $pdo, string $key, string $default = ''): string {
     }
 }
 try { ensureSiteSettings($pdo); } catch (Throwable $e) { error_log('site_settings bootstrap: ' . $e->getMessage()); }
+$has_image_alt_col = ensureMenuSeoColumns($pdo);
 
 // ── Limpieza automática de variantes y subproductos huérfanos en la BD ──────
 try {
@@ -136,6 +160,7 @@ function isDeployableRepoFile(string $filename): bool {
     if ($filename[0] === '.') return false;
 
     $lower = strtolower($filename);
+    if ($lower === 'robots.txt') return true;
     $never = [
         'readme.md',
         'config.php',
@@ -444,8 +469,8 @@ function consolidateLegacyMidnightHours(PDO $pdo): void {
 }
 try { consolidateLegacyMidnightHours($pdo); } catch (Throwable $e) { error_log('consolidateLegacyMidnightHours: ' . $e->getMessage()); }
 
-// ── Upload seguro de imágenes con procesamiento a 800×800 WebP ──────────────
-function uploadImageSecure(array $file, string $target_dir): string {
+// ── Upload seguro de imágenes con nombre SEO en WebP (800×800 + miniatura móvil 400×400) ──
+function uploadImageSecure(array $file, string $target_dir, string $product_name = ''): string {
     $allowed_mime = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 
     if ($file['error'] !== UPLOAD_ERR_OK) {
@@ -459,9 +484,13 @@ function uploadImageSecure(array $file, string $target_dir): string {
         throw new Exception("Tipo de archivo no permitido. Solo se aceptan imágenes (JPG, PNG, WEBP, GIF).");
     }
 
-    $save_dir   = defined('UPLOAD_DIR') ? UPLOAD_DIR : $target_dir;
-    $pub_dir    = defined('UPLOAD_URL') ? UPLOAD_URL : $target_dir;
-    $image_name = uniqid('img_', true) . '.webp';
+    $save_dir  = defined('UPLOAD_DIR') ? UPLOAD_DIR : $target_dir;
+    $pub_dir   = defined('UPLOAD_URL') ? UPLOAD_URL : $target_dir;
+    $slug      = substr(rrbbSlugify($product_name, 'producto'), 0, 52);
+    $shortHash = substr(bin2hex(random_bytes(3)), 0, 6);
+    $base_name = $slug . '-arrabbiata-' . $shortHash;
+    $image_name = $base_name . '.webp';
+    $thumb_name = $base_name . '-400.webp';
 
     if (!file_exists($save_dir)) {
         mkdir($save_dir, 0755, true);
@@ -497,8 +526,23 @@ function uploadImageSecure(array $file, string $target_dir): string {
     imagecopyresampled($dst, $src, $offset_x, $offset_y, 0, 0, $scaled_w, $scaled_h, $orig_w, $orig_h);
 
     $dest = $save_dir . $image_name;
-    if (!imagewebp($dst, $dest, 80)) {
+    if (!imagewebp($dst, $dest, 82)) {
+        imagedestroy($src);
+        imagedestroy($dst);
         throw new Exception("Error al guardar la imagen procesada en el servidor.");
+    }
+
+    // Generar miniatura 400×400 para srcset móvil (ahorra ~65% de peso en celulares)
+    $thumb_size = 400;
+    $thumb_dst  = imagecreatetruecolor($thumb_size, $thumb_size);
+    if ($thumb_dst) {
+        imagealphablending($thumb_dst, false);
+        imagesavealpha($thumb_dst, true);
+        $thumb_tr = imagecolorallocatealpha($thumb_dst, 0, 0, 0, 127);
+        imagefill($thumb_dst, 0, 0, $thumb_tr);
+        imagecopyresampled($thumb_dst, $dst, 0, 0, 0, 0, $thumb_size, $thumb_size, $out_size, $out_size);
+        @imagewebp($thumb_dst, $save_dir . $thumb_name, 80);
+        imagedestroy($thumb_dst);
     }
 
     imagedestroy($src);
@@ -507,7 +551,7 @@ function uploadImageSecure(array $file, string $target_dir): string {
     return $pub_dir . $image_name;
 }
 
-function uploadImageFromBase64(string $base64data, string $target_dir): string {
+function uploadImageFromBase64(string $base64data, string $target_dir, string $product_name = ''): string {
     if (!preg_match('/^data:(image\/(?:jpeg|png|webp|gif));base64,(.+)$/s', $base64data, $m)) {
         throw new Exception("Formato de imagen recortada inválido.");
     }
@@ -526,7 +570,7 @@ function uploadImageFromBase64(string $base64data, string $target_dir): string {
     file_put_contents($tmp, $raw);
     try {
         $fake_file = ['error' => UPLOAD_ERR_OK, 'tmp_name' => $tmp];
-        return uploadImageSecure($fake_file, $target_dir);
+        return uploadImageSecure($fake_file, $target_dir, $product_name);
     } finally {
         @unlink($tmp);
     }
@@ -584,6 +628,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $price              = (float)($_POST['price'] ?? 0);
             $category_id        = (int)($_POST['category_id'] ?? 0);
             $description        = trim((string)($_POST['description'] ?? ''));
+            $image_alt_raw      = substr(trim((string)($_POST['image_alt'] ?? '')), 0, 220);
+            $image_alt          = ($image_alt_raw !== '') ? $image_alt_raw : null;
             $is_visible         = isset($_POST['is_visible']) ? 1 : 0;
             $has_vegan_option   = isset($_POST['has_vegan_option']) ? 1 : 0;
             $is_weekly_special  = isset($_POST['is_weekly_special']) ? 1 : 0;
@@ -618,7 +664,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 
             $image_url = '';
             if (!empty($_POST['cropped_image_data'])) {
-                $image_url = uploadImageFromBase64((string)$_POST['cropped_image_data'], "Uploads/");
+                $image_url = uploadImageFromBase64((string)$_POST['cropped_image_data'], "Uploads/", $name);
             } elseif (!empty($_POST['image_url'])) {
                 $candidate = filter_var((string)$_POST['image_url'], FILTER_SANITIZE_URL);
                 if (!preg_match('/^https?:\/\//i', $candidate) || !filter_var($candidate, FILTER_VALIDATE_URL)) {
@@ -626,19 +672,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 }
                 $image_url = $candidate;
             } elseif (!empty($_FILES['image']['name'])) {
-                $image_url = uploadImageSecure($_FILES['image'], "Uploads/");
+                $image_url = uploadImageSecure($_FILES['image'], "Uploads/", $name);
             }
 
-            $stmt = $pdo->prepare("
-                INSERT INTO menu_items
-                    (name, price, secondary_price, category_id, image_url, description, is_visible, has_vegan_option, requires_pizza, is_weekly_special, weekly_special_text, visible_start_time, visible_end_time, visible_days, display_order, required_selections, is_secret_menu)
-                VALUES (?, ?, NULL, ?, ?, ?, ?, ?, 0, ?, ?, NULL, NULL, ?, ?, NULL, ?)
-            ");
-            $stmt->execute([
-                $name, $price, $category_id, $image_url, $description, $is_visible,
-                $has_vegan_option, $is_weekly_special, $weekly_special_text, $visible_days,
-                $display_order, $is_secret_menu,
-            ]);
+            if ($has_image_alt_col) {
+                $stmt = $pdo->prepare("
+                    INSERT INTO menu_items
+                        (name, price, secondary_price, category_id, image_url, image_alt, description, is_visible, has_vegan_option, requires_pizza, is_weekly_special, weekly_special_text, visible_start_time, visible_end_time, visible_days, display_order, required_selections, is_secret_menu)
+                    VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, 0, ?, ?, NULL, NULL, ?, ?, NULL, ?)
+                ");
+                $stmt->execute([
+                    $name, $price, $category_id, $image_url, $image_alt, $description, $is_visible,
+                    $has_vegan_option, $is_weekly_special, $weekly_special_text, $visible_days,
+                    $display_order, $is_secret_menu,
+                ]);
+            } else {
+                $stmt = $pdo->prepare("
+                    INSERT INTO menu_items
+                        (name, price, secondary_price, category_id, image_url, description, is_visible, has_vegan_option, requires_pizza, is_weekly_special, weekly_special_text, visible_start_time, visible_end_time, visible_days, display_order, required_selections, is_secret_menu)
+                    VALUES (?, ?, NULL, ?, ?, ?, ?, ?, 0, ?, ?, NULL, NULL, ?, ?, NULL, ?)
+                ");
+                $stmt->execute([
+                    $name, $price, $category_id, $image_url, $description, $is_visible,
+                    $has_vegan_option, $is_weekly_special, $weekly_special_text, $visible_days,
+                    $display_order, $is_secret_menu,
+                ]);
+            }
 
             $item_id = (int)$pdo->lastInsertId();
 
@@ -653,6 +712,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 }
             }
 
+            touchSeoLastmod($pdo);
             $success[] = "Producto agregado correctamente.";
 
         } elseif ($action === 'delete_item') {
@@ -661,6 +721,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $pdo->prepare("DELETE FROM menu_item_subproducts WHERE parent_item_id = ? OR sub_item_id = ?")->execute([$id, $id]);
                 $pdo->prepare("DELETE FROM menu_item_variants WHERE item_id = ?")->execute([$id]);
                 $pdo->prepare("DELETE FROM menu_items WHERE id = ?")->execute([$id]);
+                touchSeoLastmod($pdo);
                 $success[] = "Producto eliminado correctamente.";
             }
 
@@ -670,6 +731,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $price              = (float)($_POST['price'] ?? 0);
             $category_id        = (int)($_POST['category_id'] ?? 0);
             $description        = trim((string)($_POST['description'] ?? ''));
+            $image_alt_raw      = substr(trim((string)($_POST['image_alt'] ?? '')), 0, 220);
+            $image_alt          = ($image_alt_raw !== '') ? $image_alt_raw : null;
             $is_visible         = isset($_POST['is_visible']) ? 1 : 0;
             $has_vegan_option   = isset($_POST['has_vegan_option']) ? 1 : 0;
             $is_weekly_special  = isset($_POST['is_weekly_special']) ? 1 : 0;
@@ -704,7 +767,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 
             $image_url = (string)($_POST['existing_image'] ?? '');
             if (!empty($_POST['cropped_image_data'])) {
-                $image_url = uploadImageFromBase64((string)$_POST['cropped_image_data'], "Uploads/");
+                $image_url = uploadImageFromBase64((string)$_POST['cropped_image_data'], "Uploads/", $name);
             } elseif (!empty($_POST['image_url'])) {
                 $candidate = filter_var((string)$_POST['image_url'], FILTER_SANITIZE_URL);
                 if (!preg_match('/^https?:\/\//i', $candidate) || !filter_var($candidate, FILTER_VALIDATE_URL)) {
@@ -712,24 +775,42 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 }
                 $image_url = $candidate;
             } elseif (!empty($_FILES['image']['name'])) {
-                $image_url = uploadImageSecure($_FILES['image'], "Uploads/");
+                $image_url = uploadImageSecure($_FILES['image'], "Uploads/", $name);
             }
 
-            $stmt = $pdo->prepare("
-                UPDATE menu_items SET
-                    name = ?, price = ?, category_id = ?, image_url = ?, description = ?,
-                    is_visible = ?, has_vegan_option = ?, requires_pizza = 0,
-                    is_weekly_special = ?, weekly_special_text = ?,
-                    visible_start_time = NULL, visible_end_time = NULL, visible_days = ?,
-                    display_order = ?, required_selections = NULL, is_secret_menu = ?
-                WHERE id = ?
-            ");
-            $stmt->execute([
-                $name, $price, $category_id, $image_url, $description,
-                $is_visible, $has_vegan_option,
-                $is_weekly_special, $weekly_special_text,
-                $visible_days, $display_order, $is_secret_menu, $id,
-            ]);
+            if ($has_image_alt_col) {
+                $stmt = $pdo->prepare("
+                    UPDATE menu_items SET
+                        name = ?, price = ?, category_id = ?, image_url = ?, image_alt = ?, description = ?,
+                        is_visible = ?, has_vegan_option = ?, requires_pizza = 0,
+                        is_weekly_special = ?, weekly_special_text = ?,
+                        visible_start_time = NULL, visible_end_time = NULL, visible_days = ?,
+                        display_order = ?, required_selections = NULL, is_secret_menu = ?
+                    WHERE id = ?
+                ");
+                $stmt->execute([
+                    $name, $price, $category_id, $image_url, $image_alt, $description,
+                    $is_visible, $has_vegan_option,
+                    $is_weekly_special, $weekly_special_text,
+                    $visible_days, $display_order, $is_secret_menu, $id,
+                ]);
+            } else {
+                $stmt = $pdo->prepare("
+                    UPDATE menu_items SET
+                        name = ?, price = ?, category_id = ?, image_url = ?, description = ?,
+                        is_visible = ?, has_vegan_option = ?, requires_pizza = 0,
+                        is_weekly_special = ?, weekly_special_text = ?,
+                        visible_start_time = NULL, visible_end_time = NULL, visible_days = ?,
+                        display_order = ?, required_selections = NULL, is_secret_menu = ?
+                    WHERE id = ?
+                ");
+                $stmt->execute([
+                    $name, $price, $category_id, $image_url, $description,
+                    $is_visible, $has_vegan_option,
+                    $is_weekly_special, $weekly_special_text,
+                    $visible_days, $display_order, $is_secret_menu, $id,
+                ]);
+            }
 
             // Limpiar cualquier subproducto legado y regenerar variantes
             $pdo->prepare("DELETE FROM menu_item_subproducts WHERE parent_item_id = ?")->execute([$id]);
@@ -745,6 +826,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 }
             }
 
+            touchSeoLastmod($pdo);
             $success[] = "Producto actualizado correctamente.";
 
         } elseif ($action === 'add_category') {
@@ -755,6 +837,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 ? (int)$_POST['category_display_order']
                 : ($maxOrd + 1);
             $pdo->prepare("INSERT INTO categories (name, display_order) VALUES (?, ?)")->execute([$name, $display_order]);
+            touchSeoLastmod($pdo);
             $success[] = "Categoría agregada correctamente.";
 
         } elseif ($action === 'add_category_ajax') {
@@ -768,6 +851,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $nextOrd = $maxOrd + 1;
             $pdo->prepare("INSERT INTO categories (name, display_order) VALUES (?, ?)")->execute([$name, $nextOrd]);
             $newId = (int)$pdo->lastInsertId();
+            touchSeoLastmod($pdo);
             echo json_encode([
                 'ok'       => true,
                 'category' => ['id' => $newId, 'name' => $name, 'display_order' => $nextOrd],
@@ -1867,6 +1951,9 @@ $days_of_week = [
                         <label>O URL externa de imagen (opcional):</label>
                         <input type="url" name="image_url" placeholder="https://...">
 
+                        <label>Texto alternativo SEO de la foto (opcional):</label>
+                        <input type="text" name="image_alt" maxlength="220" placeholder="Si lo dejás vacío se genera solo con nombre, categoría e ingredientes">
+
                         <div class="toggle-group">
                             <div class="toggle-inputs">
                                 <label>Visible en la Web:</label>
@@ -2897,6 +2984,9 @@ $days_of_week = [
 
                     <label>O URL externa de imagen:</label>
                     <input type="url" name="image_url" value="${escAttr(externalImgUrl)}" placeholder="https://...">
+
+                    <label>Texto alternativo SEO de la foto (opcional):</label>
+                    <input type="text" name="image_alt" maxlength="220" value="${escAttr(item.image_alt || '')}" placeholder="Si queda vacío se arma solo con nombre e ingredientes">
 
                     <div class="toggle-group">
                         <div class="toggle-inputs">

@@ -1,0 +1,10 @@
+User-agent: *
+Allow: /
+
+Disallow: /tienda_checkout.php
+Disallow: /tienda_gracias.php
+Disallow: /tienda_webhook.php
+Disallow: /shipping_quote.php
+Disallow: /track.php
+
+Sitemap: https://arrabbiata.com.ar/sitemap.xml

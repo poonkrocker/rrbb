@@ -161,9 +161,11 @@ img { max-width: 100%; height: auto; display: block; }
   filter: drop-shadow(0 2px 0 rgba(0,0,0,.18)) drop-shadow(2px 4px 12px rgba(0,0,0,.25));
   margin: 0 0 24px; transform: translateY(-8%);
 }
-.home-content h1 { display: none; }
+.home-content h1:not(.hero-tagline) { display: none; }
+.home-content h1.hero-tagline,
 .home-content p {
   font-family: var(--font-display);
+  font-weight: normal;
   font-size: 1.2rem; max-width: 600px; margin: 0 auto;
   padding: 10px 28px;
   background: var(--rojo);
@@ -189,6 +191,7 @@ img { max-width: 100%; height: auto; display: block; }
   transform: translate(-2px, -2px); box-shadow: 6px 6px 0 var(--azul-elec);
 }
 @media (max-width: 480px) {
+  .home-content h1.hero-tagline,
   .home-content p { font-size: 1rem; padding: 9px 18px; width: 90%; letter-spacing: .1em; }
   .hero-cta { font-size: 1.05rem; padding: 10px 22px; margin-top: 14px; }
 }
@@ -224,6 +227,11 @@ img { max-width: 100%; height: auto; display: block; }
   background-size: cover; background-position: center; background-repeat: no-repeat;
   opacity: 0; transition: opacity .6s ease;
 }
+.gallery-slide img {
+  width: 100%; height: 100%;
+  object-fit: cover; object-position: center;
+  display: block;
+}
 .gallery-slide.active { opacity: 1; }
 .nosotros-text { max-width: 800px; padding: 0 20px; text-align: center; position: relative; }
 .nosotros-text h2 {
@@ -256,9 +264,11 @@ img { max-width: 100%; height: auto; display: block; }
   box-sizing: border-box;
   box-shadow: none;
 }
-.menu-container h2 {
+.menu-container > h1,
+.menu-container > h2 {
   text-align: center;
   font-family: var(--font-display);
+  font-weight: normal;
   font-size: 3.6rem; margin: 8px 0 16px;
   color: var(--rojo);
   letter-spacing: .03em;
@@ -268,7 +278,8 @@ img { max-width: 100%; height: auto; display: block; }
   margin-left: auto; margin-right: auto;
 }
 @media (max-width: 480px) {
-  .menu-container h2 { font-size: clamp(2rem, 8vw, 2.6rem); line-height: 1.1; }
+  .menu-container > h1,
+  .menu-container > h2 { font-size: clamp(2rem, 8vw, 2.6rem); line-height: 1.1; }
 }
 
 /* ===== AVISO CERRADO / PREVENTA ===== */
@@ -334,6 +345,7 @@ img { max-width: 100%; height: auto; display: block; }
 /* ===== CATEGORIA HEADER ===== */
 .menu-category {
   font-family: var(--font-display);
+  font-weight: normal;
   font-size: 1.9rem;
   color: var(--rojo);
   text-align: center;
@@ -392,8 +404,11 @@ img { max-width: 100%; height: auto; display: block; }
   display: block;
   border: 1.5px solid rgba(204,20,20,.14);
 }
-.pizza-item h3 {
+.pizza-item h2,
+.pizza-item h3,
+.pizza-item h4 {
   font-family: var(--font-display);
+  font-weight: normal;
   font-size: 1.15rem;
   line-height: 1.2;
   color: var(--marron);
@@ -467,7 +482,9 @@ img { max-width: 100%; height: auto; display: block; }
   .menu-container { padding: 10px 8px 22px; border-width: 4px; }
   .pizza-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .pizza-item { padding: 9px; }
-  .pizza-item h3 { font-size: .98rem; }
+  .pizza-item h2,
+  .pizza-item h3,
+  .pizza-item h4 { font-size: .98rem; }
   .pizza-item .item-desc { font-size: .78rem; line-height: 1.32; margin-bottom: 6px; }
   .price-container p, .item-price { font-size: 1.22rem; }
   .extra-pill { font-size: .73rem; padding: 3px 7px; }
@@ -806,7 +823,9 @@ img { max-width: 100%; height: auto; display: block; }
   gap: 8px;
   margin-bottom: 4px;
 }
-.item-title-row h3 {
+.item-title-row h2,
+.item-title-row h3,
+.item-title-row h4 {
   margin: 0;
   flex: 1;
 }

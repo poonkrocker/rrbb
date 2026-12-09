@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+
+Disallow: /track.php
+Disallow: /shipping_quote.php
+
+Sitemap: https://arrabbiata.com.ar/sitemap.xml

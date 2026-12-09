@@ -28,16 +28,23 @@ $stock_left    = (!$has_variants && $item['secondary_price'] !== null && (float)
     ? (int)$item['secondary_price']
     : null;
 
-$imgUrl = trim((string)($item['image_url'] ?? ''));
-if ($imgUrl !== '' && !preg_match('/^https?:\/\//i', $imgUrl)) {
-    $imgUrl = 'https://arrabbiata.com.ar/' . ltrim($imgUrl, '/');
-}
+require_once __DIR__ . '/_seo_helpers.php';
+
+$__store_htag = (isset($store_item_heading_tag) && in_array($store_item_heading_tag, ['h2', 'h3', 'h4'], true))
+    ? $store_item_heading_tag
+    : 'h3';
+
+$__img_meta = rrbbBuildImageSrcset((string)($item['image_url'] ?? ''));
+$imgUrl     = $__img_meta['src'];
+$imgAlt     = rrbbBuildItemAlt($item, (string)($category['name'] ?? 'Tienda'));
+$prodAnchor = 'producto-' . rrbbSlugify((string)($item['name'] ?? ''), 'item') . '-' . (int)$item['id'];
 ?>
-<div class="pizza-item store-card <?php echo $soldout ? 'store-soldout' : ''; ?> <?php echo $has_variants ? 'has-variants' : ''; ?>"
-     data-item-id="<?php echo (int)$item['id']; ?>"
-     data-item-name="<?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?>"
-     data-item-price="<?php echo (float)$item['price']; ?>"
-     data-item-image="<?php echo htmlspecialchars($imgUrl, ENT_QUOTES, 'UTF-8'); ?>">
+<article id="<?php echo htmlspecialchars($prodAnchor, ENT_QUOTES, 'UTF-8'); ?>"
+         class="pizza-item store-card <?php echo $soldout ? 'store-soldout' : ''; ?> <?php echo $has_variants ? 'has-variants' : ''; ?>"
+         data-item-id="<?php echo (int)$item['id']; ?>"
+         data-item-name="<?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?>"
+         data-item-price="<?php echo (float)$item['price']; ?>"
+         data-item-image="<?php echo htmlspecialchars($imgUrl, ENT_QUOTES, 'UTF-8'); ?>">
 
     <div class="img-wrapper">
         <?php if ($soldout): ?>
@@ -48,12 +55,18 @@ if ($imgUrl !== '' && !preg_match('/^https?:\/\//i', $imgUrl)) {
             <span class="weekly-special-label">¡Últimas <?php echo $stock_left; ?>!</span>
         <?php endif; ?>
         <img src="<?php echo htmlspecialchars($imgUrl, ENT_QUOTES, 'UTF-8'); ?>"
-             alt="<?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?>"
+             <?php if ($__img_meta['srcset'] !== ''): ?>
+             srcset="<?php echo htmlspecialchars($__img_meta['srcset'], ENT_QUOTES, 'UTF-8'); ?>"
+             sizes="<?php echo htmlspecialchars($__img_meta['sizes'], ENT_QUOTES, 'UTF-8'); ?>"
+             <?php endif; ?>
+             alt="<?php echo htmlspecialchars($imgAlt, ENT_QUOTES, 'UTF-8'); ?>"
+             width="800"
+             height="800"
              loading="lazy"
              decoding="async">
     </div>
 
-    <h3><?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?></h3>
+    <<?php echo $__store_htag; ?>><?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?></<?php echo $__store_htag; ?>>
     <p class="item-desc"><?php echo nl2br(htmlspecialchars((string)($item['description'] ?? ''), ENT_QUOTES, 'UTF-8')); ?></p>
 
     <?php if ($has_variants):
@@ -91,4 +104,4 @@ if ($imgUrl !== '' && !preg_match('/^https?:\/\//i', $imgUrl)) {
             <?php endif; ?>
         </div>
     <?php endif; ?>
-</div>
+</article>

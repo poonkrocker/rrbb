@@ -36,37 +36,49 @@ if (!empty($item['is_weekly_special'])) {
     $badge_text = '¡Carta Secreta!';
 }
 
-// Normalizar URL de imagen para que funcione igual en arrabbiata.com.ar y carta.arrabbiata.com.ar
-$imgUrl = trim((string)($item['image_url'] ?? ''));
-if ($imgUrl !== '' && !preg_match('/^https?:\/\//i', $imgUrl)) {
-    $imgUrl = 'https://arrabbiata.com.ar/' . ltrim($imgUrl, '/');
-}
+require_once __DIR__ . '/_seo_helpers.php';
+
+$__item_htag = (isset($item_heading_tag) && in_array($item_heading_tag, ['h2', 'h3', 'h4'], true))
+    ? $item_heading_tag
+    : 'h3';
+
+$__img_meta = rrbbBuildImageSrcset((string)($item['image_url'] ?? ''));
+$imgUrl     = $__img_meta['src'];
+$imgAlt     = rrbbBuildItemAlt($item, (string)($category['name'] ?? ''));
+$itemAnchor = 'plato-' . rrbbSlugify((string)($item['name'] ?? ''), 'item') . '-' . (int)$item['id'];
 ?>
-<div class="pizza-item <?php echo !empty($item['is_secret_menu']) ? 'secret-item' : ''; ?> <?php echo $has_variants ? 'has-variants' : ''; ?>"
-     data-item-id="<?php echo (int)$item['id']; ?>"
-     data-item-name="<?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?>"
-     data-item-price="<?php echo (float)$item['price']; ?>"
-     data-has-vegan="<?php echo !empty($item['has_vegan_option']) ? 'true' : 'false'; ?>"
-     data-has-variants="<?php echo $has_variants ? 'true' : 'false'; ?>"
-     <?php if ($has_variants && $variants_use_modal): ?>
-         onclick="openVariantModal(this.dataset.itemId)"
-     <?php else: ?>
-         onclick="addCardItemToCart(this, false)"
-     <?php endif; ?>>
+<article id="<?php echo htmlspecialchars($itemAnchor, ENT_QUOTES, 'UTF-8'); ?>"
+         class="pizza-item <?php echo !empty($item['is_secret_menu']) ? 'secret-item' : ''; ?> <?php echo $has_variants ? 'has-variants' : ''; ?>"
+         data-item-id="<?php echo (int)$item['id']; ?>"
+         data-item-name="<?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?>"
+         data-item-price="<?php echo (float)$item['price']; ?>"
+         data-has-vegan="<?php echo !empty($item['has_vegan_option']) ? 'true' : 'false'; ?>"
+         data-has-variants="<?php echo $has_variants ? 'true' : 'false'; ?>"
+         <?php if ($has_variants && $variants_use_modal): ?>
+             onclick="openVariantModal(this.dataset.itemId)"
+         <?php else: ?>
+             onclick="addCardItemToCart(this, false)"
+         <?php endif; ?>>
 
     <div class="img-wrapper">
         <?php if ($badge_text !== ''): ?>
             <span class="weekly-special-label"><?php echo htmlspecialchars($badge_text, ENT_QUOTES, 'UTF-8'); ?></span>
         <?php endif; ?>
         <img src="<?php echo htmlspecialchars($imgUrl, ENT_QUOTES, 'UTF-8'); ?>"
-             alt="<?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?>"
+             <?php if ($__img_meta['srcset'] !== ''): ?>
+             srcset="<?php echo htmlspecialchars($__img_meta['srcset'], ENT_QUOTES, 'UTF-8'); ?>"
+             sizes="<?php echo htmlspecialchars($__img_meta['sizes'], ENT_QUOTES, 'UTF-8'); ?>"
+             <?php endif; ?>
+             alt="<?php echo htmlspecialchars($imgAlt, ENT_QUOTES, 'UTF-8'); ?>"
+             width="800"
+             height="800"
              loading="lazy"
              decoding="async">
     </div>
 
     <?php if ($has_variants && $variants_use_modal): ?>
         <div class="item-title-row">
-            <h3><?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?></h3>
+            <<?php echo $__item_htag; ?>><?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?></<?php echo $__item_htag; ?>>
             <?php if (!empty($item['has_vegan_option'])): ?>
                 <button type="button" class="vegan-badge-btn" onclick="event.stopPropagation(); openVariantModal(this.closest('.pizza-item').dataset.itemId, true)" title="Elegir variante en versión vegana">🌿 Vegana</button>
             <?php endif; ?>
@@ -80,7 +92,7 @@ if ($imgUrl !== '' && !preg_match('/^https?:\/\//i', $imgUrl)) {
 
     <?php elseif ($has_variants): ?>
         <div class="item-title-row">
-            <h3><?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?></h3>
+            <<?php echo $__item_htag; ?>><?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?></<?php echo $__item_htag; ?>>
             <?php if (!empty($item['has_vegan_option'])): ?>
                 <button type="button" class="vegan-badge-btn" onclick="event.stopPropagation(); addCardItemToCart(this.closest('.pizza-item'), true)" title="Pedir en versión vegana">🌿 Vegana</button>
             <?php endif; ?>
@@ -132,7 +144,7 @@ if ($imgUrl !== '' && !preg_match('/^https?:\/\//i', $imgUrl)) {
     <?php else: ?>
         <?php if ($show_extras): ?>
             <div class="item-title-row">
-                <h3><?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?></h3>
+                <<?php echo $__item_htag; ?>><?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?></<?php echo $__item_htag; ?>>
                 <?php if (!empty($item['has_vegan_option'])): ?>
                     <button type="button" class="vegan-badge-btn" onclick="event.stopPropagation(); addCardItemToCart(this.closest('.pizza-item'), true)" title="Pedir en versión vegana">🌿 Vegana</button>
                 <?php endif; ?>
@@ -159,7 +171,7 @@ if ($imgUrl !== '' && !preg_match('/^https?:\/\//i', $imgUrl)) {
                 <p>$<span class="item-price" data-price="<?php echo (float)$item['price']; ?>"><?php echo fmtArs($item['price']); ?></span></p>
             </div>
         <?php else: ?>
-            <h3><?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?></h3>
+            <<?php echo $__item_htag; ?>><?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?></<?php echo $__item_htag; ?>>
             <p class="item-desc"><?php echo nl2br(htmlspecialchars((string)($item['description'] ?? ''), ENT_QUOTES, 'UTF-8')); ?></p>
             <div class="added-toast">✓ Agregada</div>
             <div class="price-container">
@@ -170,4 +182,4 @@ if ($imgUrl !== '' && !preg_match('/^https?:\/\//i', $imgUrl)) {
             </div>
         <?php endif; ?>
     <?php endif; ?>
-</div>
+</article>

@@ -108,6 +108,7 @@ $track_endpoint   = $__in_tienda_dir ? 'track.php' : 'carta/track.php';
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
     <title><?php echo htmlspecialchars($title, ENT_QUOTES, 'UTF-8'); ?> - Arrabbiata</title>
     <link rel="icon" type="image/png" href="favicon.png"/>
 <?php require __DIR__ . '/_analytics.php'; ?>

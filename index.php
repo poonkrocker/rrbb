@@ -2,168 +2,67 @@
 session_start();
 require_once __DIR__ . '/db_connect.php';
 require_once __DIR__ . '/_carta_data.php';
+require_once __DIR__ . '/_seo_helpers.php';
 
 // ===========================================================
-// Construcción del Schema.org (JSON-LD) - DINÁMICO
+// Construcción del Schema.org (JSON-LD) — DINÁMICO Y COMPLETO
 // ===========================================================
 $opening_hours_schema = buildOpeningHoursSchema($all_hours);
-
-$schema_menu_sections = [];
-try {
-    foreach ($categories as $category) {
-        if (!empty($secret_category_ids[(int)$category['id']])) continue;
-
-        $stmt = $pdo->prepare("
-            SELECT mi.*
-            FROM menu_items mi
-            WHERE mi.category_id = ?
-              AND mi.is_visible = 1
-              AND (mi.is_secret_menu IS NULL OR mi.is_secret_menu = 0)
-            ORDER BY mi.display_order
-        ");
-        $stmt->execute([$category['id']]);
-        $cat_items = $stmt->fetchAll(PDO::FETCH_ASSOC);
-        if (count($cat_items) === 0) continue;
-
-        $menu_items_schema = [];
-        foreach ($cat_items as $mi) {
-            $item_schema = [
-                '@type' => 'MenuItem',
-                'name'  => (string)$mi['name'],
-            ];
-            if (!empty($mi['description'])) {
-                $desc = strip_tags($mi['description']);
-                $desc = preg_replace('/\s+/', ' ', $desc);
-                $item_schema['description'] = trim($desc);
-            }
-            if (!empty($mi['image_url'])) {
-                $item_schema['image'] = $mi['image_url'];
-            }
-            if (isset($mi['price']) && $mi['price'] !== null && $mi['price'] !== '') {
-                $item_schema['offers'] = [
-                    '@type'         => 'Offer',
-                    'price'         => number_format((float)$mi['price'], 2, '.', ''),
-                    'priceCurrency' => 'ARS',
-                    'availability'  => 'https://schema.org/InStock',
-                ];
-            }
-            if (!empty($mi['has_vegan_option'])) {
-                $item_schema['suitableForDiet'] = 'https://schema.org/VeganDiet';
-            }
-            $menu_items_schema[] = $item_schema;
-        }
-
-        $schema_menu_sections[] = [
-            '@type'       => 'MenuSection',
-            'name'        => (string)$category['name'],
-            'hasMenuItem' => $menu_items_schema,
-        ];
-    }
-} catch (PDOException $e) {
-    error_log("Error armando schema de menú: " . $e->getMessage());
-    $schema_menu_sections = [];
-}
-
-$restaurant_schema = [
-    '@context'            => 'https://schema.org',
-    '@type'               => 'Restaurant',
-    '@id'                 => 'https://arrabbiata.com.ar/#restaurant',
-    'name'                => 'Arrabbiata',
-    'alternateName'       => 'Pizzería Arrabbiata',
-    'description'         => 'Pizzería Arrabbiata, la mejor pizza de Alberdi. Auténticas pizzas estilo napolitano con ingredientes de la provincia, en el corazón del barrio Alberdi, Córdoba Capital.',
-    'url'                 => 'https://arrabbiata.com.ar',
-    'logo'                => 'https://arrabbiata.com.ar/Uploads/logolindo.png',
-    'image'               => [
-        'https://arrabbiata.com.ar/wp-content/uploads/2025/05/Identidad-Arrabbiata-19_page-0001-1-scaled-e1746087327655.png',
-        'https://arrabbiata.com.ar/Uploads/Img001.webp',
-        'https://arrabbiata.com.ar/Uploads/Img002.webp',
-        'https://arrabbiata.com.ar/Uploads/Img003.webp',
-        'https://arrabbiata.com.ar/Uploads/Img004.webp',
-        'https://arrabbiata.com.ar/Uploads/Img005.webp',
-    ],
-    'telephone'           => '+5493517548030',
-    'email'               => 'prontoarrabbiata@gmail.com',
-    'priceRange'          => '$$',
-    'servesCuisine'       => ['Italiana', 'Pizza Napolitana'],
-    'acceptsReservations' => 'False',
-    'paymentAccepted'     => 'Efectivo, Transferencia, Tarjeta de Débito, Tarjeta de Crédito',
-    'currenciesAccepted'  => 'ARS',
-    'address'             => [
-        '@type'           => 'PostalAddress',
-        'streetAddress'   => '27 de abril 798',
-        'addressLocality' => 'Córdoba',
-        'addressRegion'   => 'Córdoba',
-        'postalCode'      => 'X5000',
-        'addressCountry'  => 'AR',
-    ],
-    'geo'                 => [
-        '@type'     => 'GeoCoordinates',
-        'latitude'  => -31.415915,
-        'longitude' => -64.188624,
-    ],
-    'hasMap'              => 'https://maps.app.goo.gl/8QyHubKUr5CT2bC68',
-    'openingHoursSpecification' => $opening_hours_schema,
-    'sameAs'              => [
-        'https://www.instagram.com/arrabbiata.pizza',
-        'https://maps.app.goo.gl/8QyHubKUr5CT2bC68',
-    ],
-];
-
-if (!empty($schema_menu_sections)) {
-    $restaurant_schema['hasMenu'] = [
-        '@type'          => 'Menu',
-        'name'           => 'Carta Arrabbiata',
-        'inLanguage'     => 'es-AR',
-        'hasMenuSection' => $schema_menu_sections,
-    ];
-}
+$schema_menu_sections = rrbbBuildMenuSchemaSections(
+    $pdo,
+    $categories,
+    $secret_category_ids,
+    $variants_by_item ?? []
+);
+$restaurant_schema = rrbbBuildRestaurantSchema($opening_hours_schema, $schema_menu_sections);
 
 $website_schema = [
     '@context'   => 'https://schema.org',
     '@type'      => 'WebSite',
     '@id'        => 'https://arrabbiata.com.ar/#website',
-    'name'       => 'Arrabbiata',
-    'url'        => 'https://arrabbiata.com.ar',
+    'name'       => 'Pizzería Arrabbiata',
+    'url'        => 'https://arrabbiata.com.ar/',
     'inLanguage' => 'es-AR',
     'publisher'  => ['@id' => 'https://arrabbiata.com.ar/#restaurant'],
 ];
 
 $json_flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT;
 
-// ---- Datos de la TIENDA (compartido con tienda.php) ----
+// ---- Datos de la TIENDA (compartido con tienda/index.php) ----
 require __DIR__ . '/_store_data.php';
 
 $analytics_source = 'home';
 $track_endpoint   = 'carta/track.php';
 ?>
 <!DOCTYPE html>
-<html lang="es">
+<html lang="es-AR">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Arrabbiata - la mejor Pizza de Alberdi - Córdoba, Argentina</title>
-    <meta name="description" content="Pizzería Arrabbiata, la mejor pizza de Alberdi. Estilo napolitano con ingredientes locales, en 27 de abril 798, barrio Alberdi, Córdoba Capital. Pedí por WhatsApp.">
+    <title>Pizzería Arrabbiata — La mejor pizza de Alberdi, Córdoba Capital</title>
+    <meta name="description" content="Pizzería Arrabbiata, la mejor pizza de Alberdi. Estilo napolitano con ingredientes locales en 27 de Abril 798, barrio Alberdi, Córdoba Capital. Retiro y envíos a domicilio.">
     <link rel="canonical" href="https://arrabbiata.com.ar/">
 <?php require __DIR__ . '/_analytics.php'; ?>
     <!-- Open Graph -->
     <meta property="og:type" content="restaurant.restaurant">
     <meta property="og:locale" content="es_AR">
-    <meta property="og:site_name" content="Arrabbiata">
-    <meta property="og:title" content="Pizzería Arrabbiata - La mejor pizza de Alberdi, Córdoba">
-    <meta property="og:description" content="La mejor pizza de Alberdi. Estilo napolitano, ingredientes locales. 27 de abril 798, Córdoba.">
+    <meta property="og:site_name" content="Pizzería Arrabbiata">
+    <meta property="og:title" content="Pizzería Arrabbiata — La mejor pizza de Alberdi, Córdoba">
+    <meta property="og:description" content="Pizzas auténticas de inspiración napolitana con ingredientes locales de Córdoba. 27 de Abril 798, Alberdi. Pedí online con retiro o envío.">
     <meta property="og:url" content="https://arrabbiata.com.ar/">
-    <meta property="og:image" content="https://arrabbiata.com.ar/wp-content/uploads/2025/05/Identidad-Arrabbiata-19_page-0001-1-scaled-e1746087327655.png">
+    <meta property="og:image" content="https://arrabbiata.com.ar/Uploads/Img005.webp">
+    <meta property="og:image:alt" content="Pizzas artesanales estilo napolitano en Pizzería Arrabbiata, Alberdi, Córdoba">
     <!-- Twitter -->
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="Pizzería Arrabbiata - La mejor pizza de Alberdi, Córdoba">
-    <meta name="twitter:description" content="La mejor pizza de Alberdi, estilo napolitano. En Córdoba Capital.">
-    <meta name="twitter:image" content="https://arrabbiata.com.ar/wp-content/uploads/2025/05/Identidad-Arrabbiata-19_page-0001-1-scaled-e1746087327655.png">
+    <meta name="twitter:title" content="Pizzería Arrabbiata — La mejor pizza de Alberdi, Córdoba">
+    <meta name="twitter:description" content="Pizzas estilo napolitano con ingredientes locales en 27 de Abril 798, barrio Alberdi, Córdoba Capital.">
+    <meta name="twitter:image" content="https://arrabbiata.com.ar/Uploads/Img005.webp">
 
     <link rel="preload" href="rrbb.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="arrabbiata.css">
     <link rel="icon" type="image/png" href="/favicon.png"/>
 
-    <!-- Schema JSON-LD: Restaurant (dinámico desde BD) -->
+    <!-- Schema JSON-LD: Restaurant + Menu (dinámico desde BD) -->
     <script type="application/ld+json">
 <?php echo json_encode($restaurant_schema, $json_flags); ?>
     </script>
@@ -193,33 +92,43 @@ $track_endpoint   = 'carta/track.php';
 
         <!-- Home Section -->
         <section id="home" class="section active">
-            <video class="video-background" autoplay muted loop playsinline>
+            <video class="video-background" autoplay muted loop playsinline preload="metadata" poster="https://arrabbiata.com.ar/Uploads/Img005.webp">
                 <source src="https://arrabbiata.com.ar/Uploads/pizzitaloop.mp4" type="video/mp4">
                 Tu navegador no soporta videos HTML5.
             </video>
             <div class="home-content">
                 <img src="https://arrabbiata.com.ar/Uploads/logolindo.png"
-                     alt="Arrabbiata"
+                     alt="Pizzería Arrabbiata — Pizza estilo napolitano en Alberdi, Córdoba"
                      class="floating-logo"
                      fetchpriority="high">
-                <p>LA MEJOR PIZZA DE ALBERDI</p>
+                <h1 class="hero-tagline">LA MEJOR PIZZA DE ALBERDI</h1>
                 <a href="#carta" class="hero-cta">🍕 Ver la Carta y Pedir</a>
             </div>
         </section>
 
         <!-- About Section -->
-        <section id="nosotros" class="section" aria-label="La mejor pizza de Alberdi, Córdoba">
+        <section id="nosotros" class="section" aria-label="Sobre Pizzería Arrabbiata en barrio Alberdi, Córdoba">
             <div class="gallery-container">
-                <div class="gallery-slide" style="background-image: url('https://arrabbiata.com.ar/Uploads/Img005.webp');"></div>
-                <div class="gallery-slide" style="background-image: url('https://arrabbiata.com.ar/Uploads/Img003.webp');"></div>
-                <div class="gallery-slide" style="background-image: url('https://arrabbiata.com.ar/Uploads/Img002.webp');"></div>
-                <div class="gallery-slide" style="background-image: url('https://arrabbiata.com.ar/Uploads/Img001.webp');"></div>
-                <div class="gallery-slide" style="background-image: url('https://arrabbiata.com.ar/Uploads/Img004.webp');"></div>
+                <div class="gallery-slide active">
+                    <img src="https://arrabbiata.com.ar/Uploads/Img005.webp" alt="Pizza artesanal estilo napolitano recién horneada en Pizzería Arrabbiata, Alberdi, Córdoba" width="1200" height="800" loading="lazy" decoding="async">
+                </div>
+                <div class="gallery-slide">
+                    <img src="https://arrabbiata.com.ar/Uploads/Img003.webp" alt="Pizzas con ingredientes locales de la provincia de Córdoba en Arrabbiata" width="1200" height="800" loading="lazy" decoding="async">
+                </div>
+                <div class="gallery-slide">
+                    <img src="https://arrabbiata.com.ar/Uploads/Img002.webp" alt="Interior y mostrador de Pizzería Arrabbiata en 27 de Abril 798, barrio Alberdi" width="1200" height="800" loading="lazy" decoding="async">
+                </div>
+                <div class="gallery-slide">
+                    <img src="https://arrabbiata.com.ar/Uploads/Img001.webp" alt="Masa de fermentación lenta y borde aireado estilo napolitano en Arrabbiata Córdoba" width="1200" height="800" loading="lazy" decoding="async">
+                </div>
+                <div class="gallery-slide">
+                    <img src="https://arrabbiata.com.ar/Uploads/Img004.webp" alt="Especialidad semanal de pizza en Pizzería Arrabbiata, Córdoba Capital" width="1200" height="800" loading="lazy" decoding="async">
+                </div>
             </div>
 
             <div class="nosotros-text">
-                <h2>Que hacemos?</h2>
-                <p>Hacemos pizzas estilo napolitano en un sentido muy amplio del término. Nuestros castigadisimos hornitos eléctricos tuneados nos permiten hacer un estilo propio de inspiración napolitana pero de pizzas auténticas y originales. Somos obsesivos en la búsqueda de los mejores ingredientes y tratamos siempre de usar materias primas locales de la provincia de Córdoba, porque realmente creemos que es importante darle valor a las maravillas que crecen en nuestra tierra. Cada semana proponemos una nueva pizza y estamos constantemente en la búsqueda de mejorar nuestra propuesta con una profunda atención al detalle.<br /><br /></p>
+                <h2>¿Qué hacemos?</h2>
+                <p>Hacemos pizzas estilo napolitano en un sentido muy amplio del término. Nuestros castigadísimos hornitos eléctricos tuneados nos permiten hacer un estilo propio de inspiración napolitana pero de pizzas auténticas y originales. Somos obsesivos en la búsqueda de los mejores ingredientes y tratamos siempre de usar materias primas locales de la provincia de Córdoba, porque realmente creemos que es importante darle valor a las maravillas que crecen en nuestra tierra. Cada semana proponemos una nueva pizza y estamos constantemente en la búsqueda de mejorar nuestra propuesta con una profunda atención al detalle.<br /><br /></p>
             </div>
         </section>
 
@@ -235,7 +144,10 @@ $track_endpoint   = 'carta/track.php';
         <?php if (!empty($store_categories)): ?>
         <section id="tienda" class="section">
             <div class="menu-container">
-                <?php include __DIR__ . '/_store_section.php'; ?>
+                <?php
+                $store_is_standalone = false;
+                include __DIR__ . '/_store_section.php';
+                ?>
             </div>
         </section>
         <?php endif; ?>
@@ -254,10 +166,10 @@ $track_endpoint   = 'carta/track.php';
             <div class="contact-info">
                 <h2>Ubicación</h2>
                 <div class="map-container">
-                    <iframe src="https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3405.0074799324966!2d-64.197666125057!3d-31.413919996130915!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x943299025f8e592f%3A0xa204fab89226789c!2sArrabbiata%20Pizza%20C%C3%B3rdoba!5e0!3m2!1ses!2sar!4v1747767861650!5m2!1ses!2sar" width="600" height="450" style="border:0;" allowfullscreen="" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
+                    <iframe title="Ubicación de Pizzería Arrabbiata en Google Maps (27 de Abril 798, Alberdi, Córdoba)" src="https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3405.0074799324966!2d-64.197666125057!3d-31.413919996130915!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x943299025f8e592f%3A0xa204fab89226789c!2sArrabbiata%20Pizza%20C%C3%B3rdoba!5e0!3m2!1ses!2sar!4v1747767861650!5m2!1ses!2sar" width="600" height="450" style="border:0;" allowfullscreen="" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
                 </div>
                 <h3>Dirección</h3>
-                <p>27 de abril 798, barrio Alberdi, Córdoba Capital</p>
+                <p>27 de Abril 798, barrio Alberdi, Córdoba Capital</p>
 
                 <h3>Horarios</h3>
                 <?php
@@ -286,14 +198,14 @@ $track_endpoint   = 'carta/track.php';
         <div class="footer-content">
             <p>Arrabbiata - La mejor pizza de Alberdi, Córdoba</p>
             <div class="footer-social-icons">
-                <a href="https://www.instagram.com/arrabbiata.pizza" target="_blank" rel="noopener">
-                    <img src="https://arrabbiata.com.ar/ig50.png" alt="Instagram">
+                <a href="https://www.instagram.com/arrabbiata.pizza" target="_blank" rel="noopener" aria-label="Instagram de Pizzería Arrabbiata">
+                    <img src="https://arrabbiata.com.ar/ig50.png" alt="Instagram Arrabbiata" width="50" height="50" loading="lazy">
                 </a>
-                <a href="https://maps.app.goo.gl/8QyHubKUr5CT2bC68" target="_blank" rel="noopener">
-                    <img src="https://arrabbiata.com.ar/gmaps50.png" alt="Google Maps">
+                <a href="https://maps.app.goo.gl/8QyHubKUr5CT2bC68" target="_blank" rel="noopener" aria-label="Ubicación en Google Maps">
+                    <img src="https://arrabbiata.com.ar/gmaps50.png" alt="Google Maps Arrabbiata" width="50" height="50" loading="lazy">
                 </a>
-                <a href="https://wa.me/5493517548030?text=Hola%20Arrabbiata%2C%20me%20comunico%20desde%20su%20web%20para%20" target="_blank" rel="noopener">
-                    <img src="https://arrabbiata.com.ar/wp50.png" alt="Whatsapp">
+                <a href="https://wa.me/5493517548030?text=Hola%20Arrabbiata%2C%20me%20comunico%20desde%20su%20web%20para%20" target="_blank" rel="noopener" aria-label="WhatsApp de Pizzería Arrabbiata">
+                    <img src="https://arrabbiata.com.ar/wp50.png" alt="WhatsApp Arrabbiata" width="50" height="50" loading="lazy">
                 </a>
             </div>
         </div>

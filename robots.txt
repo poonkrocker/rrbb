@@ -1,0 +1,29 @@
+User-agent: *
+Allow: /
+
+Disallow: /github/
+Disallow: /editor.php
+Disallow: /login.php
+Disallow: /logout.php
+Disallow: /panel.php
+Disallow: /panel_concurso.php
+Disallow: /tienda_checkout.php
+Disallow: /tienda_gracias.php
+Disallow: /tienda_webhook.php
+Disallow: /shipping_quote.php
+Disallow: /reviews_proxy.php
+Disallow: /track.php
+Disallow: /carta/track.php
+Disallow: /carta/shipping_quote.php
+Disallow: /tienda/tienda_checkout.php
+Disallow: /tienda/tienda_gracias.php
+Disallow: /tienda/tienda_webhook.php
+Disallow: /tienda/shipping_quote.php
+Disallow: /tienda/track.php
+Disallow: /bib.html
+Disallow: /csv.html
+Disallow: /dni.html
+Disallow: /rena.html
+Disallow: /tools.html
+
+Sitemap: https://arrabbiata.com.ar/sitemap.xml

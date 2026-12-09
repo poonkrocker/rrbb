@@ -59,11 +59,11 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
                             <input type="text" id="storeAddress" placeholder="Calle y altura (ej. Av. Colón 2500)" autocomplete="street-address">
                             <button type="button" class="btn-calc-ship" id="storeCalcShipBtn" onclick="quoteStoreShipping()">📍 Calcular</button>
                         </div>
-                        <input type="text" id="storeFloor" placeholder="Piso / Depto (opcional)" maxlength="80" style="margin-top:6px;">
+                        <input type="text" id="storeFloor" placeholder="Piso / Depto" maxlength="80" style="margin-top:6px;">
                         <div id="storeShippingQuoteBox" class="shipping-quote-box"></div>
                     <?php else: ?>
                         <input type="text" id="storeAddress" placeholder="Dirección completa de entrega" autocomplete="street-address">
-                        <input type="text" id="storeFloor" placeholder="Piso / Depto (opcional)" maxlength="80" style="margin-top:6px;">
+                        <input type="text" id="storeFloor" placeholder="Piso / Depto" maxlength="80" style="margin-top:6px;">
                     <?php endif; ?>
                 </div>
                 <div id="storeShippingNotice" class="store-shipping-note">
