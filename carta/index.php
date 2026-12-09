@@ -62,7 +62,7 @@ $track_endpoint   = 'track.php';
     <meta name="twitter:image" content="https://arrabbiata.com.ar/Uploads/Img005.webp">
 
     <link rel="preload" href="rrbb.woff2" as="font" type="font/woff2" crossorigin>
-    <link rel="stylesheet" href="arrabbiata.css">
+    <link rel="stylesheet" href="arrabbiata.css?v=<?php echo (int)(@filemtime(__DIR__ . '/arrabbiata.css') ?: 2); ?>">
     <script type="application/ld+json">
 <?php echo json_encode($local_schema, $json_flags); ?>
     </script>

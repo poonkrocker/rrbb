@@ -59,7 +59,7 @@ $track_endpoint   = 'carta/track.php';
     <meta name="twitter:image" content="https://arrabbiata.com.ar/Uploads/Img005.webp">
 
     <link rel="preload" href="rrbb.woff2" as="font" type="font/woff2" crossorigin>
-    <link rel="stylesheet" href="arrabbiata.css">
+    <link rel="stylesheet" href="arrabbiata.css?v=<?php echo (int)(@filemtime(__DIR__ . '/arrabbiata.css') ?: 2); ?>">
     <link rel="icon" type="image/png" href="/favicon.png"/>
 
     <!-- Schema JSON-LD: Restaurant + Menu (dinámico desde BD) -->
