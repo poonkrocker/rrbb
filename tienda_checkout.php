@@ -15,6 +15,7 @@ declare(strict_types=1);
 session_start();
 require_once __DIR__ . '/db_connect.php';
 require_once __DIR__ . '/_mp_store_helpers.php';
+require_once __DIR__ . '/_shipping_helpers.php';
 date_default_timezone_set('America/Argentina/Cordoba');
 
 header('Content-Type: application/json; charset=utf-8');
@@ -164,26 +165,32 @@ if (empty($validated) || $total <= 0) {
     fail('No hay productos válidos para pagar.');
 }
 
-// ── Costo de envío configurado en site_settings ──────────────────────────────
-$shippingCost = 0.0;
+// ── Costo de envío: Google Maps por distancia (tabla de cadetes) o costo fijo de respaldo ──
+$shippingCost  = 0.0;
+$shippingTitle = 'Envío a domicilio';
+$shippingQuote = null;
 if ($deliveryType === 'envio') {
-    try {
-        $shipSt = $pdo->prepare("SELECT setting_value FROM site_settings WHERE setting_key = 'store_shipping_cost' LIMIT 1");
-        $shipSt->execute();
-        $shipVal = $shipSt->fetchColumn();
-        if ($shipVal !== false && is_numeric($shipVal) && (float)$shipVal > 0) {
-            $shippingCost = round((float)$shipVal, 2);
-            $validated[] = [
-                'id'          => 'ENVIO',
-                'title'       => 'Envío a domicilio',
-                'quantity'    => 1,
-                'unit_price'  => $shippingCost,
-                'currency_id' => 'ARS',
-            ];
-            $total += $shippingCost;
+    $shippingQuote = rrbbQuoteShipping($pdo, isset($config) && is_array($config) ? $config : null, $address, 'tienda');
+    if (empty($shippingQuote['ok'])) {
+        fail((string)($shippingQuote['error'] ?? 'No pudimos calcular el costo de envío para esa dirección.'));
+    }
+    $shippingCost = round((float)($shippingQuote['cost'] ?? 0), 2);
+    if (($shippingQuote['mode'] ?? '') === 'distance' && isset($shippingQuote['distance_km'])) {
+        $kmLabel       = number_format((float)$shippingQuote['distance_km'], 1, ',', '.');
+        $shippingTitle = "Envío a domicilio ({$kmLabel} km)";
+        if (!empty($shippingQuote['formatted_address'])) {
+            $address = substr($address . ' [' . $shippingQuote['formatted_address'] . ' · ' . $kmLabel . ' km]', 0, 255);
         }
-    } catch (Throwable $e) {
-        // Sin costo fijo configurado (se coordina por WhatsApp)
+    }
+    if ($shippingCost > 0) {
+        $validated[] = [
+            'id'          => 'ENVIO',
+            'title'       => $shippingTitle,
+            'quantity'    => 1,
+            'unit_price'  => $shippingCost,
+            'currency_id' => 'ARS',
+        ];
+        $total += $shippingCost;
     }
 }
 

@@ -9,6 +9,7 @@ session_set_cookie_params([
 session_start();
 require_once __DIR__ . '/db_connect.php';
 require_once __DIR__ . '/_mp_store_helpers.php';
+require_once __DIR__ . '/_shipping_helpers.php';
 
 define('UPLOAD_DIR', $_SERVER['DOCUMENT_ROOT'] . '/Uploads/');
 define('UPLOAD_URL', '/Uploads/');
@@ -1014,6 +1015,113 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $up->execute([$shipClean, $shipClean]);
             $success[] = "Configuración de envío de Tienda actualizada.";
 
+        } elseif ($action === 'update_shipping_settings') {
+            ensureShippingSchema($pdo);
+            $prevSettings = rrbbGetShippingSettings($pdo);
+
+            $originAddr = substr(trim((string)($_POST['shipping_origin_address'] ?? '')), 0, 250);
+            if ($originAddr === '') {
+                $originAddr = '27 de Abril 798, Alberdi, Córdoba, Argentina';
+            }
+            $originLatRaw = str_replace(',', '.', trim((string)($_POST['shipping_origin_lat'] ?? '-31.413920')));
+            $originLngRaw = str_replace(',', '.', trim((string)($_POST['shipping_origin_lng'] ?? '-64.197666')));
+            if (!is_numeric($originLatRaw) || (float)$originLatRaw < -90 || (float)$originLatRaw > 90) {
+                throw new Exception("La latitud de origen debe ser un número válido (ej. -31.413920).");
+            }
+            if (!is_numeric($originLngRaw) || (float)$originLngRaw < -180 || (float)$originLngRaw > 180) {
+                throw new Exception("La longitud de origen debe ser un número válido (ej. -64.197666).");
+            }
+            $originLat = number_format((float)$originLatRaw, 6, '.', '');
+            $originLng = number_format((float)$originLngRaw, 6, '.', '');
+
+            $cityBias = substr(trim((string)($_POST['shipping_city_bias'] ?? 'Córdoba, Argentina')), 0, 120);
+            if ($cityBias === '') $cityBias = 'Córdoba, Argentina';
+
+            $travelMode = trim((string)($_POST['shipping_travel_mode'] ?? 'DRIVE'));
+            if (!in_array($travelMode, ['DRIVE', 'TWO_WHEELER'], true)) {
+                $travelMode = 'DRIVE';
+            }
+            $applyTienda = !empty($_POST['shipping_apply_tienda']) ? '1' : '0';
+            $applyCarta  = !empty($_POST['shipping_apply_carta'])  ? '1' : '0';
+
+            $kmList    = is_array($_POST['rate_max_km'] ?? null) ? $_POST['rate_max_km'] : [];
+            $priceList = is_array($_POST['rate_price']  ?? null) ? $_POST['rate_price']  : [];
+            $labelList = is_array($_POST['rate_label']  ?? null) ? $_POST['rate_label']  : [];
+
+            $tiers = [];
+            $seenKm = [];
+            $rowCount = max(count($kmList), count($priceList), count($labelList));
+            for ($i = 0; $i < $rowCount; $i++) {
+                $rawKm    = str_replace(',', '.', trim((string)($kmList[$i] ?? '')));
+                $rawPrice = str_replace(',', '.', trim((string)($priceList[$i] ?? '')));
+                $rawLabel = substr(trim((string)($labelList[$i] ?? '')), 0, 100);
+                if ($rawKm === '' && $rawPrice === '' && $rawLabel === '') continue;
+
+                if (!is_numeric($rawKm) || (float)$rawKm <= 0) {
+                    throw new Exception("Cada tramo de la tabla de cadetes debe tener una distancia (km) mayor a 0.");
+                }
+                if ($rawPrice === '' || !is_numeric($rawPrice) || (float)$rawPrice < 0) {
+                    throw new Exception("Cada tramo de la tabla de cadetes debe tener un costo en pesos mayor o igual a 0.");
+                }
+                $kmVal    = round((float)$rawKm, 2);
+                $priceVal = round((float)$rawPrice, 2);
+                $kmKey    = number_format($kmVal, 2, '.', '');
+                if (isset($seenKm[$kmKey])) {
+                    throw new Exception("Hay dos tramos repetidos con el mismo límite ({$kmVal} km). Dejá un solo valor por distancia.");
+                }
+                $seenKm[$kmKey] = true;
+                $tiers[] = ['max_km' => $kmVal, 'price' => $priceVal, 'label' => $rawLabel];
+            }
+            usort($tiers, static fn(array $a, array $b): int => $a['max_km'] <=> $b['max_km']);
+
+            $pdo->beginTransaction();
+            try {
+                $pdo->exec("DELETE FROM shipping_rates");
+                if (!empty($tiers)) {
+                    $insTier = $pdo->prepare("INSERT INTO shipping_rates (max_km, price, label) VALUES (?, ?, ?)");
+                    foreach ($tiers as $t) {
+                        $insTier->execute([$t['max_km'], $t['price'], $t['label'] !== '' ? $t['label'] : null]);
+                    }
+                }
+
+                $up = $pdo->prepare("
+                    INSERT INTO site_settings (setting_key, setting_value) VALUES (?, ?)
+                    ON DUPLICATE KEY UPDATE setting_value = ?
+                ");
+                $pairs = [
+                    'shipping_origin_address' => $originAddr,
+                    'shipping_origin_lat'     => $originLat,
+                    'shipping_origin_lng'     => $originLng,
+                    'shipping_city_bias'      => $cityBias,
+                    'shipping_travel_mode'    => $travelMode,
+                    'shipping_apply_tienda'   => $applyTienda,
+                    'shipping_apply_carta'    => $applyCarta,
+                ];
+                foreach ($pairs as $k => $v) {
+                    $up->execute([$k, $v, $v]);
+                }
+
+                $originChanged = (
+                    abs((float)$originLat - (float)$prevSettings['origin_lat']) > 0.00001
+                    || abs((float)$originLng - (float)$prevSettings['origin_lng']) > 0.00001
+                    || $travelMode !== $prevSettings['travel_mode']
+                );
+                if ($originChanged) {
+                    $pdo->exec("DELETE FROM shipping_quote_cache");
+                }
+
+                $pdo->commit();
+                $success[] = "Tabla de costos de cadetes (" . count($tiers) . " tramos) y configuración de envíos guardadas.";
+            } catch (Throwable $txErr) {
+                if ($pdo->inTransaction()) $pdo->rollBack();
+                throw new Exception("Error al guardar tabla de envíos: " . $txErr->getMessage());
+            }
+
+        } elseif ($action === 'clear_shipping_cache') {
+            ensureShippingSchema($pdo);
+            $pdo->exec("DELETE FROM shipping_quote_cache");
+            $success[] = "Caché de direcciones de Google Maps limpiada.";
+
         } elseif ($action === 'deploy_from_github') {
             $cleanObs = !empty($_POST['clean_obsolete']);
             $forceAll = !empty($_POST['force_all']);
@@ -1099,6 +1207,21 @@ $mp_token_configured = $mp_cfg['is_ready'];
 $mp_is_sandbox       = $mp_cfg['is_sandbox'];
 $mp_token_preview    = $mp_cfg['has_token']      ? (substr($mp_cfg['access_token'], 0, 12) . '••••••••') : '';
 $mp_pubkey_preview   = $mp_cfg['has_public_key'] ? (substr($mp_cfg['public_key'],   0, 12) . '••••••••') : '';
+
+$gmaps_api_key        = rrbbGetGoogleMapsApiKey(isset($config) && is_array($config) ? $config : null);
+$gmaps_key_configured = ($gmaps_api_key !== '');
+$gmaps_key_preview    = $gmaps_key_configured ? (substr($gmaps_api_key, 0, 10) . '••••••••') : '';
+$shipping_settings    = rrbbGetShippingSettings($pdo);
+$shipping_rates       = rrbbGetShippingRates($pdo);
+$shipping_cache_count = 0;
+try {
+    $chkCache = $pdo->query("SHOW TABLES LIKE 'shipping_quote_cache'")->fetchColumn();
+    if ($chkCache) {
+        $shipping_cache_count = (int)$pdo->query("SELECT COUNT(*) FROM shipping_quote_cache")->fetchColumn();
+    }
+} catch (Throwable $e) {
+    $shipping_cache_count = 0;
+}
 
 $store_orders = [];
 try {
@@ -1958,7 +2081,139 @@ $days_of_week = [
                 <?php endif; ?>
             </details>
 
-            <!-- 6. Pixel de Meta y Google Analytics / Tag Manager -->
+            <!-- 6. Envíos por Distancia (Google Maps y Tabla de Cadetes) -->
+            <details>
+                <summary>Envíos por Distancia (Google Maps y Tabla de Cadetes)</summary>
+                <div class="editor-form">
+                    <h3>Cálculo automático de envío por distancia</h3>
+                    <p class="note">
+                        Calcula los kilómetros reales de recorrido desde tu local hasta la dirección del cliente usando <strong>Google Maps (Geocoding + Routes API Essentials)</strong> y aplica el precio correspondiente de tu tabla de cadetes. Las direcciones consultadas se guardan en caché por 30 días para minimizar llamadas a Google.
+                    </p>
+
+                    <?php if ($gmaps_key_configured && !empty($shipping_rates)): ?>
+                        <p style="background:#dcfce7;border:1.5px solid #86efac;color:#166534;padding:10px 14px;border-radius:8px;font-weight:700;margin:8px 0;">
+                            🟢 Envíos por Distancia Activos — API Key: <code><?php echo htmlspecialchars($gmaps_key_preview, ENT_QUOTES, 'UTF-8'); ?></code> · <?php echo count($shipping_rates); ?> tramo(s) cargados · Caché: <?php echo (int)$shipping_cache_count; ?> dirección(es).
+                        </p>
+                    <?php elseif ($gmaps_key_configured): ?>
+                        <p style="background:#dbeafe;border:1.5px solid #93c5fd;color:#1e40af;padding:10px 14px;border-radius:8px;font-weight:700;margin:8px 0;">
+                            🔵 API Key de Google Maps conectada (<code><?php echo htmlspecialchars($gmaps_key_preview, ENT_QUOTES, 'UTF-8'); ?></code>), pero todavía no cargaste los tramos de la tabla de cadetes abajo.
+                        </p>
+                    <?php else: ?>
+                        <div style="background:#fef3c7;border:1.5px solid #fcd34d;color:#92400e;padding:12px 14px;border-radius:8px;font-size:0.9rem;line-height:1.55;margin:8px 0;">
+                            <strong>🟡 Falta API Key de Google Maps en <code>/home/c2652217/config.php</code>:</strong> Mientras tanto podés cargar y guardar tu tabla de cadetes acá abajo. Cuando tengas la clave (con <strong>Geocoding API</strong> y <strong>Routes API</strong> habilitadas), agregá este bloque en tu <code>config.php</code>:<br>
+                            <code style="display:block;margin-top:6px;background:#fff;padding:8px 10px;border-radius:4px;color:#1e293b;white-space:pre-wrap;">'google_maps' =&gt; [
+    'api_key' =&gt; 'AIzaSy-tu-api-key-restringida',
+],</code>
+                        </div>
+                    <?php endif; ?>
+
+                    <form method="POST" style="margin-top:14px;">
+                        <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
+                        <input type="hidden" name="action" value="update_shipping_settings">
+
+                        <h4 style="margin:12px 0 6px;">Tabla de Costos de Cadetes por Kilómetro</h4>
+                        <p class="note">
+                            Cargá cada tramo en orden ascendente (ej. hasta <strong>2</strong> km → $2500, hasta <strong>4</strong> km → $3500, hasta <strong>6</strong> km → $4800). Si una dirección supera el último tramo, el sistema avisa automáticamente que está fuera de radio.
+                        </p>
+
+                        <div style="overflow-x:auto;">
+                            <table class="hours-table" id="shippingRatesTable" style="margin:8px 0;">
+                                <thead>
+                                    <tr>
+                                        <th style="width:120px;">Hasta (km)</th>
+                                        <th style="width:140px;">Costo ($ ARS)</th>
+                                        <th>Zona / Etiqueta (opcional)</th>
+                                        <th style="width:52px;"></th>
+                                    </tr>
+                                </thead>
+                                <tbody id="shippingRatesBody">
+                                    <?php
+                                    $rowsToRender = !empty($shipping_rates)
+                                        ? $shipping_rates
+                                        : [['max_km' => '', 'price' => '', 'label' => '']];
+                                    foreach ($rowsToRender as $rt):
+                                    ?>
+                                    <tr>
+                                        <td><input type="number" step="0.1" min="0.1" name="rate_max_km[]" value="<?php echo htmlspecialchars((string)$rt['max_km'], ENT_QUOTES, 'UTF-8'); ?>" placeholder="Ej. 2" style="width:100%;margin:0;"></td>
+                                        <td><input type="number" step="1" min="0" name="rate_price[]" value="<?php echo htmlspecialchars((string)$rt['price'], ENT_QUOTES, 'UTF-8'); ?>" placeholder="Ej. 2500" style="width:100%;margin:0;"></td>
+                                        <td><input type="text" name="rate_label[]" value="<?php echo htmlspecialchars((string)$rt['label'], ENT_QUOTES, 'UTF-8'); ?>" placeholder="Ej. Alberdi / Centro" maxlength="100" style="width:100%;margin:0;"></td>
+                                        <td style="text-align:center;"><button type="button" onclick="removeShippingRateRow(this)" title="Quitar tramo" style="background:#dc2626;color:#fff;border:none;border-radius:4px;padding:6px 10px;cursor:pointer;font-weight:700;">✕</button></td>
+                                    </tr>
+                                    <?php endforeach; ?>
+                                </tbody>
+                            </table>
+                        </div>
+                        <div style="margin:6px 0 14px;display:flex;gap:8px;flex-wrap:wrap;">
+                            <button type="button" onclick="addShippingRateRow()" style="background:#1A5FBF;color:#fff;border:none;border-radius:6px;padding:7px 14px;cursor:pointer;font-weight:700;font-size:0.86rem;">+ Agregar tramo</button>
+                            <?php if (empty($shipping_rates)): ?>
+                                <button type="button" onclick="loadSampleShippingRates()" style="background:#f1f5f9;color:#1e293b;border:1px solid #cbd5e1;border-radius:6px;padding:7px 14px;cursor:pointer;font-weight:600;font-size:0.86rem;">Cargar tabla de ejemplo</button>
+                            <?php endif; ?>
+                        </div>
+
+                        <hr class="sub-divider">
+
+                        <h4 style="margin:10px 0 6px;">Dónde activar y origen del local</h4>
+                        <div style="display:flex;gap:18px;flex-wrap:wrap;margin:8px 0 12px;">
+                            <label style="display:flex;align-items:center;gap:6px;font-weight:600;cursor:pointer;">
+                                <input type="checkbox" name="shipping_apply_tienda" value="1" <?php echo !empty($shipping_settings['apply_tienda']) ? 'checked' : ''; ?> style="width:auto;margin:0;">
+                                Aplicar en Tienda Online (<code>tienda.arrabbiata.com.ar</code>)
+                            </label>
+                            <label style="display:flex;align-items:center;gap:6px;font-weight:600;cursor:pointer;">
+                                <input type="checkbox" name="shipping_apply_carta" value="1" <?php echo !empty($shipping_settings['apply_carta']) ? 'checked' : ''; ?> style="width:auto;margin:0;">
+                                Aplicar en Carta / Pizzería (<code>arrabbiata.com.ar</code> y <code>carta.arrabbiata.com.ar</code>)
+                            </label>
+                        </div>
+
+                        <label>Modo de cálculo de recorrido:</label>
+                        <select name="shipping_travel_mode">
+                            <option value="DRIVE" <?php echo ($shipping_settings['travel_mode'] === 'DRIVE') ? 'selected' : ''; ?>>Auto / Ruta vial estándar (DRIVE — recomendado en Argentina)</option>
+                            <option value="TWO_WHEELER" <?php echo ($shipping_settings['travel_mode'] === 'TWO_WHEELER') ? 'selected' : ''; ?>>Moto / Cadete (TWO_WHEELER — con respaldo automático a DRIVE)</option>
+                        </select>
+
+                        <label style="margin-top:8px;">Dirección de salida (Local):</label>
+                        <input type="text" name="shipping_origin_address" value="<?php echo htmlspecialchars((string)$shipping_settings['origin_address'], ENT_QUOTES, 'UTF-8'); ?>" maxlength="250" required>
+
+                        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-top:6px;">
+                            <div>
+                                <label>Latitud origen:</label>
+                                <input type="text" name="shipping_origin_lat" value="<?php echo htmlspecialchars((string)$shipping_settings['origin_lat'], ENT_QUOTES, 'UTF-8'); ?>" required>
+                            </div>
+                            <div>
+                                <label>Longitud origen:</label>
+                                <input type="text" name="shipping_origin_lng" value="<?php echo htmlspecialchars((string)$shipping_settings['origin_lng'], ENT_QUOTES, 'UTF-8'); ?>" required>
+                            </div>
+                            <div>
+                                <label>Ciudad por defecto:</label>
+                                <input type="text" name="shipping_city_bias" value="<?php echo htmlspecialchars((string)$shipping_settings['city_bias'], ENT_QUOTES, 'UTF-8'); ?>" maxlength="120" required>
+                            </div>
+                        </div>
+
+                        <div style="margin-top:12px;">
+                            <button type="submit">Guardar Tabla y Configuración de Envíos</button>
+                        </div>
+                    </form>
+
+                    <hr class="sub-divider">
+
+                    <h4 style="margin:10px 0 6px;">🧪 Probar dirección en vivo</h4>
+                    <p class="note">Verificá cuántos kilómetros calcula Google Maps y qué tarifa de tu tabla aplica antes de publicarlo a los clientes.</p>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                        <input type="text" id="testShippingAddress" placeholder="Ej. Av. Colón 2500 o Plaza España" style="flex:1;min-width:220px;margin:0;">
+                        <button type="button" id="btnTestShipping" onclick="testShippingQuote()" style="background:#0f766e;color:#fff;border:none;border-radius:6px;padding:10px 16px;cursor:pointer;font-weight:700;">Probar cálculo</button>
+                    </div>
+                    <div id="testShippingResult" style="display:none;margin-top:10px;padding:10px 14px;border-radius:8px;font-size:0.9rem;line-height:1.5;"></div>
+
+                    <?php if ($shipping_cache_count > 0): ?>
+                    <form method="POST" style="margin-top:14px;" onsubmit="return confirm('¿Limpiar las <?php echo (int)$shipping_cache_count; ?> direcciones guardadas en caché?');">
+                        <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
+                        <input type="hidden" name="action" value="clear_shipping_cache">
+                        <button type="submit" style="background:#64748b;color:#fff;font-size:0.84rem;padding:7px 14px;">Limpiar caché de Google Maps (<?php echo (int)$shipping_cache_count; ?>)</button>
+                    </form>
+                    <?php endif; ?>
+                </div>
+            </details>
+
+            <!-- 7. Pixel de Meta y Google Analytics / Tag Manager -->
             <details>
                 <summary>Pixel de Meta y Google Analytics</summary>
                 <div class="editor-form">
@@ -2956,6 +3211,116 @@ $days_of_week = [
         document.addEventListener('keydown', function(e) {
             if (e.key === 'Escape' && cropModal.classList.contains('open')) btnCancel.click();
         });
+    })();
+    </script>
+
+    <script>
+    function addShippingRateRow(maxKm, price, label) {
+        var tbody = document.getElementById('shippingRatesBody');
+        if (!tbody) return;
+        var tr = document.createElement('tr');
+        tr.innerHTML = ''
+            + '<td><input type="number" step="0.1" min="0.1" name="rate_max_km[]" placeholder="Ej. 4" style="width:100%;margin:0;"></td>'
+            + '<td><input type="number" step="1" min="0" name="rate_price[]" placeholder="Ej. 3500" style="width:100%;margin:0;"></td>'
+            + '<td><input type="text" name="rate_label[]" placeholder="Ej. Zona intermedia" maxlength="100" style="width:100%;margin:0;"></td>'
+            + '<td style="text-align:center;"><button type="button" onclick="removeShippingRateRow(this)" title="Quitar tramo" style="background:#dc2626;color:#fff;border:none;border-radius:4px;padding:6px 10px;cursor:pointer;font-weight:700;">✕</button></td>';
+        var inputs = tr.querySelectorAll('input');
+        if (maxKm !== undefined && maxKm !== '') inputs[0].value = maxKm;
+        if (price !== undefined && price !== '') inputs[1].value = price;
+        if (label !== undefined && label !== '') inputs[2].value = label;
+        tbody.appendChild(tr);
+    }
+
+    function removeShippingRateRow(btn) {
+        var tbody = document.getElementById('shippingRatesBody');
+        if (!tbody) return;
+        var tr = btn.closest('tr');
+        if (!tr) return;
+        if (tbody.querySelectorAll('tr').length <= 1) {
+            tr.querySelectorAll('input').forEach(function(inp) { inp.value = ''; });
+            return;
+        }
+        tr.remove();
+    }
+
+    function loadSampleShippingRates() {
+        var tbody = document.getElementById('shippingRatesBody');
+        if (!tbody) return;
+        tbody.innerHTML = '';
+        [
+            [2,  2500, 'Zona 1 — Cercana'],
+            [4,  3500, 'Zona 2 — Intermedia'],
+            [6,  4800, 'Zona 3 — Extendida'],
+            [8,  6000, 'Zona 4 — Periférica']
+        ].forEach(function(r) { addShippingRateRow(r[0], r[1], r[2]); });
+    }
+
+    async function testShippingQuote() {
+        var inp = document.getElementById('testShippingAddress');
+        var btn = document.getElementById('btnTestShipping');
+        var box = document.getElementById('testShippingResult');
+        if (!inp || !box) return;
+        var addr = inp.value.trim();
+        if (addr.length < 4) {
+            box.style.display = 'block';
+            box.style.background = '#fee2e2';
+            box.style.border = '1.5px solid #fca5a5';
+            box.style.color = '#991b1b';
+            box.textContent = 'Escribí calle y altura para probar (ej. Av. Colón 2500).';
+            return;
+        }
+        if (btn) { btn.disabled = true; btn.textContent = 'Consultando...'; }
+        box.style.display = 'block';
+        box.style.background = '#eef6ff';
+        box.style.border = '1.5px solid #93c5fd';
+        box.style.color = '#1e40af';
+        box.textContent = 'Consultando Google Maps...';
+
+        try {
+            var res = await fetch('shipping_quote.php', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ address: addr, channel: 'test' })
+            });
+            var data = await res.json();
+            if (!res.ok || !data || !data.ok) {
+                box.style.background = '#fee2e2';
+                box.style.border = '1.5px solid #fca5a5';
+                box.style.color = '#991b1b';
+                box.textContent = (data && data.error) ? data.error : 'No pudimos calcular el envío.';
+                return;
+            }
+            box.style.background = '#dcfce7';
+            box.style.border = '1.5px solid #86efac';
+            box.style.color = '#166534';
+            var kmTxt = Number(data.distance_km || 0).toFixed(2).replace('.', ',');
+            var costTxt = Number(data.cost || 0).toLocaleString('es-AR');
+            var tierTxt = data.tier_label ? (' — ' + data.tier_label) : '';
+            var cacheTxt = data.cached ? ' (desde caché)' : ' (consulta en vivo a Google Maps)';
+            box.innerHTML = ''
+                + '<strong>🛵 Costo calculado: $' + costTxt + '</strong>' + (tierTxt ? ' <span>' + tierTxt.replace(/</g, '&lt;') + '</span>' : '') + '<br>'
+                + '📏 Distancia: <strong>' + kmTxt + ' km</strong> (tramo hasta ' + Number(data.tier_max_km || 0) + ' km) · ⏱️ ~' + (data.duration_min || 0) + ' min' + cacheTxt + '<br>'
+                + '📍 Dirección resuelta: ' + String(data.formatted_address || addr).replace(/</g, '&lt;');
+        } catch (err) {
+            box.style.background = '#fee2e2';
+            box.style.border = '1.5px solid #fca5a5';
+            box.style.color = '#991b1b';
+            box.textContent = 'Error de red al consultar shipping_quote.php.';
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = 'Probar cálculo'; }
+        }
+    }
+
+    (function() {
+        var inp = document.getElementById('testShippingAddress');
+        if (inp) {
+            inp.addEventListener('keydown', function(e) {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    testShippingQuote();
+                }
+            });
+        }
     })();
     </script>
 </body>

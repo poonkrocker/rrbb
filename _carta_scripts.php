@@ -19,8 +19,10 @@
     let deliveryType       = 'retiro';
     let showImageInterval  = null;
 
-    const TRANSFER_ALIAS  = <?php echo json_encode($transfer_alias); ?>;
-    const TRANSFER_HOLDER = <?php echo json_encode($transfer_holder); ?>;
+    const TRANSFER_ALIAS         = <?php echo json_encode($transfer_alias); ?>;
+    const TRANSFER_HOLDER        = <?php echo json_encode($transfer_holder); ?>;
+    const CARTA_DYNAMIC_SHIPPING = <?php echo json_encode(!empty($carta_dynamic_shipping)); ?>;
+    let cartaShippingQuote       = null;
 
     function escHtml(str) {
         return String(str ?? '')
@@ -92,6 +94,24 @@
         const paymentMethodSelect = document.getElementById('paymentMethod');
         if (paymentMethodSelect) {
             paymentMethodSelect.addEventListener('change', updateCartUI);
+        }
+
+        const addrEl = document.getElementById('deliveryAddress');
+        if (addrEl && CARTA_DYNAMIC_SHIPPING) {
+            addrEl.addEventListener('input', function() {
+                if (cartaShippingQuote && cartaShippingQuote.address !== addrEl.value.trim()) {
+                    cartaShippingQuote = null;
+                    const box = document.getElementById('cartaShippingQuoteBox');
+                    if (box) { box.className = 'carta-ship-box'; box.innerHTML = ''; }
+                    updateCartUI();
+                }
+            });
+            addrEl.addEventListener('keydown', function(e) {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    quoteCartaShipping();
+                }
+            });
         }
 
         const secretImage = document.getElementById('secret-image');
@@ -360,6 +380,22 @@
             total += surcharge;
         }
 
+        if (
+            deliveryType === 'envio'
+            && CARTA_DYNAMIC_SHIPPING
+            && cartaShippingQuote
+            && cartaShippingQuote.ok
+            && cartaShippingQuote.mode === 'distance'
+        ) {
+            const shipCost = Math.max(0, Number(cartaShippingQuote.cost) || 0);
+            const kmTxt = Number(cartaShippingQuote.distance_km || 0).toFixed(1).replace('.', ',');
+            const shipRow = document.createElement('div');
+            shipRow.className = 'cart-item';
+            shipRow.innerHTML = `<span class="cart-item-name">🛵 Envío a domicilio (${kmTxt} km)</span><span class="cart-item-price">${shipCost > 0 ? '$' + fmtArs(shipCost) : 'Gratis'}</span>`;
+            cartItems.appendChild(shipRow);
+            total += shipCost;
+        }
+
         cartCount.textContent = itemCount;
         cartTotal.textContent = fmtArs(total);
         cartContainer.style.display = itemCount > 0 ? 'block' : 'none';
@@ -411,6 +447,9 @@
 
     function clearCart() {
         localStorage.removeItem('cart');
+        cartaShippingQuote = null;
+        const box = document.getElementById('cartaShippingQuoteBox');
+        if (box) { box.className = 'carta-ship-box'; box.innerHTML = ''; }
         updateCartUI();
         closeCart();
     }
@@ -424,6 +463,84 @@
         if (btnEnvio)  btnEnvio.classList.toggle('active', deliveryType === 'envio');
         if (addrGroup) addrGroup.style.display = deliveryType === 'envio' ? 'block' : 'none';
         try { localStorage.setItem('rrbb_delivery_type', deliveryType); } catch (e) {}
+        updateCartUI();
+    }
+
+    async function quoteCartaShipping() {
+        if (!CARTA_DYNAMIC_SHIPPING) return null;
+        const addrEl = document.getElementById('deliveryAddress');
+        const box    = document.getElementById('cartaShippingQuoteBox');
+        const btn    = document.getElementById('cartaCalcShipBtn');
+        const address = addrEl ? addrEl.value.trim() : '';
+
+        if (address.length < 4) {
+            cartaShippingQuote = null;
+            if (box) {
+                box.className = 'carta-ship-box err';
+                box.textContent = 'Ingresá calle y altura para calcular el costo de envío.';
+            }
+            updateCartUI();
+            return null;
+        }
+
+        if (btn) { btn.disabled = true; btn.textContent = '...'; }
+        if (box) {
+            box.className = 'carta-ship-box loading';
+            box.textContent = 'Calculando distancia y tarifa del cadete...';
+        }
+
+        try {
+            const res = await fetch('shipping_quote.php', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ address: address, channel: 'carta' })
+            });
+            const data = await res.json();
+
+            if (!res.ok || !data || !data.ok) {
+                cartaShippingQuote = null;
+                if (box) {
+                    box.className = 'carta-ship-box err';
+                    box.textContent = (data && data.error) ? data.error : 'No pudimos calcular el envío para esa dirección.';
+                }
+                updateCartUI();
+                return null;
+            }
+
+            cartaShippingQuote = Object.assign({}, data, { address: address });
+
+            if (box) {
+                if (data.mode === 'distance') {
+                    const kmTxt = Number(data.distance_km || 0).toFixed(1).replace('.', ',');
+                    const costTxt = Number(data.cost) > 0 ? `$${fmtArs(data.cost)}` : 'Sin cargo';
+                    const tierTxt = data.tier_label ? ` (${escHtml(data.tier_label)})` : '';
+                    const durTxt  = data.duration_min ? ` · ~${data.duration_min} min` : '';
+                    box.className = 'carta-ship-box ok';
+                    box.innerHTML = `<strong>🛵 Envío: ${costTxt}</strong> — ${kmTxt} km${durTxt}${tierTxt}<br><span style="font-size:0.78rem;opacity:0.9;">📍 ${escHtml(data.formatted_address || address)}</span>`;
+                } else {
+                    box.className = 'carta-ship-box ok';
+                    box.textContent = data.message || 'Envío a coordinar por WhatsApp.';
+                }
+            }
+
+            const notice = document.getElementById('shippingCostNotice');
+            if (notice && data.mode === 'distance') {
+                notice.style.display = 'none';
+            }
+
+            updateCartUI();
+            return cartaShippingQuote;
+        } catch (err) {
+            cartaShippingQuote = null;
+            if (box) {
+                box.className = 'carta-ship-box err';
+                box.textContent = 'Error de conexión al calcular el envío. Intentá nuevamente.';
+            }
+            updateCartUI();
+            return null;
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = '📍 Calcular'; }
+        }
     }
 
     // ── Selector de Horario ("Ahora" + todos los turnos de 15') ──
@@ -578,7 +695,7 @@
         submitOrder(selectedPickupTime);
     }
 
-    function sendOrder() {
+    async function sendOrder() {
         const cart          = getCleanCart();
         const customerName  = document.getElementById('customerName').value.trim();
         const customerPhone = document.getElementById('customerPhone')?.value.trim() || '';
@@ -591,6 +708,17 @@
         if (!paymentMethod) { alert('Por favor seleccioná una forma de pago'); return; }
         if (cart.length === 0) { alert('El carrito está vacío'); return; }
 
+        if (deliveryType === 'envio' && CARTA_DYNAMIC_SHIPPING) {
+            if (!cartaShippingQuote || !cartaShippingQuote.ok || cartaShippingQuote.address !== address) {
+                const q = await quoteCartaShipping();
+                if (!q || !q.ok) {
+                    const addrEl = document.getElementById('deliveryAddress');
+                    if (addrEl) addrEl.focus();
+                    return;
+                }
+            }
+        }
+
         try {
             localStorage.setItem('rrbb_customer_name', customerName);
             localStorage.setItem('rrbb_customer_phone', customerPhone);
@@ -600,8 +728,11 @@
 
         if (typeof window.rrbbTrack === 'function') {
             const subTotal = cart.reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.quantity) || 1), 0);
+            const shipAdd  = (deliveryType === 'envio' && CARTA_DYNAMIC_SHIPPING && cartaShippingQuote && cartaShippingQuote.ok && cartaShippingQuote.mode === 'distance')
+                ? (Number(cartaShippingQuote.cost) || 0)
+                : 0;
             window.rrbbTrack('open_pickup_slot', {
-                total: subTotal,
+                total: subTotal + shipAdd,
                 deliveryType: deliveryType,
                 paymentMethod: paymentMethod
             });
@@ -628,9 +759,22 @@
 
         if (!customerName || !paymentMethod || cart.length === 0) return;
 
+        const hasDynamicShip = (
+            deliveryType === 'envio'
+            && CARTA_DYNAMIC_SHIPPING
+            && cartaShippingQuote
+            && cartaShippingQuote.ok
+            && cartaShippingQuote.mode === 'distance'
+        );
+        const shipCost = hasDynamicShip ? Math.max(0, Number(cartaShippingQuote.cost) || 0) : 0;
+        const shipKmTxt = hasDynamicShip ? Number(cartaShippingQuote.distance_km || 0).toFixed(1).replace('.', ',') : '';
+        const resolvedAddress = hasDynamicShip
+            ? `${address} (${shipKmTxt} km${cartaShippingQuote.formatted_address ? ' · ' + cartaShippingQuote.formatted_address : ''})`
+            : address;
+
         const orderCode = generateOrderCode();
         const entrega = deliveryType === 'envio'
-            ? `🛵 *Envío a domicilio*\nDirección: ${address}`
+            ? `🛵 *Envío a domicilio*\nDirección: ${resolvedAddress}`
             : `🏪 *Retiro en local* (27 de abril 798)`;
 
         let message = `Hola, soy *${customerName}*`;
@@ -660,7 +804,21 @@
             total += surcharge;
             message += `- Recargo TC x1: $${fmtArs(surcharge)}\n`;
             pizzalogItems.push({ name: 'Recargo Tarjeta Crédito (10%)', qty: 1, price: surcharge });
-        } else if (pm === 'transferencia') {
+        }
+
+        if (hasDynamicShip) {
+            total += shipCost;
+            const shipLabel = `Envío a domicilio (${shipKmTxt} km)`;
+            message += shipCost > 0
+                ? `- ${shipLabel}: $${fmtArs(shipCost)}\n`
+                : `- ${shipLabel}: Sin cargo\n`;
+            if (shipCost > 0) {
+                pizzalogItems.push({ name: shipLabel, qty: 1, price: shipCost });
+                gaItems.push({ item_id: 'ENVIO', item_name: shipLabel, price: shipCost, quantity: 1 });
+            }
+        }
+
+        if (pm === 'transferencia') {
             message += `\nDatos para la transferencia: Alias: ${TRANSFER_ALIAS}, Nombre: ${TRANSFER_HOLDER}`;
         }
 
@@ -696,7 +854,7 @@
                 is_preorder: isPreorder ? 1 : 0,
                 customer_name: customerName,
                 customer_phone: customerPhone,
-                address: deliveryType === 'envio' ? address : '',
+                address: deliveryType === 'envio' ? resolvedAddress : '',
                 notes: extraComments,
                 delivery_type: deliveryType,
                 payment_method: paymentMethod,

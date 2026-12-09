@@ -9,6 +9,9 @@
 
 require_once __DIR__ . '/_visibility.php';
 require_once __DIR__ . '/_variants_data.php';
+require_once __DIR__ . '/_shipping_helpers.php';
+
+$carta_dynamic_shipping = rrbbIsDynamicShippingEnabled($pdo, isset($config) && is_array($config) ? $config : null, 'carta');
 
 if (!function_exists('fmtArs')) {
 function fmtArs($amount): string {

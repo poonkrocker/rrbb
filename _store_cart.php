@@ -10,6 +10,7 @@
  * El carrito NO se borra antes de pagar; se limpia en `tienda_gracias.php` al confirmarse.
  */
 $__store_ship_cost = isset($store_shipping_cost) ? (float)$store_shipping_cost : 0.0;
+$__store_dyn_ship  = !empty($store_dynamic_shipping);
 $__mp_cfg          = (isset($mp_store_cfg) && is_array($mp_store_cfg)) ? $mp_store_cfg : [];
 $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
 ?>
@@ -53,10 +54,20 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
                     <button type="button" class="delivery-btn" id="storeBtnEnvio" onclick="setStoreDelivery('envio')">🛵 Envío a domicilio</button>
                 </div>
                 <div id="storeAddressGroup" style="display:none">
-                    <input type="text" id="storeAddress" placeholder="Dirección completa de entrega" autocomplete="street-address">
+                    <?php if ($__store_dyn_ship): ?>
+                        <div class="shipping-addr-row">
+                            <input type="text" id="storeAddress" placeholder="Calle y altura (ej. Av. Colón 2500)" autocomplete="street-address">
+                            <button type="button" class="btn-calc-ship" id="storeCalcShipBtn" onclick="quoteStoreShipping()">📍 Calcular</button>
+                        </div>
+                        <div id="storeShippingQuoteBox" class="shipping-quote-box"></div>
+                    <?php else: ?>
+                        <input type="text" id="storeAddress" placeholder="Dirección completa de entrega" autocomplete="street-address">
+                    <?php endif; ?>
                 </div>
                 <div id="storeShippingNotice" class="store-shipping-note">
-                    <?php if ($__store_ship_cost > 0): ?>
+                    <?php if ($__store_dyn_ship): ?>
+                        🛵 Ingresá calle y altura y tocá <strong>Calcular</strong> para ver el costo del cadete según la distancia.
+                    <?php elseif ($__store_ship_cost > 0): ?>
                         🛵 Costo de envío a domicilio: <strong>$<?php echo fmtArs($__store_ship_cost); ?></strong> (sumado al total).
                     <?php else: ?>
                         🛵 El costo del envío no está incluido en este total y se coordina por WhatsApp luego de la compra.
@@ -100,9 +111,11 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
 </div>
 
 <script>
-    const STORE_CART_KEY      = 'store_cart';
-    const STORE_SHIPPING_COST = <?php echo json_encode(round($__store_ship_cost, 2)); ?>;
-    let storeDeliveryType     = 'retiro';
+    const STORE_CART_KEY         = 'store_cart';
+    const STORE_SHIPPING_COST    = <?php echo json_encode(round($__store_ship_cost, 2)); ?>;
+    const STORE_DYNAMIC_SHIPPING = <?php echo json_encode($__store_dyn_ship); ?>;
+    let storeDeliveryType        = 'retiro';
+    let storeShippingQuote       = null;
 
     function fmtStoreArs(amount) {
         if (typeof window.fmtArs === 'function') return window.fmtArs(amount);
@@ -283,12 +296,20 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
             itemsEl.appendChild(row);
         });
 
-        if (cart.length > 0 && storeDeliveryType === 'envio' && STORE_SHIPPING_COST > 0) {
-            const shipRow = document.createElement('div');
-            shipRow.className = 'store-cart-item store-shipping-row';
-            shipRow.innerHTML = '<span class="sci-name">🛵 Envío a domicilio</span><span>$' + fmtStoreArs(STORE_SHIPPING_COST) + '</span>';
-            itemsEl.appendChild(shipRow);
-            total += STORE_SHIPPING_COST;
+        if (cart.length > 0 && storeDeliveryType === 'envio') {
+            const effShip = STORE_DYNAMIC_SHIPPING
+                ? (storeShippingQuote && storeShippingQuote.ok ? Number(storeShippingQuote.cost || 0) : 0)
+                : STORE_SHIPPING_COST;
+            if (effShip > 0) {
+                const kmTxt = (STORE_DYNAMIC_SHIPPING && storeShippingQuote && storeShippingQuote.distance_km != null)
+                    ? (' (' + Number(storeShippingQuote.distance_km).toLocaleString('es-AR', { maximumFractionDigits: 1 }) + ' km)')
+                    : '';
+                const shipRow = document.createElement('div');
+                shipRow.className = 'store-cart-item store-shipping-row';
+                shipRow.innerHTML = '<span class="sci-name">🛵 Envío a domicilio' + kmTxt + '</span><span>$' + fmtStoreArs(effShip) + '</span>';
+                itemsEl.appendChild(shipRow);
+                total += effShip;
+            }
         }
 
         count.textContent = itemCount;
@@ -336,7 +357,9 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
             const cart = getStoreCart();
             if (cart.length > 0) {
                 const sub   = cart.reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.quantity) || 1), 0);
-                const ship  = (storeDeliveryType === 'envio' && STORE_SHIPPING_COST > 0) ? STORE_SHIPPING_COST : 0;
+                const ship  = (storeDeliveryType === 'envio')
+                    ? (STORE_DYNAMIC_SHIPPING ? (storeShippingQuote && storeShippingQuote.ok ? Number(storeShippingQuote.cost || 0) : 0) : STORE_SHIPPING_COST)
+                    : 0;
                 const count = cart.reduce((s, i) => s + (Number(i.quantity) || 1), 0);
                 window.rrbbTrack('begin_checkout', {
                     total: sub + ship,
@@ -374,6 +397,62 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
         updateStoreCartUI();
     }
 
+    async function quoteStoreShipping() {
+        if (!STORE_DYNAMIC_SHIPPING) return null;
+        const addrInput = document.getElementById('storeAddress');
+        const box       = document.getElementById('storeShippingQuoteBox');
+        const btn       = document.getElementById('storeCalcShipBtn');
+        const address   = (addrInput ? addrInput.value : '').trim();
+
+        if (!address || address.length < 4) {
+            storeShippingQuote = null;
+            if (box) {
+                box.className = 'shipping-quote-box err';
+                box.textContent = 'Ingresá calle y altura (ej. Av. Colón 2500) para calcular el envío.';
+            }
+            updateStoreCartUI();
+            return null;
+        }
+
+        if (btn) { btn.disabled = true; btn.textContent = '...'; }
+        if (box) {
+            box.className = 'shipping-quote-box loading';
+            box.textContent = 'Calculando distancia con Google Maps...';
+        }
+
+        try {
+            const res  = await fetch('shipping_quote.php', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ address: address, channel: 'tienda' })
+            });
+            const data = await res.json();
+            if (data && data.ok && data.mode === 'distance') {
+                storeShippingQuote = Object.assign({ address: address }, data);
+                if (box) {
+                    const kmTxt = Number(data.distance_km).toLocaleString('es-AR', { maximumFractionDigits: 1 });
+                    box.className = 'shipping-quote-box ok';
+                    box.textContent = `📍 ${data.formatted_address} (${kmTxt} km) — Envío: $${fmtStoreArs(data.cost)}`;
+                }
+            } else {
+                storeShippingQuote = null;
+                if (box) {
+                    box.className = 'shipping-quote-box err';
+                    box.textContent = (data && data.error) ? data.error : 'No pudimos calcular el envío para esa dirección.';
+                }
+            }
+        } catch (err) {
+            storeShippingQuote = null;
+            if (box) {
+                box.className = 'shipping-quote-box err';
+                box.textContent = 'Error de conexión al calcular el envío. Intentá nuevamente.';
+            }
+        }
+        if (btn) { btn.disabled = false; btn.textContent = '📍 Calcular'; }
+        updateStoreCartUI();
+        return storeShippingQuote;
+    }
+
     async function checkoutStore() {
         const cart = getStoreCart();
         if (cart.length === 0) { alert('Tu carrito está vacío.'); return; }
@@ -387,6 +466,16 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
         if (!email) { alert('Ingresá tu email.'); return; }
         if (!phone) { alert('Ingresá tu teléfono o WhatsApp.'); return; }
         if (storeDeliveryType === 'envio' && !address) { alert('Ingresá la dirección completa de entrega.'); return; }
+
+        if (storeDeliveryType === 'envio' && STORE_DYNAMIC_SHIPPING) {
+            if (!storeShippingQuote || !storeShippingQuote.ok || storeShippingQuote.address !== address) {
+                const q = await quoteStoreShipping();
+                if (!q || !q.ok) {
+                    alert('Verificá tu dirección de envío antes de continuar.');
+                    return;
+                }
+            }
+        }
 
         try {
             localStorage.setItem('rrbb_customer_name', name);
@@ -464,6 +553,22 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
             if (sPhone && document.getElementById('storePhone'))   document.getElementById('storePhone').value   = sPhone;
             if (sAddr  && document.getElementById('storeAddress')) document.getElementById('storeAddress').value = sAddr;
         } catch (e) {}
+
+        const addrEl = document.getElementById('storeAddress');
+        if (addrEl && STORE_DYNAMIC_SHIPPING) {
+            addrEl.addEventListener('input', function() {
+                if (storeShippingQuote && storeShippingQuote.address !== addrEl.value.trim()) {
+                    storeShippingQuote = null;
+                    const box = document.getElementById('storeShippingQuoteBox');
+                    if (box) { box.className = 'shipping-quote-box'; box.textContent = ''; }
+                    updateStoreCartUI();
+                }
+            });
+            addrEl.addEventListener('keydown', function(ev) {
+                if (ev.key === 'Enter') { ev.preventDefault(); quoteStoreShipping(); }
+            });
+        }
+
         updateStoreCartUI();
     });
 </script>

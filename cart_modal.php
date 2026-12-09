@@ -7,6 +7,19 @@
  */
 ?>
 
+<?php $__carta_dyn_ship = !empty($carta_dynamic_shipping); ?>
+<style>
+    .carta-ship-row { display:flex; gap:6px; align-items:stretch; }
+    .carta-ship-row input { flex:1; margin-bottom:0 !important; }
+    .carta-ship-btn { background:var(--azul-elec,#1A5FBF); color:#fff; border:2px solid var(--azul-barra-d,#1A5FAA); border-radius:4px; padding:0 12px; font-weight:700; font-size:0.82rem; cursor:pointer; white-space:nowrap; flex-shrink:0; }
+    .carta-ship-btn:hover { background:var(--azul-barra-d,#1A5FAA); }
+    .carta-ship-btn:disabled { opacity:0.6; cursor:wait; }
+    .carta-ship-box { display:none; margin-top:7px; padding:8px 10px; border-radius:6px; font-size:0.82rem; line-height:1.4; }
+    .carta-ship-box.ok { display:block; background:#dcfce7; border:1.5px solid #86efac; color:#166534; }
+    .carta-ship-box.err { display:block; background:#fee2e2; border:1.5px solid #fca5a5; color:#991b1b; }
+    .carta-ship-box.loading { display:block; background:#eef6ff; border:1.5px solid #93c5fd; color:#1e40af; }
+</style>
+
 <!-- Botón flotante carrito -->
 <div class="cart-container" id="cartContainer">
     <div class="cart-button" onclick="toggleCart()">
@@ -39,7 +52,15 @@
             <button type="button" class="delivery-btn" id="btnEnvio" onclick="setDelivery('envio')">🛵 Envío a domicilio</button>
         </div>
         <div id="addressGroup" style="display:none">
-            <input type="text" id="deliveryAddress" placeholder="Dirección de entrega" autocomplete="street-address">
+            <?php if ($__carta_dyn_ship): ?>
+                <div class="carta-ship-row">
+                    <input type="text" id="deliveryAddress" placeholder="Calle y altura (ej. Av. Colón 2500)" autocomplete="street-address">
+                    <button type="button" class="carta-ship-btn" id="cartaCalcShipBtn" onclick="quoteCartaShipping()">📍 Calcular</button>
+                </div>
+                <div id="cartaShippingQuoteBox" class="carta-ship-box"></div>
+            <?php else: ?>
+                <input type="text" id="deliveryAddress" placeholder="Dirección de entrega" autocomplete="street-address">
+            <?php endif; ?>
         </div>
     </div>
     <div class="input-group">
@@ -60,7 +81,11 @@
             Para envíos a domicilio el pago debe ser por <strong>Transferencia</strong> o <strong>Efectivo</strong>.
         </div>
         <div class="shipping-cost-notice" id="shippingCostNotice" style="display:none; margin-top:8px; font-size:0.9em; color:#b45309;">
-            🛵 El costo del envío <strong>no está incluido</strong> en este total. Te confirmamos el valor por WhatsApp.
+            <?php if ($__carta_dyn_ship): ?>
+                🛵 Ingresá calle y altura y tocá <strong>Calcular</strong> para ver el costo del envío según la distancia.
+            <?php else: ?>
+                🛵 El costo del envío <strong>no está incluido</strong> en este total. Te confirmamos el valor por WhatsApp.
+            <?php endif; ?>
         </div>
     </div>
     <div class="input-group">
