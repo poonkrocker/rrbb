@@ -61,17 +61,20 @@
             const savedName  = localStorage.getItem('rrbb_customer_name')    || '';
             const savedPhone = localStorage.getItem('rrbb_customer_phone')   || '';
             const savedAddr  = localStorage.getItem('rrbb_customer_address') || '';
+            const savedFloor = localStorage.getItem('rrbb_customer_floor')   || '';
             const savedDeliv = localStorage.getItem('rrbb_delivery_type')    || '';
 
             const nameEl  = document.getElementById('customerName');
             const phoneEl = document.getElementById('customerPhone');
             const addrEl  = document.getElementById('deliveryAddress');
+            const floorEl = document.getElementById('deliveryFloor');
             const notice  = document.getElementById('savedCustomerNotice');
 
             let restoredAny = false;
-            if (nameEl && !nameEl.value && savedName)   { nameEl.value = savedName; restoredAny = true; }
-            if (phoneEl && !phoneEl.value && savedPhone){ phoneEl.value = savedPhone; restoredAny = true; }
-            if (addrEl && !addrEl.value && savedAddr)   { addrEl.value = savedAddr; }
+            if (nameEl && !nameEl.value && savedName)    { nameEl.value = savedName; restoredAny = true; }
+            if (phoneEl && !phoneEl.value && savedPhone) { phoneEl.value = savedPhone; restoredAny = true; }
+            if (addrEl && !addrEl.value && savedAddr)    { addrEl.value = savedAddr; }
+            if (floorEl && !floorEl.value && savedFloor) { floorEl.value = savedFloor; }
 
             if (savedDeliv === 'envio' && savedAddr) {
                 setDelivery('envio');
@@ -701,6 +704,7 @@
         const customerPhone = document.getElementById('customerPhone')?.value.trim() || '';
         const paymentMethod = document.getElementById('paymentMethod').value;
         const address       = document.getElementById('deliveryAddress')?.value.trim() || '';
+        const floor         = document.getElementById('deliveryFloor')?.value.trim() || '';
 
         if (!customerName) { alert('Por favor ingresá tu nombre para el pedido'); return; }
         if (!customerPhone) { alert('Por favor ingresá tu teléfono o WhatsApp'); return; }
@@ -724,6 +728,7 @@
             localStorage.setItem('rrbb_customer_phone', customerPhone);
             localStorage.setItem('rrbb_delivery_type', deliveryType);
             if (address) localStorage.setItem('rrbb_customer_address', address);
+            localStorage.setItem('rrbb_customer_floor', floor);
         } catch (e) {}
 
         if (typeof window.rrbbTrack === 'function') {
@@ -756,6 +761,7 @@
         const extraComments = document.getElementById('extraComments')?.value.trim() || '';
         const paymentMethod = document.getElementById('paymentMethod').value;
         const address       = document.getElementById('deliveryAddress')?.value.trim() || '';
+        const floor         = document.getElementById('deliveryFloor')?.value.trim() || '';
 
         if (!customerName || !paymentMethod || cart.length === 0) return;
 
@@ -768,9 +774,10 @@
         );
         const shipCost = hasDynamicShip ? Math.max(0, Number(cartaShippingQuote.cost) || 0) : 0;
         const shipKmTxt = hasDynamicShip ? Number(cartaShippingQuote.distance_km || 0).toFixed(1).replace('.', ',') : '';
+        const baseAddr = floor ? `${address} — Piso/Depto: ${floor}` : address;
         const resolvedAddress = hasDynamicShip
-            ? `${address} (${shipKmTxt} km${cartaShippingQuote.formatted_address ? ' · ' + cartaShippingQuote.formatted_address : ''})`
-            : address;
+            ? `${baseAddr} (${shipKmTxt} km${cartaShippingQuote.formatted_address ? ' · ' + cartaShippingQuote.formatted_address : ''})`
+            : baseAddr;
 
         const orderCode = generateOrderCode();
         const entrega = deliveryType === 'envio'

@@ -59,9 +59,11 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
                             <input type="text" id="storeAddress" placeholder="Calle y altura (ej. Av. Colón 2500)" autocomplete="street-address">
                             <button type="button" class="btn-calc-ship" id="storeCalcShipBtn" onclick="quoteStoreShipping()">📍 Calcular</button>
                         </div>
+                        <input type="text" id="storeFloor" placeholder="Piso / Depto (opcional)" maxlength="80" style="margin-top:6px;">
                         <div id="storeShippingQuoteBox" class="shipping-quote-box"></div>
                     <?php else: ?>
                         <input type="text" id="storeAddress" placeholder="Dirección completa de entrega" autocomplete="street-address">
+                        <input type="text" id="storeFloor" placeholder="Piso / Depto (opcional)" maxlength="80" style="margin-top:6px;">
                     <?php endif; ?>
                 </div>
                 <div id="storeShippingNotice" class="store-shipping-note">
@@ -461,6 +463,7 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
         const email   = document.getElementById('storeEmail').value.trim();
         const phone   = document.getElementById('storePhone').value.trim();
         const address = document.getElementById('storeAddress')?.value.trim() || '';
+        const floor   = document.getElementById('storeFloor')?.value.trim() || '';
 
         if (!name)  { alert('Ingresá tu nombre y apellido.'); return; }
         if (!email) { alert('Ingresá tu email.'); return; }
@@ -482,6 +485,7 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
             localStorage.setItem('rrbb_customer_email', email);
             localStorage.setItem('rrbb_customer_phone', phone);
             if (address) localStorage.setItem('rrbb_customer_address', address);
+            localStorage.setItem('rrbb_customer_floor', floor);
         } catch (e) {}
 
         const payload = {
@@ -493,7 +497,7 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
                 quantity: i.quantity
             })),
             customer: { name, email, phone },
-            delivery: { type: storeDeliveryType, address }
+            delivery: { type: storeDeliveryType, address, floor }
         };
 
         const btn = document.getElementById('storeContinueBtn');
@@ -523,8 +527,9 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
                 if (refEl)  refEl.textContent  = '#' + (data.reference || '');
                 if (totEl)  totEl.textContent  = fmtStoreArs(data.total || 0);
                 if (metaEl) {
+                    const addrDisplay = floor ? (address + ' — ' + floor) : address;
                     metaEl.textContent = storeDeliveryType === 'envio'
-                        ? ('🛵 Envío a ' + address)
+                        ? ('🛵 Envío a ' + addrDisplay)
                         : '🏪 Retiro en local (27 de abril 798)';
                 }
                 if (linkEl) linkEl.href = data.checkout_url;
@@ -548,10 +553,12 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
             const sEmail = localStorage.getItem('rrbb_customer_email')   || '';
             const sPhone = localStorage.getItem('rrbb_customer_phone')   || '';
             const sAddr  = localStorage.getItem('rrbb_customer_address') || '';
+            const sFloor = localStorage.getItem('rrbb_customer_floor')   || '';
             if (sName  && document.getElementById('storeName'))    document.getElementById('storeName').value    = sName;
             if (sEmail && document.getElementById('storeEmail'))   document.getElementById('storeEmail').value   = sEmail;
             if (sPhone && document.getElementById('storePhone'))   document.getElementById('storePhone').value   = sPhone;
             if (sAddr  && document.getElementById('storeAddress')) document.getElementById('storeAddress').value = sAddr;
+            if (sFloor && document.getElementById('storeFloor'))   document.getElementById('storeFloor').value   = sFloor;
         } catch (e) {}
 
         const addrEl = document.getElementById('storeAddress');

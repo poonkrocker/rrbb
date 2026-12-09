@@ -57,9 +57,11 @@
                     <input type="text" id="deliveryAddress" placeholder="Calle y altura (ej. Av. Colón 2500)" autocomplete="street-address">
                     <button type="button" class="carta-ship-btn" id="cartaCalcShipBtn" onclick="quoteCartaShipping()">📍 Calcular</button>
                 </div>
+                <input type="text" id="deliveryFloor" placeholder="Piso / Depto (opcional)" maxlength="80" style="margin-top:6px;">
                 <div id="cartaShippingQuoteBox" class="carta-ship-box"></div>
             <?php else: ?>
                 <input type="text" id="deliveryAddress" placeholder="Dirección de entrega" autocomplete="street-address">
+                <input type="text" id="deliveryFloor" placeholder="Piso / Depto (opcional)" maxlength="80" style="margin-top:6px;">
             <?php endif; ?>
         </div>
     </div>

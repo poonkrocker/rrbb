@@ -71,6 +71,7 @@ if (!filter_var($email, FILTER_VALIDATE_EMAIL)) fail('Ingresá un email válido.
 
 $deliveryType = (($delivery['type'] ?? 'retiro') === 'envio') ? 'envio' : 'retiro';
 $address      = substr(trim((string)($delivery['address'] ?? '')), 0, 255);
+$floor        = substr(trim((string)($delivery['floor']   ?? '')), 0, 80);
 if ($deliveryType === 'envio' && $address === '') fail('Falta la dirección de envío.');
 
 // ── Re-validar productos, variantes y stock acumulado contra la BD ───────────
@@ -175,13 +176,15 @@ if ($deliveryType === 'envio') {
         fail((string)($shippingQuote['error'] ?? 'No pudimos calcular el costo de envío para esa dirección.'));
     }
     $shippingCost = round((float)($shippingQuote['cost'] ?? 0), 2);
+    $fullAddr = ($floor !== '') ? ($address . ' — Piso/Depto: ' . $floor) : $address;
     if (($shippingQuote['mode'] ?? '') === 'distance' && isset($shippingQuote['distance_km'])) {
         $kmLabel       = number_format((float)$shippingQuote['distance_km'], 1, ',', '.');
         $shippingTitle = "Envío a domicilio ({$kmLabel} km)";
         if (!empty($shippingQuote['formatted_address'])) {
-            $address = substr($address . ' [' . $shippingQuote['formatted_address'] . ' · ' . $kmLabel . ' km]', 0, 255);
+            $fullAddr .= ' [' . $shippingQuote['formatted_address'] . ' · ' . $kmLabel . ' km]';
         }
     }
+    $address = substr($fullAddr, 0, 255);
     if ($shippingCost > 0) {
         $validated[] = [
             'id'          => 'ENVIO',
