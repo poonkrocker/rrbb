@@ -18,6 +18,9 @@ RewriteRule (.*) https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L,QSA]
 # --- Unificar carta.php legado hacia /carta/ ---
 RewriteRule ^carta\.php$ /carta/ [R=301,L,QSA]
 
+# --- Unificar tienda.php legado hacia /tienda/ ---
+RewriteRule ^tienda\.php$ /tienda/ [R=301,L,QSA]
+
 # --- editor.arrabbiata.com.ar → editor.php ---
 RewriteCond %{HTTP_HOST} ^editor\.arrabbiata\.com\.ar$ [NC,OR]
 RewriteCond %{HTTP_HOST} ^www\.editor\.arrabbiata\.com\.ar$ [NC]

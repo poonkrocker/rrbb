@@ -47,7 +47,7 @@
             <?php endif; ?>
             <div class="pizza-list">
                 <?php foreach ($items as $item): ?>
-                    <?php include '_store_item_card.php'; ?>
+                    <?php include __DIR__ . '/_store_item_card.php'; ?>
                 <?php endforeach; ?>
             </div>
         </div>

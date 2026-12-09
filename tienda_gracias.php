@@ -98,8 +98,10 @@ if ($isDemo) {
     $clearCart = in_array($status, ['approved', 'pending', 'in_process'], true);
 }
 
+$__in_tienda_dir  = (basename(dirname((string)($_SERVER['SCRIPT_FILENAME'] ?? ''))) === 'tienda');
+$__store_home_url = $__in_tienda_dir ? './' : 'tienda/';
 $analytics_source = 'tienda';
-$track_endpoint   = 'carta/track.php';
+$track_endpoint   = $__in_tienda_dir ? 'track.php' : 'carta/track.php';
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -107,7 +109,7 @@ $track_endpoint   = 'carta/track.php';
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><?php echo htmlspecialchars($title, ENT_QUOTES, 'UTF-8'); ?> - Arrabbiata</title>
-    <link rel="icon" type="image/png" href="/favicon.png"/>
+    <link rel="icon" type="image/png" href="favicon.png"/>
 <?php require __DIR__ . '/_analytics.php'; ?>
     <link rel="stylesheet" href="arrabbiata.css">
     <style>
@@ -166,7 +168,7 @@ $track_endpoint   = 'carta/track.php';
                 <?php if ($total !== ''): ?><br>Total: $<?php echo htmlspecialchars($total, ENT_QUOTES, 'UTF-8'); ?><?php endif; ?>
                 </p>
             <?php endif; ?>
-            <a class="thanks-btn" href="tienda.php">Volver a la tienda</a>
+            <a class="thanks-btn" href="<?php echo htmlspecialchars($__store_home_url, ENT_QUOTES, 'UTF-8'); ?>">Volver a la tienda</a>
         </div>
     </section>
 

@@ -180,10 +180,12 @@ function inspectDeployStatus(): array {
         $candidates[] = $f;
     }
 
-    if (is_dir($srcDir . '/carta')) {
-        foreach (@scandir($srcDir . '/carta') ?: [] as $cf) {
-            if (!is_file($srcDir . '/carta/' . $cf) || !isDeployableRepoFile($cf)) continue;
-            $candidates[] = 'carta/' . $cf;
+    foreach (['carta', 'tienda'] as $subDir) {
+        if (is_dir($srcDir . '/' . $subDir)) {
+            foreach (@scandir($srcDir . '/' . $subDir) ?: [] as $cf) {
+                if (!is_file($srcDir . '/' . $subDir . '/' . $cf) || !isDeployableRepoFile($cf)) continue;
+                $candidates[] = $subDir . '/' . $cf;
+            }
         }
     }
     sort($candidates);
@@ -210,14 +212,16 @@ function inspectDeployStatus(): array {
             $obsolete[] = $df;
         }
     }
-    if (is_dir($dstDir . '/carta')) {
-        foreach (@scandir($dstDir . '/carta') ?: [] as $cdf) {
-            if (!is_file($dstDir . '/carta/' . $cdf)) continue;
-            if (in_array($cdf, ['index_old.php', 'test.php'], true)
-                || preg_match('/^(diag.*|.*\-old)\.(php|css|html)$/i', $cdf)
-                || preg_match('/\.zip$/i', $cdf)
-            ) {
-                $obsolete[] = 'carta/' . $cdf;
+    foreach (['carta', 'tienda'] as $subDir) {
+        if (is_dir($dstDir . '/' . $subDir)) {
+            foreach (@scandir($dstDir . '/' . $subDir) ?: [] as $cdf) {
+                if (!is_file($dstDir . '/' . $subDir . '/' . $cdf)) continue;
+                if (in_array($cdf, ['index_old.php', 'test.php'], true)
+                    || preg_match('/^(diag.*|.*\-old)\.(php|css|html)$/i', $cdf)
+                    || preg_match('/\.zip$/i', $cdf)
+                ) {
+                    $obsolete[] = $subDir . '/' . $cdf;
+                }
             }
         }
     }
@@ -248,8 +252,10 @@ function executeDeployFromGithub(bool $cleanObsolete, bool $forceAll = false): a
     if (!is_dir($dstDir) || !is_writable($dstDir)) {
         throw new Exception("El directorio de destino ({$dstDir}) no tiene permisos de escritura.");
     }
-    if (!is_dir($dstDir . '/carta') && !@mkdir($dstDir . '/carta', 0755, true)) {
-        throw new Exception("No se pudo crear la carpeta {$dstDir}/carta.");
+    foreach (['carta', 'tienda'] as $subDir) {
+        if (is_dir($srcDir . '/' . $subDir) && !is_dir($dstDir . '/' . $subDir) && !@mkdir($dstDir . '/' . $subDir, 0755, true)) {
+            throw new Exception("No se pudo crear la carpeta {$dstDir}/{$subDir}.");
+        }
     }
 
     $filesToCopy = $forceAll
@@ -1012,7 +1018,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $cleanObs = !empty($_POST['clean_obsolete']);
             $forceAll = !empty($_POST['force_all']);
             $res = executeDeployFromGithub($cleanObs, $forceAll);
-            $msgParts = ["¡Publicación completada! {$res['copied']} archivo(s) sincronizados desde /github hacia public_html y /carta"];
+            $msgParts = ["¡Publicación completada! {$res['copied']} archivo(s) sincronizados desde /github hacia public_html, /carta y /tienda"];
             if ($res['deleted'] > 0) {
                 $msgParts[] = "{$res['deleted']} archivo(s) obsoleto(s) eliminado(s)";
             }
@@ -1496,6 +1502,7 @@ $days_of_week = [
         <ul>
             <li><a href="index.php#home">Home</a></li>
             <li><a href="carta/" target="_blank">Ver Carta</a></li>
+            <li><a href="tienda/" target="_blank">Ver Tienda</a></li>
             <li><a href="panel.php">Estadísticas</a></li>
             <li><a href="logout.php">Logout</a></li>
         </ul>
@@ -1864,7 +1871,7 @@ $days_of_week = [
                         <input type="number" step="0.01" min="0" name="store_shipping_cost" value="<?php echo htmlspecialchars($store_shipping_cost, ENT_QUOTES, 'UTF-8'); ?>" placeholder="0" required>
 
                         <p class="note" style="margin-top:10px;">
-                            <strong>¿Cómo mostrar productos en la Tienda?</strong> Creá una categoría cuyo nombre contenga la palabra <strong>Tienda</strong> (ej. <em>Tienda</em> o <em>Tienda Merch</em>) y cargale productos. Aparecerá sola en el Home y en <a href="tienda.php" target="_blank" style="color:var(--azul-elec);text-decoration:underline;">tienda.php</a>.
+                            <strong>¿Cómo mostrar productos en la Tienda?</strong> Creá una categoría cuyo nombre contenga la palabra <strong>Tienda</strong> (ej. <em>Tienda</em> o <em>Tienda Merch</em>) y cargale productos. Aparecerá sola en el Home y en <a href="tienda/" target="_blank" style="color:var(--azul-elec);text-decoration:underline;">tienda.arrabbiata.com.ar (/tienda/)</a>.
                         </p>
 
                         <div style="margin-top:12px;"><button type="submit">Guardar Transferencia y Tienda</button></div>
@@ -1957,7 +1964,7 @@ $days_of_week = [
                 <div class="editor-form">
                     <h3>Trackers activos en Home, Carta y Tienda</h3>
                     <p class="note">
-                        Estos IDs se inyectan automáticamente en <strong>arrabbiata.com.ar</strong>, <strong>carta.arrabbiata.com.ar</strong> y <strong>tienda.php</strong>, disparando eventos estándar de comercio electrónico:
+                        Estos IDs se inyectan automáticamente en <strong>arrabbiata.com.ar</strong>, <strong>carta.arrabbiata.com.ar</strong> y <strong>tienda.arrabbiata.com.ar</strong>, disparando eventos estándar de comercio electrónico:
                         <code>PageView</code>, <code>AddToCart</code>, <code>InitiateCheckout</code>, <code>Purchase</code> (con código único y monto en ARS) y <code>Contact</code>.
                     </p>
                     <form method="POST">
@@ -2016,7 +2023,7 @@ $days_of_week = [
                         </div>
                     <?php else: ?>
                         <p style="font-size:0.92rem;font-weight:700;color:#166534;margin-bottom:8px;">
-                            ✓ Producción (<code>public_html</code> y <code>/carta</code>) está 100% al día con <code>/github</code> (<?php echo (int)$deploy_status['total_files']; ?> archivos verificados).
+                            ✓ Producción (<code>public_html</code>, <code>/carta</code> y <code>/tienda</code>) está 100% al día con <code>/github</code> (<?php echo (int)$deploy_status['total_files']; ?> archivos verificados).
                         </p>
                     <?php endif; ?>
 
@@ -2031,7 +2038,7 @@ $days_of_week = [
                         </div>
                     <?php endif; ?>
 
-                    <form method="POST" onsubmit="return confirm('¿Publicar ahora los archivos desde /github hacia public_html y /carta? (Tus fotos en /Uploads, config.php y otras carpetas no se tocan)');" style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-top:8px;">
+                    <form method="POST" onsubmit="return confirm('¿Publicar ahora los archivos desde /github hacia public_html, /carta y /tienda? (Tus fotos en /Uploads, config.php y otras carpetas no se tocan)');" style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-top:8px;">
                         <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
                         <input type="hidden" name="action" value="deploy_from_github">
                         <?php if ($pendingCount === 0 && $obsCount === 0): ?>

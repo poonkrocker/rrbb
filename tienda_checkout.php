@@ -32,13 +32,18 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 $mpCfg           = rrbbGetMpConfig(isset($config) && is_array($config) ? $config : null);
 $MP_ACCESS_TOKEN = $mpCfg['access_token'];
 
-// URL base dinámica (soporta tanto arrabbiata.com.ar como pruebas en arrabbiata.com.ar/github)
+// URL base dinámica (soporta arrabbiata.com.ar, tienda.arrabbiata.com.ar y pruebas en /github)
 $rawHost = strtolower(trim((string)($_SERVER['HTTP_HOST'] ?? 'arrabbiata.com.ar')));
-if (!preg_match('/^(www\.)?(arrabbiata|lafamosa)\.com\.ar$/i', $rawHost)) {
+if (!preg_match('/^(www\.|tienda\.)?(arrabbiata|lafamosa)\.com\.ar$/i', $rawHost)) {
     $rawHost = 'arrabbiata.com.ar';
 }
 $dirPath  = rtrim(str_replace('\\', '/', dirname((string)($_SERVER['SCRIPT_NAME'] ?? ''))), '/');
 $BASE_URL = 'https://' . $rawHost . ($dirPath !== '' ? $dirPath : '');
+
+// Webhook unificado hacia el dominio principal (salvo staging en /github)
+$WEBHOOK_URL = (strpos($dirPath, '/github') === 0)
+    ? ($BASE_URL . '/tienda_webhook.php?source_news=webhooks')
+    : 'https://arrabbiata.com.ar/tienda_webhook.php?source_news=webhooks';
 
 try {
     ensureStoreOrdersSchema($pdo);
@@ -242,7 +247,7 @@ $preference = [
         'failure' => $BASE_URL . '/tienda_gracias.php?ref=' . urlencode($external_reference),
     ],
     'auto_return'          => 'approved',
-    'notification_url'     => $BASE_URL . '/tienda_webhook.php?source_news=webhooks',
+    'notification_url'     => $WEBHOOK_URL,
     'metadata'             => [
         'reference'     => $external_reference,
         'delivery_type' => $deliveryType,
