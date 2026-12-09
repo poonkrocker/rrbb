@@ -8,6 +8,7 @@ session_set_cookie_params([
 ]);
 session_start();
 require_once __DIR__ . '/db_connect.php';
+require_once __DIR__ . '/_mp_store_helpers.php';
 
 define('UPLOAD_DIR', $_SERVER['DOCUMENT_ROOT'] . '/Uploads/');
 define('UPLOAD_URL', '/Uploads/');
@@ -134,7 +135,18 @@ function isDeployableRepoFile(string $filename): bool {
     if ($filename[0] === '.') return false;
 
     $lower = strtolower($filename);
-    $never = ['readme.md', 'config.php', 'error_log', 'error_log.txt'];
+    $never = [
+        'readme.md',
+        'config.php',
+        'error_log',
+        'error_log.txt',
+        // Archivos personales de biblioteca / UNC (no corresponden al sitio de Arrabbiata)
+        'bib.html',
+        'csv.html',
+        'dni.html',
+        'rena.html',
+        'tools.html',
+    ];
     if (in_array($lower, $never, true)) return false;
     if (preg_match('/(\.tmp_deploy$|\-old\.|\.(log|sql|bak|env|md|zip|tar|gz|bkp|lk)$)/i', $filename)) return false;
 
@@ -1076,14 +1088,11 @@ $store_shipping_cost = getSetting($pdo, 'store_shipping_cost', '0');
 
 $deploy_status = inspectDeployStatus();
 
-$mp_token_raw = trim((string)(
-    $config['mercadopago']['access_token']
-    ?? $config['mp_access_token']
-    ?? getenv('MP_ACCESS_TOKEN')
-    ?: ''
-));
-$mp_token_configured = ($mp_token_raw !== '');
-$mp_token_preview    = $mp_token_configured ? (substr($mp_token_raw, 0, 12) . '••••••••') : '';
+$mp_cfg              = rrbbGetMpConfig(isset($config) && is_array($config) ? $config : null);
+$mp_token_configured = $mp_cfg['is_ready'];
+$mp_is_sandbox       = $mp_cfg['is_sandbox'];
+$mp_token_preview    = $mp_cfg['has_token']      ? (substr($mp_cfg['access_token'], 0, 12) . '••••••••') : '';
+$mp_pubkey_preview   = $mp_cfg['has_public_key'] ? (substr($mp_cfg['public_key'],   0, 12) . '••••••••') : '';
 
 $store_orders = [];
 try {
@@ -1832,14 +1841,21 @@ $days_of_week = [
                         <hr class="sub-divider">
 
                         <h3>Tienda Online y Pasarela Mercado Pago</h3>
-                        <?php if ($mp_token_configured): ?>
+                        <?php if ($mp_token_configured && !$mp_is_sandbox): ?>
                             <p style="background:#dcfce7;border:1.5px solid #86efac;color:#166534;padding:10px 14px;border-radius:8px;font-weight:700;margin:8px 0;">
-                                🟢 Cobro Real Activo — Access Token detectado en <code>config.php</code> (<code><?php echo htmlspecialchars($mp_token_preview, ENT_QUOTES, 'UTF-8'); ?></code>).
+                                🟢 Cobro Real Activo (Mercado Pago Wallet) — Access Token: <code><?php echo htmlspecialchars($mp_token_preview, ENT_QUOTES, 'UTF-8'); ?></code><?php if (!empty($mp_cfg['has_secret'])): ?> · Firma Webhook HMAC activa<?php endif; ?>.
+                            </p>
+                        <?php elseif ($mp_token_configured && $mp_is_sandbox): ?>
+                            <p style="background:#dbeafe;border:1.5px solid #93c5fd;color:#1e40af;padding:10px 14px;border-radius:8px;font-weight:700;margin:8px 0;">
+                                🔵 Modo Prueba / Sandbox Activo — Access Token: <code><?php echo htmlspecialchars($mp_token_preview, ENT_QUOTES, 'UTF-8'); ?></code>. No se realizan cobros reales.
                             </p>
                         <?php else: ?>
-                            <div style="background:#fef3c7;border:1.5px solid #fcd34d;color:#92400e;padding:12px 14px;border-radius:8px;font-size:0.9rem;line-height:1.5;margin:8px 0;">
-                                <strong>🟡 Modo Demo (Sin cobro real todavía):</strong> Falta agregar tu <strong>Access Token de Producción</strong> de Mercado Pago dentro de <code>/home/c2652217/config.php</code>:<br>
-                                <code style="display:inline-block;margin-top:6px;background:#fff;padding:4px 8px;border-radius:4px;color:#1e293b;">'mp_access_token' =&gt; 'APP_USR-tu-access-token-de-produccion',</code>
+                            <div style="background:#fef3c7;border:1.5px solid #fcd34d;color:#92400e;padding:12px 14px;border-radius:8px;font-size:0.9rem;line-height:1.55;margin:8px 0;">
+                                <strong>🟡 Modo Demo (Sin cobro real todavía):</strong> Agregá tu <strong>Access Token</strong> de Mercado Pago en <code>/home/c2652217/config.php</code> dentro de <code>'mercadopago'</code>:<br>
+                                <code style="display:block;margin-top:6px;background:#fff;padding:8px 10px;border-radius:4px;color:#1e293b;white-space:pre-wrap;">'mercadopago' =&gt; [
+    'access_token'   =&gt; 'APP_USR-tu-access-token',
+    'webhook_secret' =&gt; 'tu-clave-secreta-del-webhook',
+],</code>
                             </div>
                         <?php endif; ?>
 
@@ -1871,10 +1887,30 @@ $days_of_week = [
                         <tbody>
                             <?php foreach ($store_orders as $so):
                                 $soItems = json_decode((string)$so['items_json'], true) ?: [];
-                                $stClass = in_array($so['status'], ['approved', 'pending', 'demo'], true) ? $so['status'] : 'rejected';
-                                $stLabels = ['approved' => 'Pagado', 'pending' => 'Pendiente', 'demo' => 'Demo', 'rejected' => 'Rechazado', 'cancelled' => 'Cancelado'];
+                                $stClass = in_array($so['status'], ['approved', 'pending', 'in_process', 'demo'], true)
+                                    ? ($so['status'] === 'in_process' ? 'pending' : $so['status'])
+                                    : 'rejected';
+                                $stLabels = [
+                                    'approved'        => 'Pagado',
+                                    'pending'         => 'Pendiente',
+                                    'in_process'      => 'En revisión',
+                                    'demo'            => 'Demo',
+                                    'rejected'        => 'Rechazado',
+                                    'cancelled'       => 'Cancelado',
+                                    'refunded'        => 'Reembolsado',
+                                    'charged_back'    => 'Contracargo',
+                                    'amount_mismatch' => 'Monto distinto',
+                                ];
                                 $stLabel = $stLabels[$so['status']] ?? $so['status'];
                                 $waDigits = preg_replace('/\D+/', '', (string)$so['customer_phone']);
+                                if ($waDigits !== '') {
+                                    $waDigits = ltrim($waDigits, '0');
+                                    if (strlen($waDigits) === 10) {
+                                        $waDigits = '549' . $waDigits;
+                                    } elseif (strpos($waDigits, '54') === 0 && strpos($waDigits, '549') !== 0 && strlen($waDigits) === 12) {
+                                        $waDigits = '549' . substr($waDigits, 2);
+                                    }
+                                }
                             ?>
                             <tr>
                                 <td>

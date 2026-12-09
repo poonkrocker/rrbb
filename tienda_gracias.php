@@ -1,34 +1,101 @@
 <?php
 session_start();
 require_once __DIR__ . '/db_connect.php';
+require_once __DIR__ . '/_mp_store_helpers.php';
+date_default_timezone_set('America/Argentina/Cordoba');
 
-$isDemo = !empty($_GET['demo']);
-$status = $_GET['status'] ?? (!empty($_GET['ref']) ? 'success' : '');
-$ref    = $_GET['ref'] ?? ($_GET['external_reference'] ?? '');
-$total  = $_GET['total'] ?? '';
+$isDemo    = !empty($_GET['demo']);
+$ref       = trim((string)($_GET['ref'] ?? ($_GET['external_reference'] ?? '')));
+$paymentId = trim((string)($_GET['payment_id'] ?? ($_GET['collection_id'] ?? '')));
+$total     = '';
+$status    = '';
+$order     = null;
+
+if ($ref !== '') {
+    try {
+        ensureStoreOrdersSchema($pdo);
+        $st = $pdo->prepare("SELECT * FROM store_orders WHERE reference = ? LIMIT 1");
+        $st->execute([$ref]);
+        $order = $st->fetch(PDO::FETCH_ASSOC) ?: null;
+
+        // Respaldo inmediato: si el usuario vuelve desde Mercado Pago con payment_id
+        // antes de que llegue el webhook, consultamos directo a la API de MP para sincronizar.
+        $mpCfg = rrbbGetMpConfig(isset($config) && is_array($config) ? $config : null);
+        if (
+            $order
+            && $order['status'] === 'pending'
+            && $paymentId !== ''
+            && preg_match('/^\d+$/', $paymentId)
+            && $mpCfg['access_token'] !== ''
+        ) {
+            $ch = curl_init('https://api.mercadopago.com/v1/payments/' . rawurlencode($paymentId));
+            curl_setopt_array($ch, [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_HTTPHEADER     => ['Authorization: Bearer ' . $mpCfg['access_token']],
+                CURLOPT_TIMEOUT        => 10,
+            ]);
+            $resBody  = curl_exec($ch);
+            $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+
+            if ($resBody !== false && $httpCode >= 200 && $httpCode < 300) {
+                $pay = json_decode((string)$resBody, true);
+                if (is_array($pay) && trim((string)($pay['external_reference'] ?? '')) === $order['reference']) {
+                    rrbbSyncStoreOrderPayment(
+                        $pdo,
+                        isset($config) && is_array($config) ? $config : null,
+                        (string)$order['reference'],
+                        $paymentId,
+                        strtolower(trim((string)($pay['status'] ?? 'pending'))),
+                        trim((string)($pay['status_detail'] ?? '')),
+                        round((float)($pay['transaction_amount'] ?? 0), 2),
+                        strtoupper(trim((string)($pay['currency_id'] ?? 'ARS')))
+                    );
+                    $st->execute([$ref]);
+                    $order = $st->fetch(PDO::FETCH_ASSOC) ?: $order;
+                }
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('tienda_gracias sync error: ' . $e->getMessage());
+    }
+}
+
+if ($order) {
+    $total  = number_format((float)$order['total'], 2, '.', '');
+    $status = strtolower((string)$order['status']);
+    if ($status === 'demo') $isDemo = true;
+} elseif ($isDemo) {
+    $total  = trim((string)($_GET['total'] ?? ''));
+    $status = 'demo';
+}
 
 if ($isDemo) {
-    $title = 'Pedido de prueba registrado (Modo Demo)';
-    $msg   = 'Todavía no hay un Access Token de Mercado Pago configurado en el servidor, por lo que no se realizó ningún cobro real.';
+    $title     = 'Pedido de prueba registrado (Modo Demo)';
+    $msg       = 'Todavía no hay un Access Token de Mercado Pago configurado en el servidor, por lo que no se realizó ningún cobro real.';
     $isSuccess = false;
+    $clearCart = true;
 } else {
     $titles = [
-        'success'  => '¡Gracias por tu compra!',
-        'approved' => '¡Gracias por tu compra!',
-        'pending'  => 'Tu pago está pendiente',
-        'failure'  => 'El pago no se completó',
-        ''         => '¡Gracias por tu compra!',
+        'approved'   => '¡Gracias por tu compra!',
+        'pending'    => 'Tu pago está pendiente',
+        'in_process' => 'Tu pago está en revisión',
+        'rejected'   => 'El pago no se completó',
+        'cancelled'  => 'El pago fue cancelado',
+        ''           => 'Estado de tu pedido',
     ];
     $messages = [
-        'success'  => 'Recibimos tu pago y ya estamos preparando tu pedido. Nos comunicaremos con vos a los datos que dejaste.',
-        'approved' => 'Recibimos tu pago y ya estamos preparando tu pedido. Nos comunicaremos con vos a los datos que dejaste.',
-        'pending'  => 'Cuando se acredite el pago, vamos a preparar tu pedido. Si tenés dudas, escribinos por WhatsApp.',
-        'failure'  => 'No pudimos procesar el pago. Podés intentarlo de nuevo desde la tienda.',
-        ''         => 'Recibimos tu pedido. Te contactaremos por los datos que dejaste.',
+        'approved'   => 'Recibimos tu pago y ya estamos preparando tu pedido. Nos comunicaremos con vos a los datos que dejaste.',
+        'pending'    => 'Cuando se acredite el pago, vamos a preparar tu pedido. Si tenés dudas, escribinos por WhatsApp.',
+        'in_process' => 'Mercado Pago está revisando el pago. Te avisamos apenas se acredite.',
+        'rejected'   => 'No pudimos procesar el pago. Tu carrito sigue guardado para que puedas intentarlo de nuevo.',
+        'cancelled'  => 'El pago fue cancelado. Tu carrito sigue guardado por si querés volver a intentarlo.',
+        ''           => 'No encontramos el comprobante de ese pedido. Si ya pagaste, escribinos por WhatsApp.',
     ];
-    $title = $titles[$status] ?? $titles[''];
-    $msg   = $messages[$status] ?? $messages[''];
-    $isSuccess = in_array($status, ['success', 'approved'], true);
+    $title     = $titles[$status] ?? $titles[''];
+    $msg       = $messages[$status] ?? $messages[''];
+    $isSuccess = ($status === 'approved');
+    $clearCart = in_array($status, ['approved', 'pending', 'in_process'], true);
 }
 
 $analytics_source = 'tienda';
@@ -103,53 +170,36 @@ $track_endpoint   = 'carta/track.php';
         </div>
     </section>
 
-<?php if ($isSuccess): ?>
+<?php if ($clearCart): ?>
+<script>
+try { localStorage.removeItem('store_cart'); } catch (e) {}
+</script>
+<?php endif; ?>
+
+<?php if ($isSuccess && $order): ?>
 <script>
 document.addEventListener('DOMContentLoaded', function() {
-    const orderRef = <?php echo json_encode((string)$ref); ?> || ('TIENDA-' + Date.now());
-    const urlTotal = parseFloat(<?php echo json_encode((string)$total); ?>) || 0;
-    const dedupKey = 'rrbb_tracked_' + orderRef;
+    const orderRef  = <?php echo json_encode((string)$order['reference']); ?>;
+    const calcTotal = <?php echo json_encode(round((float)$order['total'], 2)); ?>;
+    const dedupKey  = 'rrbb_tracked_' + orderRef;
     try {
         if (sessionStorage.getItem(dedupKey)) return;
         sessionStorage.setItem(dedupKey, '1');
     } catch (e) {}
 
-    let pending = null;
-    try {
-        pending = JSON.parse(sessionStorage.getItem('rrbb_pending_store_order') || 'null');
-        sessionStorage.removeItem('rrbb_pending_store_order');
-    } catch (e) {}
-
-    const items = (pending && Array.isArray(pending.items)) ? pending.items : [];
-    const calcTotal = urlTotal > 0 ? urlTotal : items.reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.qty) || 1), 0);
+    const items = <?php echo json_encode(json_decode((string)$order['items_json'], true) ?: [], JSON_UNESCAPED_UNICODE); ?>;
     const itemCount = items.reduce((s, i) => s + (Number(i.qty) || 1), 0) || 1;
 
-    if (calcTotal > 0) {
-        if (typeof window.rrbbTrack === 'function') {
-            window.rrbbTrack('purchase', {
-                orderCode: orderRef,
-                total: calcTotal,
-                itemCount: itemCount,
-                deliveryType: pending?.delivery?.type || 'retiro',
-                paymentMethod: 'Mercado Pago',
-                isPreorder: false,
-                items: items
-            });
-        }
-        if (typeof window.rrbbTrackBeacon === 'function' && items.length > 0) {
-            window.rrbbTrackBeacon({
-                type: 'order',
-                source: 'tienda',
-                order_code: orderRef,
-                customer_phone: pending?.customer?.phone || '',
-                delivery_type: pending?.delivery?.type || 'retiro',
-                payment_method: 'Mercado Pago',
-                total: calcTotal,
-                pickup_time: 'Tienda Online',
-                item_count: itemCount,
-                items: items.map(i => ({ name: i.name, qty: i.qty, price: i.price }))
-            });
-        }
+    if (calcTotal > 0 && typeof window.rrbbTrack === 'function') {
+        window.rrbbTrack('purchase', {
+            orderCode: orderRef,
+            total: calcTotal,
+            itemCount: itemCount,
+            deliveryType: <?php echo json_encode((string)$order['delivery_type']); ?>,
+            paymentMethod: 'Mercado Pago',
+            isPreorder: false,
+            items: items.map(i => ({ item_id: String(i.item_id || i.name), item_name: i.name, price: Number(i.price) || 0, quantity: Number(i.qty) || 1 }))
+        });
     }
 });
 </script>

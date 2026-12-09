@@ -10,6 +10,10 @@
 
     .store-card { cursor: pointer; }
     .store-cart-modal .checkout-section { margin-top: 12px; }
+    .store-cart-modal.brick-mode {
+        max-width: 540px;
+        width: 94%;
+    }
 
     .store-cart-modal .qty-controls {
         display: inline-flex;
@@ -74,5 +78,100 @@
         padding: 3px 8px;
         border-radius: 4px;
         z-index: 2;
+    }
+
+    /* Checkout API embebido (Payment Brick + Status Screen Brick) */
+    .store-pay-summary {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+        background: var(--crema);
+        border: 2px solid var(--ocre-d);
+        border-radius: 6px;
+        padding: 10px 12px;
+        margin-bottom: 12px;
+        font-size: 0.9rem;
+    }
+    .store-pay-summary strong { color: var(--rojo); font-size: 1.05rem; }
+    .store-sandbox-pill {
+        background: #dbeafe;
+        border: 1.5px solid #60a5fa;
+        color: #1e40af;
+        border-radius: 6px;
+        padding: 7px 10px;
+        font-size: 0.82rem;
+        font-weight: 700;
+        margin-bottom: 10px;
+        text-align: center;
+    }
+    .store-pay-error {
+        display: none;
+        background: #fee2e2;
+        border: 1.5px solid #f87171;
+        color: #991b1b;
+        border-radius: 6px;
+        padding: 9px 11px;
+        font-size: 0.86rem;
+        font-weight: 600;
+        margin-bottom: 10px;
+    }
+    .store-pay-error.active { display: block; }
+    .store-brick-loading {
+        text-align: center;
+        padding: 24px 10px;
+        font-size: 0.92rem;
+        color: #6b5a45;
+    }
+    .store-back-link {
+        background: none;
+        border: none;
+        color: var(--azul-elec);
+        font-weight: 700;
+        font-size: 0.86rem;
+        cursor: pointer;
+        padding: 2px 0;
+        text-decoration: underline;
+    }
+    .store-result-ref {
+        text-align: center;
+        font-size: 0.88rem;
+        color: #6b5a45;
+        margin-bottom: 10px;
+    }
+    .store-result-ref strong { color: var(--azul-elec); }
+    .store-mp-app-wrap {
+        margin-bottom: 12px;
+    }
+    .store-mp-app-btn {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        width: 100%;
+        padding: 13px 16px;
+        background: #009EE3;
+        color: #fff !important;
+        border: 2px solid #007EB5;
+        border-radius: 6px;
+        font-family: var(--font-body);
+        font-weight: 700;
+        font-size: 0.96rem;
+        text-decoration: none;
+        text-align: center;
+        box-shadow: 3px 3px 0 #007EB5;
+        transition: transform .12s ease, background .12s ease;
+    }
+    .store-mp-app-btn:hover {
+        background: #0089C7;
+        transform: translate(-1px, -1px);
+    }
+    .store-mp-hint {
+        margin: 8px 0 0;
+        text-align: center;
+        font-size: 0.8rem;
+        color: #6b5a45;
+        line-height: 1.4;
     }
 </style>

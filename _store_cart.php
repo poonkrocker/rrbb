@@ -1,11 +1,17 @@
 <?php
 /**
- * _store_cart.php — Carrito de TIENDA (modal + JS), separado del de la carta.
+ * _store_cart.php — Carrito de TIENDA (modal + JS), separado del carrito de pizzas.
  *
- * Compartido por tienda.php e index.php.
- * Usa localStorage 'store_cart' (no se mezcla con el carrito de pizzas).
+ * Flujo en 2 pasos optimizado para abrir la app de Mercado Pago en iPhone / Android:
+ *   Paso 1: Carrito + datos del comprador -> genera la orden y la preferencia Wallet.
+ *   Paso 2: Resumen + botón `<a href="init_point">` directo (gesto de usuario real que
+ *           dispara Universal Links en iOS Safari para abrir la app de Mercado Pago).
+ *
+ * El carrito NO se borra antes de pagar; se limpia en `tienda_gracias.php` al confirmarse.
  */
 $__store_ship_cost = isset($store_shipping_cost) ? (float)$store_shipping_cost : 0.0;
+$__mp_cfg          = (isset($mp_store_cfg) && is_array($mp_store_cfg)) ? $mp_store_cfg : [];
+$__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
 ?>
 <!-- Botón flotante carrito de tienda -->
 <div class="cart-container" id="storeCartContainer" style="display:none;">
@@ -19,47 +25,77 @@ $__store_ship_cost = isset($store_shipping_cost) ? (float)$store_shipping_cost :
 
 <div class="cart-modal store-cart-modal" id="storeCartModal">
     <div class="cart-modal-header">
-        <h3>Tu Compra</h3>
+        <h3 id="storeModalTitle">Tu Compra</h3>
         <button type="button" class="cart-modal-close" onclick="closeStoreCart()" aria-label="Cerrar ventana">✕</button>
     </div>
 
-    <div class="cart-items" id="storeCartItems"></div>
+    <!-- PASO 1: Carrito + Datos del comprador -->
+    <div id="storeStepCart">
+        <div class="cart-items" id="storeCartItems"></div>
 
-    <div class="cart-total">
-        Total: $<span id="storeCartTotal">0</span>
+        <div class="cart-total">
+            Total: $<span id="storeCartTotal">0</span>
+        </div>
+
+        <div class="checkout-section">
+            <div class="input-group">
+                <input type="text" id="storeName" placeholder="Nombre y apellido" required autocomplete="name">
+            </div>
+            <div class="input-group">
+                <input type="email" id="storeEmail" placeholder="Email (para el comprobante)" required autocomplete="email">
+            </div>
+            <div class="input-group">
+                <input type="tel" id="storePhone" placeholder="Teléfono / WhatsApp" required autocomplete="tel">
+            </div>
+            <div class="input-group">
+                <div class="delivery-toggle">
+                    <button type="button" class="delivery-btn active" id="storeBtnRetiro" onclick="setStoreDelivery('retiro')">🏪 Retiro en local</button>
+                    <button type="button" class="delivery-btn" id="storeBtnEnvio" onclick="setStoreDelivery('envio')">🛵 Envío a domicilio</button>
+                </div>
+                <div id="storeAddressGroup" style="display:none">
+                    <input type="text" id="storeAddress" placeholder="Dirección completa de entrega" autocomplete="street-address">
+                </div>
+                <div id="storeShippingNotice" class="store-shipping-note">
+                    <?php if ($__store_ship_cost > 0): ?>
+                        🛵 Costo de envío a domicilio: <strong>$<?php echo fmtArs($__store_ship_cost); ?></strong> (sumado al total).
+                    <?php else: ?>
+                        🛵 El costo del envío no está incluido en este total y se coordina por WhatsApp luego de la compra.
+                    <?php endif; ?>
+                </div>
+            </div>
+        </div>
+
+        <div class="cart-actions">
+            <button type="button" class="clear-cart" onclick="clearStoreCart()">Vaciar</button>
+            <button type="button" class="send-order" id="storeContinueBtn" onclick="checkoutStore()">Continuar al pago</button>
+        </div>
     </div>
 
-    <div class="checkout-section">
-        <div class="input-group">
-            <input type="text" id="storeName" placeholder="Nombre y apellido" required autocomplete="name">
-        </div>
-        <div class="input-group">
-            <input type="email" id="storeEmail" placeholder="Email (para el comprobante)" required autocomplete="email">
-        </div>
-        <div class="input-group">
-            <input type="tel" id="storePhone" placeholder="Teléfono / WhatsApp" required autocomplete="tel">
-        </div>
-        <div class="input-group">
-            <div class="delivery-toggle">
-                <button type="button" class="delivery-btn active" id="storeBtnRetiro" onclick="setStoreDelivery('retiro')">🏪 Retiro en local</button>
-                <button type="button" class="delivery-btn" id="storeBtnEnvio" onclick="setStoreDelivery('envio')">🛵 Envío a domicilio</button>
-            </div>
-            <div id="storeAddressGroup" style="display:none">
-                <input type="text" id="storeAddress" placeholder="Dirección completa de entrega" autocomplete="street-address">
-            </div>
-            <div id="storeShippingNotice" class="store-shipping-note">
-                <?php if ($__store_ship_cost > 0): ?>
-                    🛵 Costo de envío a domicilio: <strong>$<?php echo fmtArs($__store_ship_cost); ?></strong> (sumado al total).
-                <?php else: ?>
-                    🛵 El costo del envío no está incluido en este total y se coordina por WhatsApp luego de la compra.
-                <?php endif; ?>
+    <!-- PASO 2: Confirmación + Enlace <a> directo hacia Mercado Pago (Universal Link iOS/Android) -->
+    <div id="storeStepPay" style="display:none;">
+        <?php if ($__mp_sandbox): ?>
+            <div class="store-sandbox-pill">🧪 Modo Prueba (Sandbox) — No se realizan cobros reales</div>
+        <?php endif; ?>
+        <div class="store-pay-summary">
+            <div>
+                <div style="font-size:.82rem;color:#6b5a45;">Pedido <strong id="storePayRef" style="color:var(--azul-elec);font-size:.9rem;"></strong></div>
+                <div id="storePaySummaryMeta" style="font-size:.82rem;color:#6b5a45;margin-top:2px;"></div>
+                <div style="margin-top:6px;">Total a pagar: <strong>$<span id="storePayTotal">0</span></strong></div>
             </div>
         </div>
-    </div>
 
-    <div class="cart-actions">
-        <button type="button" class="clear-cart" onclick="clearStoreCart()">Vaciar</button>
-        <button type="button" class="send-order" onclick="checkoutStore()">Pagar online</button>
+        <div class="store-mp-app-wrap">
+            <a id="storeMpAppLink" class="store-mp-app-btn" href="#">
+                💳 Pagar con Mercado Pago
+            </a>
+            <p class="store-mp-hint">
+                Tocá el botón para abrir Mercado Pago y confirmar tu compra de forma segura.
+            </p>
+        </div>
+
+        <div style="text-align:center;margin-top:10px;">
+            <button type="button" class="store-back-link" onclick="backToStoreCartStep()">← Editar datos o productos</button>
+        </div>
     </div>
 </div>
 
@@ -97,7 +133,8 @@ $__store_ship_cost = isset($store_shipping_cost) ? (float)$store_shipping_cost :
             const el = document.getElementById(id);
             if (el) {
                 const navMenu = document.querySelector('.nav-menu');
-                const submenu = document.querySelector('.category-submenu');
+                const section = el.closest('.menu-container') || document;
+                const submenu = section.querySelector('.category-submenu');
                 const offset  = (submenu ? submenu.offsetHeight : 0) + (navMenu ? navMenu.offsetHeight + 16 : 8);
                 const y = el.getBoundingClientRect().top + window.pageYOffset - offset;
                 window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
@@ -266,24 +303,43 @@ $__store_ship_cost = isset($store_shipping_cost) ? (float)$store_shipping_cost :
         container.classList.add('active');
     }
 
+    function showStoreStep(step) {
+        const titleEl  = document.getElementById('storeModalTitle');
+        const stepCart = document.getElementById('storeStepCart');
+        const stepPay  = document.getElementById('storeStepPay');
+        if (stepCart) stepCart.style.display = (step === 'cart') ? 'block' : 'none';
+        if (stepPay)  stepPay.style.display  = (step === 'pay')  ? 'block' : 'none';
+        if (titleEl)  titleEl.textContent    = (step === 'pay')  ? 'Confirmar y Pagar' : 'Tu Compra';
+    }
+
+    function backToStoreCartStep() {
+        showStoreStep('cart');
+    }
+
     function toggleStoreCart() {
         const modal   = document.getElementById('storeCartModal');
         const overlay = document.getElementById('storeOverlay');
         if (!modal || !overlay) return;
         const isVisible = modal.classList.contains('active') || modal.style.display === 'block';
-        modal.style.display   = isVisible ? 'none' : 'block';
-        overlay.style.display = isVisible ? 'none' : 'block';
-        modal.classList.toggle('active', !isVisible);
-        overlay.classList.toggle('active', !isVisible);
+        if (isVisible) {
+            closeStoreCart();
+            return;
+        }
+        showStoreStep('cart');
+        modal.style.display   = 'block';
+        overlay.style.display = 'block';
+        modal.classList.add('active');
+        overlay.classList.add('active');
         updateStoreCartUI();
 
-        if (!isVisible && typeof window.rrbbTrack === 'function') {
+        if (typeof window.rrbbTrack === 'function') {
             const cart = getStoreCart();
             if (cart.length > 0) {
-                const total = cart.reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.quantity) || 1), 0);
+                const sub   = cart.reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.quantity) || 1), 0);
+                const ship  = (storeDeliveryType === 'envio' && STORE_SHIPPING_COST > 0) ? STORE_SHIPPING_COST : 0;
                 const count = cart.reduce((s, i) => s + (Number(i.quantity) || 1), 0);
                 window.rrbbTrack('begin_checkout', {
-                    total: total,
+                    total: sub + ship,
                     itemCount: count,
                     items: cart.map(i => ({ item_id: String(i.id), item_name: i.name, price: Number(i.price) || 0, quantity: Number(i.quantity) || 1 }))
                 });
@@ -296,6 +352,7 @@ $__store_ship_cost = isset($store_shipping_cost) ? (float)$store_shipping_cost :
         const overlay = document.getElementById('storeOverlay');
         if (modal)   { modal.style.display = 'none'; modal.classList.remove('active'); }
         if (overlay) { overlay.style.display = 'none'; overlay.classList.remove('active'); }
+        showStoreStep('cart');
     }
 
     function clearStoreCart() {
@@ -350,9 +407,9 @@ $__store_ship_cost = isset($store_shipping_cost) ? (float)$store_shipping_cost :
             delivery: { type: storeDeliveryType, address }
         };
 
-        const btn = document.querySelector('#storeCartModal .send-order');
+        const btn = document.getElementById('storeContinueBtn');
         const prevText = btn ? btn.textContent : '';
-        if (btn) { btn.disabled = true; btn.textContent = 'Generando pago...'; }
+        if (btn) { btn.disabled = true; btn.textContent = 'Preparando pago...'; }
 
         try {
             const res = await fetch('tienda_checkout.php', {
@@ -362,23 +419,29 @@ $__store_ship_cost = isset($store_shipping_cost) ? (float)$store_shipping_cost :
             });
             const data = await res.json();
 
-            if (data.ok && data.checkout_url) {
-                try {
-                    sessionStorage.setItem('rrbb_pending_store_order', JSON.stringify({
-                        customer: { name, email, phone },
-                        delivery: { type: storeDeliveryType, address },
-                        items: cart.map(i => ({
-                            name: i.name,
-                            qty: i.quantity,
-                            price: i.price,
-                            item_id: String(i.id),
-                            item_name: i.name,
-                            quantity: i.quantity
-                        }))
-                    }));
-                } catch (e) {}
+            if (data.ok && data.demo && data.checkout_url) {
                 localStorage.removeItem(STORE_CART_KEY);
                 window.location.href = data.checkout_url;
+                return;
+            }
+
+            if (data.ok && data.checkout_url) {
+                const refEl  = document.getElementById('storePayRef');
+                const totEl  = document.getElementById('storePayTotal');
+                const metaEl = document.getElementById('storePaySummaryMeta');
+                const linkEl = document.getElementById('storeMpAppLink');
+
+                if (refEl)  refEl.textContent  = '#' + (data.reference || '');
+                if (totEl)  totEl.textContent  = fmtStoreArs(data.total || 0);
+                if (metaEl) {
+                    metaEl.textContent = storeDeliveryType === 'envio'
+                        ? ('🛵 Envío a ' + address)
+                        : '🏪 Retiro en local (27 de abril 798)';
+                }
+                if (linkEl) linkEl.href = data.checkout_url;
+
+                if (btn) { btn.disabled = false; btn.textContent = prevText; }
+                showStoreStep('pay');
             } else {
                 alert(data.error || 'No se pudo iniciar el pago. Intentá de nuevo.');
                 if (btn) { btn.disabled = false; btn.textContent = prevText; }

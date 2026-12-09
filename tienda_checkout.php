@@ -1,19 +1,20 @@
 <?php
 /**
- * tienda_checkout.php — Crea una preferencia de pago de Mercado Pago (Checkout Pro) para la Tienda.
+ * tienda_checkout.php — Crea la orden en `store_orders` y genera la preferencia de
+ *                       Mercado Pago Wallet (`purpose = 'wallet_purchase'`) para pagar
+ *                       con cuenta / app de Mercado Pago (sin pago como invitado).
  *
  * Seguridad y trazabilidad:
- *   1. Re-valida cada producto y cada variante contra la base de datos (ignora precios del navegador).
- *   2. Suma el costo de envío configurado en site_settings ('store_shipping_cost') si eligió envío.
- *   3. Guarda el pedido completo (cliente, email, teléfono, dirección, ítems) en `store_orders`.
- *   4. Lee el Access Token de Mercado Pago desde `/home/c2652217/config.php` (`$config['mp_access_token']`
- *      o `$config['mercadopago']['access_token']`) fuera del repositorio público.
- *   5. Si aún no hay Access Token cargado, opera en MODO DEMO (avisa y redirige a tienda_gracias.php).
+ *   1. Re-valida productos, variantes, stock acumulado y costo de envío contra la BD.
+ *   2. Guarda el pedido en `store_orders` (si falla la BD, aborta sin generar pago).
+ *   3. Devuelve `checkout_url` (`init_point`) para que el modal muestre un enlace `<a>`
+ *      directo (en iPhone Safari dispara el Universal Link hacia la app de Mercado Pago).
  */
 
 declare(strict_types=1);
 session_start();
 require_once __DIR__ . '/db_connect.php';
+require_once __DIR__ . '/_mp_store_helpers.php';
 date_default_timezone_set('America/Argentina/Cordoba');
 
 header('Content-Type: application/json; charset=utf-8');
@@ -28,13 +29,8 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     fail('Método no permitido.', 405);
 }
 
-// ── 1. Resolver Access Token de Mercado Pago (desde config.php externo o env) ──
-$MP_ACCESS_TOKEN = trim((string)(
-    $config['mercadopago']['access_token']
-    ?? $config['mp_access_token']
-    ?? getenv('MP_ACCESS_TOKEN')
-    ?: ''
-));
+$mpCfg           = rrbbGetMpConfig(isset($config) && is_array($config) ? $config : null);
+$MP_ACCESS_TOKEN = $mpCfg['access_token'];
 
 // URL base dinámica (soporta tanto arrabbiata.com.ar como pruebas en arrabbiata.com.ar/github)
 $rawHost = strtolower(trim((string)($_SERVER['HTTP_HOST'] ?? 'arrabbiata.com.ar')));
@@ -44,39 +40,13 @@ if (!preg_match('/^(www\.)?(arrabbiata|lafamosa)\.com\.ar$/i', $rawHost)) {
 $dirPath  = rtrim(str_replace('\\', '/', dirname((string)($_SERVER['SCRIPT_NAME'] ?? ''))), '/');
 $BASE_URL = 'https://' . $rawHost . ($dirPath !== '' ? $dirPath : '');
 
-// ── 2. Asegurar tabla store_orders ───────────────────────────────────────────
-function ensureStoreOrdersSchema(PDO $pdo): void {
-    $pdo->exec("
-        CREATE TABLE IF NOT EXISTS store_orders (
-            id               BIGINT AUTO_INCREMENT PRIMARY KEY,
-            reference        VARCHAR(48) NOT NULL UNIQUE,
-            customer_name    VARCHAR(140) NOT NULL,
-            customer_email   VARCHAR(160) NOT NULL,
-            customer_phone   VARCHAR(48) NOT NULL,
-            delivery_type    VARCHAR(16) NOT NULL DEFAULT 'retiro',
-            address          VARCHAR(255) NULL,
-            shipping_cost    DECIMAL(10,2) NOT NULL DEFAULT 0.00,
-            total            DECIMAL(10,2) NOT NULL,
-            items_json       TEXT NOT NULL,
-            mp_preference_id VARCHAR(96) NULL,
-            mp_payment_id    VARCHAR(64) NULL,
-            status           VARCHAR(24) NOT NULL DEFAULT 'pending',
-            stock_deducted   TINYINT(1) NOT NULL DEFAULT 0,
-            created_at       DATETIME NOT NULL,
-            updated_at       DATETIME NOT NULL,
-            INDEX idx_created (created_at),
-            INDEX idx_status (status)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-    ");
-}
-
 try {
     ensureStoreOrdersSchema($pdo);
 } catch (Throwable $e) {
     error_log('store_orders schema error: ' . $e->getMessage());
+    fail('Error interno de configuración de la tienda.', 500);
 }
 
-// ── 3. Leer y validar el payload del carrito ─────────────────────────────────
 $raw  = (string)file_get_contents('php://input');
 $data = json_decode($raw, true);
 if (!is_array($data)) fail('Solicitud inválida.');
@@ -97,10 +67,12 @@ $deliveryType = (($delivery['type'] ?? 'retiro') === 'envio') ? 'envio' : 'retir
 $address      = substr(trim((string)($delivery['address'] ?? '')), 0, 255);
 if ($deliveryType === 'envio' && $address === '') fail('Falta la dirección de envío.');
 
-// ── 4. Re-validar productos y variantes contra la BD ─────────────────────────
-$validated   = [];
-$storedItems = [];
-$total       = 0.0;
+// ── Re-validar productos, variantes y stock acumulado contra la BD ───────────
+$validated    = [];
+$storedItems  = [];
+$total        = 0.0;
+$totalQtyById = [];
+$itemMetaById = [];
 
 try {
     $stmt = $pdo->prepare("
@@ -129,7 +101,7 @@ try {
         if ((int)$row['is_visible'] !== 1) fail('Un producto ya no está disponible: ' . $row['name']);
         if (stripos((string)$row['cat_name'], 'Tienda') === false) fail('Producto no válido para la tienda.');
 
-        $rawVariant = trim((string)($line['variantId'] ?? ''));
+        $rawVariant  = trim((string)($line['variantId'] ?? ''));
         $variantDbId = null;
 
         if ($rawVariant !== '') {
@@ -141,15 +113,8 @@ try {
             $price = (float)$vrow['price'];
             $title = $row['name'] . ' — ' . $vrow['name'];
         } else {
-            if ($row['secondary_price'] !== null) {
-                $avail = (int)$row['secondary_price'];
-                if ($avail <= 0) {
-                    fail('Producto agotado: ' . $row['name']);
-                }
-                if ($qty > $avail) {
-                    fail("Solo quedan {$avail} unidades disponibles de {$row['name']}.");
-                }
-            }
+            $totalQtyById[$id] = ($totalQtyById[$id] ?? 0) + $qty;
+            $itemMetaById[$id] = $row;
             $price = (float)$row['price'];
             $title = (string)$row['name'];
         }
@@ -161,7 +126,7 @@ try {
 
         $validated[] = [
             'id'          => $variantDbId ? ($row['id'] . '_v' . $variantDbId) : (string)$row['id'],
-            'title'       => $title,
+            'title'       => substr($title, 0, 200),
             'quantity'    => $qty,
             'unit_price'  => round($price, 2),
             'currency_id' => 'ARS',
@@ -175,6 +140,16 @@ try {
             'price'      => round($price, 2),
         ];
     }
+
+    // Validar stock acumulado por producto (evita bypass con líneas repetidas)
+    foreach ($totalQtyById as $iid => $sumQty) {
+        $row = $itemMetaById[$iid];
+        if ($row['secondary_price'] !== null) {
+            $avail = (int)$row['secondary_price'];
+            if ($avail <= 0) fail('Producto agotado: ' . $row['name']);
+            if ($sumQty > $avail) fail("Solo quedan {$avail} unidades disponibles de {$row['name']}.");
+        }
+    }
 } catch (PDOException $e) {
     error_log('Checkout tienda - error BD: ' . $e->getMessage());
     fail('Error interno al validar el pedido.', 500);
@@ -184,7 +159,7 @@ if (empty($validated) || $total <= 0) {
     fail('No hay productos válidos para pagar.');
 }
 
-// ── 5. Costo de envío configurado en site_settings ───────────────────────────
+// ── Costo de envío configurado en site_settings ──────────────────────────────
 $shippingCost = 0.0;
 if ($deliveryType === 'envio') {
     try {
@@ -207,9 +182,9 @@ if ($deliveryType === 'envio') {
     }
 }
 
-$total = round($total, 2);
+$total              = round($total, 2);
 $external_reference = 'TIENDA-' . date('md-Hi') . '-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 5));
-$initialStatus = ($MP_ACCESS_TOKEN === '') ? 'demo' : 'pending';
+$initialStatus      = ($MP_ACCESS_TOKEN === '') ? 'demo' : 'pending';
 
 try {
     $nowStr = date('Y-m-d H:i:s');
@@ -235,36 +210,40 @@ try {
     ]);
 } catch (Throwable $e) {
     error_log('No se pudo guardar store_orders: ' . $e->getMessage());
+    fail('No pudimos registrar tu pedido en este momento. Intentá nuevamente.', 500);
 }
 
-// ── 6. MODO DEMO (cuando aún no se cargó mp_access_token en config.php) ──────
+// ── Modo Demo (sin Access Token en config.php) ───────────────────────────────
 if ($MP_ACCESS_TOKEN === '') {
     echo json_encode([
         'ok'           => true,
         'demo'         => true,
+        'reference'    => $external_reference,
+        'total'        => $total,
         'checkout_url' => $BASE_URL . '/tienda_gracias.php?demo=1&ref=' . urlencode($external_reference)
                           . '&total=' . urlencode(number_format($total, 2, '.', '')),
     ], JSON_UNESCAPED_UNICODE);
     exit;
 }
 
-// ── 7. Crear Preferencia en Mercado Pago Checkout Pro ────────────────────────
+// ── Crear Preferencia Wallet de Mercado Pago (solo usuarios con cuenta MP) ───
 $preference = [
-    'items' => $validated,
-    'payer' => [
+    'items'                => $validated,
+    'payer'                => [
         'name'  => $name,
         'email' => $email,
     ],
+    'purpose'              => 'wallet_purchase',
     'external_reference'   => $external_reference,
     'statement_descriptor' => 'ARRABBIATA',
-    'back_urls' => [
-        'success' => $BASE_URL . '/tienda_gracias.php?status=approved&ref=' . urlencode($external_reference) . '&total=' . urlencode(number_format($total, 2, '.', '')),
-        'pending' => $BASE_URL . '/tienda_gracias.php?status=pending&ref='  . urlencode($external_reference) . '&total=' . urlencode(number_format($total, 2, '.', '')),
-        'failure' => $BASE_URL . '/tienda_gracias.php?status=failure&ref='  . urlencode($external_reference),
+    'back_urls'            => [
+        'success' => $BASE_URL . '/tienda_gracias.php?ref=' . urlencode($external_reference),
+        'pending' => $BASE_URL . '/tienda_gracias.php?ref=' . urlencode($external_reference),
+        'failure' => $BASE_URL . '/tienda_gracias.php?ref=' . urlencode($external_reference),
     ],
-    'auto_return'      => 'approved',
-    'notification_url' => $BASE_URL . '/tienda_webhook.php',
-    'metadata' => [
+    'auto_return'          => 'approved',
+    'notification_url'     => $BASE_URL . '/tienda_webhook.php?source_news=webhooks',
+    'metadata'             => [
         'reference'     => $external_reference,
         'delivery_type' => $deliveryType,
         'address'       => $address,
@@ -303,12 +282,14 @@ if ($httpCode >= 200 && $httpCode < 300 && !empty($mp['init_point'])) {
 
     echo json_encode([
         'ok'            => true,
-        'checkout_url'  => $mp['init_point'],
+        'sandbox'       => $mpCfg['is_sandbox'],
+        'checkout_url'  => (string)$mp['init_point'],
         'preference_id' => $mp['id'] ?? null,
         'reference'     => $external_reference,
+        'total'         => $total,
     ], JSON_UNESCAPED_UNICODE);
     exit;
 }
 
 error_log('MP error (' . $httpCode . '): ' . $response);
-fail('No se pudo generar el pago en Mercado Pago. Revisá el Access Token en config.php.', 502);
+fail('No se pudo generar el pago en Mercado Pago. Revisá las credenciales en config.php.', 502);
