@@ -252,7 +252,7 @@ if (!function_exists('rrbbBuildMenuSchemaSections')) {
 }
 
 if (!function_exists('rrbbBuildRestaurantSchema')) {
-    function rrbbBuildRestaurantSchema(array $opening_hours_schema, array $menu_sections = []): array {
+    function rrbbBuildRestaurantSchema(array $opening_hours_schema, array $menu_sections = [], bool $menuRefOnly = false): array {
         $schema = [
             '@context'            => 'https://schema.org',
             '@type'               => 'Restaurant',
@@ -306,7 +306,13 @@ if (!function_exists('rrbbBuildRestaurantSchema')) {
             $schema['aggregateRating'] = $rating;
         }
 
-        if (!empty($menu_sections)) {
+        if ($menuRefOnly) {
+            $schema['hasMenu'] = [
+                '@type' => 'Menu',
+                '@id'   => 'https://carta.arrabbiata.com.ar/#menu',
+                'url'   => 'https://carta.arrabbiata.com.ar/',
+            ];
+        } elseif (!empty($menu_sections)) {
             $schema['hasMenu'] = [
                 '@type'          => 'Menu',
                 '@id'            => 'https://carta.arrabbiata.com.ar/#menu',

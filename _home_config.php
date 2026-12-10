@@ -1,0 +1,401 @@
+<?php
+/**
+ * _home_config.php — Configuración editable del Home (index.php) persistida
+ *                    como JSON en site_settings (setting_key = 'home_config').
+ *
+ * No requiere cambios de esquema en la base de datos. Si todavía no existe
+ * configuración guardada, devuelve los valores exactos por defecto del rediseño.
+ */
+
+if (!function_exists('rrbbHomeSectionDefinitions')) {
+function rrbbHomeSectionDefinitions(): array {
+    return [
+        'nosotros'  => [
+            'label' => '¿Qué hacemos? y Galería',
+            'desc'  => 'Historia del local, 2 fotos destacadas y galería de fotos.',
+            'nav'   => 'Nosotros',
+            'href'  => '#nosotros',
+        ],
+        'carta'     => [
+            'label' => 'Carta resumida',
+            'desc'  => 'Pizza de la semana, clásicas de la casa, novedades y chips hacia la carta.',
+            'nav'   => 'Carta',
+            'href'  => '#carta',
+        ],
+        'resenas'   => [
+            'label' => 'Reseñas de Google',
+            'desc'  => 'Franja discreta con calificación y enlace a reseñas (se oculta si no hay caché).',
+            'nav'   => '',
+            'href'  => '',
+        ],
+        'tienda'    => [
+            'label' => 'Tienda (si hay productos)',
+            'desc'  => 'Solo se muestra automáticamente cuando hay productos visibles en la categoría Tienda.',
+            'nav'   => 'Tienda',
+            'href'  => '#tienda',
+        ],
+        'ubicacion' => [
+            'label' => 'Ubicación y horarios',
+            'desc'  => 'Mapa de Google Maps, dirección, horarios, WhatsApp y contacto.',
+            'nav'   => 'Ubicación',
+            'href'  => '#ubicacion',
+        ],
+    ];
+}}
+
+if (!function_exists('rrbbDefaultHomeConfig')) {
+function rrbbDefaultHomeConfig(): array {
+    return [
+        'hero' => [
+            'video_url'          => 'https://arrabbiata.com.ar/Uploads/pizzitaloop.mp4',
+            'poster_url'         => 'https://arrabbiata.com.ar/Uploads/Img005.webp',
+            'logo_url'           => 'https://arrabbiata.com.ar/Uploads/logolindo.png',
+            'h1'                 => 'LA MEJOR PIZZA DE ALBERDI',
+            'subtitle'           => 'Pizzas estilo napolitano con ingredientes de Córdoba · 27 de Abril 798, Alberdi',
+            'cta_primary_text'   => 'Pedir ahora',
+            'cta_secondary_text' => 'Cómo llegar',
+            'show_video'         => true,
+            'show_status_chip'   => true,
+        ],
+        'nosotros' => [
+            'title'      => '¿Qué hacemos?',
+            'paragraphs' => [
+                'Hacemos pizzas estilo napolitano en un sentido muy amplio del término. Nuestros castigadísimos hornitos eléctricos tuneados nos permiten hacer un estilo propio de inspiración napolitana pero de pizzas auténticas y originales.',
+                'Somos obsesivos en la búsqueda de los mejores ingredientes y tratamos siempre de usar materias primas locales de la provincia de Córdoba, porque realmente creemos que es importante darle valor a las maravillas que crecen en nuestra tierra.',
+                'Cada semana proponemos una nueva pizza y estamos constantemente en la búsqueda de mejorar nuestra propuesta con una profunda atención al detalle.',
+            ],
+            'featured_photos' => [
+                [
+                    'url' => 'https://arrabbiata.com.ar/Uploads/Img005.webp',
+                    'alt' => 'Pizza artesanal estilo napolitano recién horneada en Pizzería Arrabbiata, Alberdi, Córdoba',
+                ],
+                [
+                    'url' => 'https://arrabbiata.com.ar/Uploads/Img002.webp',
+                    'alt' => 'Interior y mostrador de Pizzería Arrabbiata en 27 de Abril 798, barrio Alberdi',
+                ],
+            ],
+            'gallery_title'  => 'Nuestro local y nuestras pizzas',
+            'gallery_photos' => [
+                [
+                    'url' => 'https://arrabbiata.com.ar/Uploads/Img003.webp',
+                    'alt' => 'Pizzas con ingredientes locales de la provincia de Córdoba en Arrabbiata',
+                ],
+                [
+                    'url' => 'https://arrabbiata.com.ar/Uploads/Img001.webp',
+                    'alt' => 'Masa de fermentación lenta y borde aireado estilo napolitano en Arrabbiata Córdoba',
+                ],
+                [
+                    'url' => 'https://arrabbiata.com.ar/Uploads/Img004.webp',
+                    'alt' => 'Especialidad semanal de pizza en Pizzería Arrabbiata, Córdoba Capital',
+                ],
+            ],
+        ],
+        'carta' => [
+            'title'               => 'Nuestra Carta',
+            'subtitle'            => 'Un adelanto de lo que sale del horno. Armá tu pedido en la carta completa.',
+            'weekly_title'        => 'Pizza de la semana',
+            'featured_title'      => 'Clásicas de la casa',
+            'new_title'           => 'Novedades',
+            'cta_text'            => 'Ver la carta completa y pedir',
+            'featured_ids'        => [4, 6, 10, 12, 11],
+            'new_limit'           => 3,
+            'show_category_chips' => true,
+        ],
+        'resenas' => [
+            'cta_text' => 'Ver reseñas en Google',
+        ],
+        'ubicacion' => [
+            'title'         => 'Ubicación y horarios',
+            'cta_maps_text' => 'Cómo llegar',
+            'cta_wa_text'   => 'Escribir por WhatsApp',
+        ],
+        'sticky_cta' => [
+            'enabled'     => true,
+            'label'       => 'Pizzería Arrabbiata',
+            'button_text' => 'Pedir ahora',
+        ],
+        'section_order'   => ['nosotros', 'carta', 'resenas', 'tienda', 'ubicacion'],
+        'hidden_sections' => [],
+    ];
+}}
+
+if (!function_exists('rrbbSanitizeHomeUrl')) {
+function rrbbSanitizeHomeUrl(string $url, string $fallback = ''): string {
+    $u = trim($url);
+    if ($u === '') return $fallback;
+    if (preg_match('/[\r\n\0]/', $u)) return $fallback;
+    if (preg_match('#^(https?://|/)#i', $u)) {
+        return $u;
+    }
+    // Permitir rutas relativas simples como Uploads/... o Images/...
+    if (preg_match('#^[a-zA-Z0-9_\-./]+$#', $u) && strpos($u, '..') === false) {
+        return '/' . ltrim($u, '/');
+    }
+    return $fallback;
+}}
+
+if (!function_exists('rrbbCleanHomeText')) {
+function rrbbCleanHomeText($val, string $fallback = '', int $maxLen = 300): string {
+    if (!is_string($val) && !is_numeric($val)) return $fallback;
+    $t = trim(preg_replace('/\s+/u', ' ', (string)$val) ?? '');
+    if ($t === '') return $fallback;
+    if (mb_strlen($t, 'UTF-8') > $maxLen) {
+        $t = mb_substr($t, 0, $maxLen, 'UTF-8');
+    }
+    return $t;
+}}
+
+if (!function_exists('rrbbNormalizeHomeConfig')) {
+function rrbbNormalizeHomeConfig(array $raw): array {
+    $def = rrbbDefaultHomeConfig();
+    $validSections = array_keys(rrbbHomeSectionDefinitions());
+
+    $hRaw = is_array($raw['hero'] ?? null) ? $raw['hero'] : [];
+    $hero = [
+        'video_url'          => rrbbSanitizeHomeUrl((string)($hRaw['video_url'] ?? ''), $def['hero']['video_url']),
+        'poster_url'         => rrbbSanitizeHomeUrl((string)($hRaw['poster_url'] ?? ''), $def['hero']['poster_url']),
+        'logo_url'           => rrbbSanitizeHomeUrl((string)($hRaw['logo_url'] ?? ''), $def['hero']['logo_url']),
+        'h1'                 => rrbbCleanHomeText($hRaw['h1'] ?? null, $def['hero']['h1'], 120),
+        'subtitle'           => rrbbCleanHomeText($hRaw['subtitle'] ?? null, $def['hero']['subtitle'], 220),
+        'cta_primary_text'   => rrbbCleanHomeText($hRaw['cta_primary_text'] ?? null, $def['hero']['cta_primary_text'], 50),
+        'cta_secondary_text' => rrbbCleanHomeText($hRaw['cta_secondary_text'] ?? null, $def['hero']['cta_secondary_text'], 50),
+        'show_video'         => array_key_exists('show_video', $hRaw) ? (bool)$hRaw['show_video'] : $def['hero']['show_video'],
+        'show_status_chip'   => array_key_exists('show_status_chip', $hRaw) ? (bool)$hRaw['show_status_chip'] : $def['hero']['show_status_chip'],
+    ];
+
+    $nRaw = is_array($raw['nosotros'] ?? null) ? $raw['nosotros'] : [];
+    $paragraphs = [];
+    if (isset($nRaw['paragraphs']) && is_array($nRaw['paragraphs'])) {
+        foreach ($nRaw['paragraphs'] as $p) {
+            $cleanP = trim((string)$p);
+            if ($cleanP !== '') {
+                $paragraphs[] = mb_substr($cleanP, 0, 1200, 'UTF-8');
+            }
+        }
+    }
+    if (empty($paragraphs)) {
+        $paragraphs = $def['nosotros']['paragraphs'];
+    }
+
+    $featPhotos = [];
+    if (isset($nRaw['featured_photos']) && is_array($nRaw['featured_photos'])) {
+        foreach (array_slice($nRaw['featured_photos'], 0, 2) as $idx => $ph) {
+            if (!is_array($ph)) continue;
+            $defPh = $def['nosotros']['featured_photos'][$idx] ?? ['url' => '', 'alt' => 'Pizzería Arrabbiata'];
+            $u = rrbbSanitizeHomeUrl((string)($ph['url'] ?? ''), '');
+            if ($u !== '') {
+                $featPhotos[] = [
+                    'url' => $u,
+                    'alt' => rrbbCleanHomeText($ph['alt'] ?? null, $defPh['alt'], 220),
+                ];
+            }
+        }
+    }
+    if (empty($featPhotos) && !array_key_exists('featured_photos', $nRaw)) {
+        $featPhotos = $def['nosotros']['featured_photos'];
+    }
+
+    $galleryPhotos = [];
+    if (isset($nRaw['gallery_photos']) && is_array($nRaw['gallery_photos'])) {
+        foreach (array_slice($nRaw['gallery_photos'], 0, 12) as $ph) {
+            if (!is_array($ph)) continue;
+            $u = rrbbSanitizeHomeUrl((string)($ph['url'] ?? ''), '');
+            if ($u !== '') {
+                $galleryPhotos[] = [
+                    'url' => $u,
+                    'alt' => rrbbCleanHomeText($ph['alt'] ?? null, 'Pizzería Arrabbiata, Alberdi, Córdoba', 220),
+                ];
+            }
+        }
+    } elseif (!array_key_exists('gallery_photos', $nRaw)) {
+        $galleryPhotos = $def['nosotros']['gallery_photos'];
+    }
+
+    $nosotros = [
+        'title'           => rrbbCleanHomeText($nRaw['title'] ?? null, $def['nosotros']['title'], 100),
+        'paragraphs'      => $paragraphs,
+        'featured_photos' => $featPhotos,
+        'gallery_title'   => rrbbCleanHomeText($nRaw['gallery_title'] ?? null, $def['nosotros']['gallery_title'], 100),
+        'gallery_photos'  => $galleryPhotos,
+    ];
+
+    $cRaw = is_array($raw['carta'] ?? null) ? $raw['carta'] : [];
+    $featuredIds = [];
+    if (isset($cRaw['featured_ids']) && is_array($cRaw['featured_ids'])) {
+        foreach ($cRaw['featured_ids'] as $fid) {
+            $idInt = (int)$fid;
+            if ($idInt > 0 && !in_array($idInt, $featuredIds, true)) {
+                $featuredIds[] = $idInt;
+            }
+        }
+    } elseif (!array_key_exists('featured_ids', $cRaw)) {
+        $featuredIds = $def['carta']['featured_ids'];
+    }
+
+    $newLimit = isset($cRaw['new_limit']) ? (int)$cRaw['new_limit'] : $def['carta']['new_limit'];
+    $newLimit = max(0, min(6, $newLimit));
+
+    $carta = [
+        'title'               => rrbbCleanHomeText($cRaw['title'] ?? null, $def['carta']['title'], 100),
+        'subtitle'            => rrbbCleanHomeText($cRaw['subtitle'] ?? null, $def['carta']['subtitle'], 220),
+        'weekly_title'        => rrbbCleanHomeText($cRaw['weekly_title'] ?? null, $def['carta']['weekly_title'], 80),
+        'featured_title'      => rrbbCleanHomeText($cRaw['featured_title'] ?? null, $def['carta']['featured_title'], 80),
+        'new_title'           => rrbbCleanHomeText($cRaw['new_title'] ?? null, $def['carta']['new_title'], 80),
+        'cta_text'            => rrbbCleanHomeText($cRaw['cta_text'] ?? null, $def['carta']['cta_text'], 80),
+        'featured_ids'        => $featuredIds,
+        'new_limit'           => $newLimit,
+        'show_category_chips' => array_key_exists('show_category_chips', $cRaw) ? (bool)$cRaw['show_category_chips'] : $def['carta']['show_category_chips'],
+    ];
+
+    $rRaw = is_array($raw['resenas'] ?? null) ? $raw['resenas'] : [];
+    $resenas = [
+        'cta_text' => rrbbCleanHomeText($rRaw['cta_text'] ?? null, $def['resenas']['cta_text'], 80),
+    ];
+
+    $uRaw = is_array($raw['ubicacion'] ?? null) ? $raw['ubicacion'] : [];
+    $ubicacion = [
+        'title'         => rrbbCleanHomeText($uRaw['title'] ?? null, $def['ubicacion']['title'], 100),
+        'cta_maps_text' => rrbbCleanHomeText($uRaw['cta_maps_text'] ?? null, $def['ubicacion']['cta_maps_text'], 60),
+        'cta_wa_text'   => rrbbCleanHomeText($uRaw['cta_wa_text'] ?? null, $def['ubicacion']['cta_wa_text'], 60),
+    ];
+
+    $sRaw = is_array($raw['sticky_cta'] ?? null) ? $raw['sticky_cta'] : [];
+    $stickyCta = [
+        'enabled'     => array_key_exists('enabled', $sRaw) ? (bool)$sRaw['enabled'] : $def['sticky_cta']['enabled'],
+        'label'       => rrbbCleanHomeText($sRaw['label'] ?? null, $def['sticky_cta']['label'], 60),
+        'button_text' => rrbbCleanHomeText($sRaw['button_text'] ?? null, $def['sticky_cta']['button_text'], 40),
+    ];
+
+    // Orden de secciones: garantizar que contenga exactamente las 5 claves válidas sin duplicados
+    $order = [];
+    if (isset($raw['section_order']) && is_array($raw['section_order'])) {
+        foreach ($raw['section_order'] as $sec) {
+            $k = (string)$sec;
+            if (in_array($k, $validSections, true) && !in_array($k, $order, true)) {
+                $order[] = $k;
+            }
+        }
+    }
+    foreach ($validSections as $sec) {
+        if (!in_array($sec, $order, true)) {
+            $order[] = $sec;
+        }
+    }
+
+    $hidden = [];
+    if (isset($raw['hidden_sections']) && is_array($raw['hidden_sections'])) {
+        foreach ($raw['hidden_sections'] as $sec) {
+            $k = (string)$sec;
+            if (in_array($k, $validSections, true) && !in_array($k, $hidden, true)) {
+                $hidden[] = $k;
+            }
+        }
+    }
+
+    return [
+        'hero'            => $hero,
+        'nosotros'        => $nosotros,
+        'carta'           => $carta,
+        'resenas'         => $resenas,
+        'ubicacion'       => $ubicacion,
+        'sticky_cta'      => $stickyCta,
+        'section_order'   => $order,
+        'hidden_sections' => $hidden,
+    ];
+}}
+
+if (!function_exists('rrbbGetHomeConfig')) {
+function rrbbGetHomeConfig(?PDO $pdo): array {
+    $def = rrbbDefaultHomeConfig();
+    if (!$pdo) return $def;
+    try {
+        $st = $pdo->prepare("SELECT setting_value FROM site_settings WHERE setting_key = 'home_config' LIMIT 1");
+        $st->execute();
+        $json = $st->fetchColumn();
+        if ($json === false || trim((string)$json) === '') {
+            return $def;
+        }
+        $decoded = json_decode((string)$json, true);
+        if (!is_array($decoded)) {
+            return $def;
+        }
+        return rrbbNormalizeHomeConfig($decoded);
+    } catch (Throwable $e) {
+        return $def;
+    }
+}}
+
+if (!function_exists('rrbbSaveHomeConfig')) {
+function rrbbSaveHomeConfig(PDO $pdo, array $cfg): array {
+    $normalized = rrbbNormalizeHomeConfig($cfg);
+    $json = json_encode($normalized, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    if ($json === false) {
+        throw new Exception('No se pudo serializar la configuración del Home.');
+    }
+    $st = $pdo->prepare("
+        INSERT INTO site_settings (setting_key, setting_value) VALUES ('home_config', ?)
+        ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = CURRENT_TIMESTAMP
+    ");
+    $st->execute([$json]);
+    return $normalized;
+}}
+
+if (!function_exists('rrbbResetHomeConfig')) {
+function rrbbResetHomeConfig(PDO $pdo): void {
+    $st = $pdo->prepare("DELETE FROM site_settings WHERE setting_key = 'home_config'");
+    $st->execute();
+}}
+
+if (!function_exists('rrbbListHomeMediaLibrary')) {
+function rrbbListHomeMediaLibrary(): array {
+    $images = [];
+    $videos = [];
+    $docRoot = rtrim(str_replace('\\', '/', (string)($_SERVER['DOCUMENT_ROOT'] ?? __DIR__)), '/');
+    $dirs = [
+        ['dir' => $docRoot . '/Uploads', 'url' => '/Uploads/'],
+        ['dir' => $docRoot . '/Images',  'url' => '/Images/'],
+        ['dir' => $docRoot . '/images',  'url' => '/images/'],
+    ];
+    $seenDirs = [];
+    $imgExts = ['webp', 'jpg', 'jpeg', 'png', 'gif'];
+    $vidExts = ['mp4', 'webm'];
+
+    foreach ($dirs as $entry) {
+        $real = @realpath($entry['dir']);
+        if (!$real || !is_dir($real) || isset($seenDirs[$real])) continue;
+        $seenDirs[$real] = true;
+        foreach (@scandir($real) ?: [] as $f) {
+            if ($f === '.' || $f === '..' || $f[0] === '.') continue;
+            // Omitir miniaturas -400.webp automáticas para no ensuciar la galería
+            if (preg_match('/-400\.webp$/i', $f)) continue;
+            $full = $real . '/' . $f;
+            if (!is_file($full)) continue;
+            $ext = strtolower(pathinfo($f, PATHINFO_EXTENSION));
+            $size = (int)(@filesize($full) ?: 0);
+            $mtime = (int)(@filemtime($full) ?: 0);
+            $sizeLabel = $size >= 1048576
+                ? number_format($size / 1048576, 1, ',', '.') . ' MB'
+                : max(1, (int)round($size / 1024)) . ' KB';
+            $item = [
+                'name'  => $f,
+                'url'   => $entry['url'] . rawurlencode($f),
+                'size'  => $sizeLabel,
+                'bytes' => $size,
+                'mtime' => $mtime,
+            ];
+            if (in_array($ext, $imgExts, true)) {
+                $images[] = $item;
+            } elseif (in_array($ext, $vidExts, true)) {
+                $videos[] = $item;
+            }
+        }
+    }
+
+    usort($images, static fn($a, $b) => $b['mtime'] <=> $a['mtime']);
+    usort($videos, static fn($a, $b) => $b['mtime'] <=> $a['mtime']);
+
+    return [
+        'images' => array_slice($images, 0, 120),
+        'videos' => array_slice($videos, 0, 30),
+    ];
+}}
