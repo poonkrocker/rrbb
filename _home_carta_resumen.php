@@ -105,7 +105,18 @@ foreach ($__visible_cats as $__vc) {
         ];
     }
 }
-foreach (HOME_FEATURED_IDS as $__fid) {
+$__carta_cfg      = (isset($home_cfg) && is_array($home_cfg) && is_array($home_cfg['carta'] ?? null)) ? $home_cfg['carta'] : [];
+$__featured_ids   = (isset($__carta_cfg['featured_ids']) && is_array($__carta_cfg['featured_ids'])) ? $__carta_cfg['featured_ids'] : HOME_FEATURED_IDS;
+$__new_limit      = isset($__carta_cfg['new_limit']) ? max(0, min(6, (int)$__carta_cfg['new_limit'])) : 3;
+$__sec_title      = trim((string)($__carta_cfg['title'] ?? '')) ?: 'Nuestra Carta';
+$__sec_subtitle   = trim((string)($__carta_cfg['subtitle'] ?? '')) ?: 'Un adelanto de lo que sale del horno. Armá tu pedido en la carta completa.';
+$__weekly_title   = trim((string)($__carta_cfg['weekly_title'] ?? '')) ?: 'Pizza de la semana';
+$__featured_title = trim((string)($__carta_cfg['featured_title'] ?? '')) ?: 'Clásicas de la casa';
+$__new_title      = trim((string)($__carta_cfg['new_title'] ?? '')) ?: 'Novedades';
+$__cta_text       = trim((string)($__carta_cfg['cta_text'] ?? '')) ?: 'Ver la carta completa y pedir';
+$__show_chips     = array_key_exists('show_category_chips', $__carta_cfg) ? (bool)$__carta_cfg['show_category_chips'] : true;
+
+foreach ($__featured_ids as $__fid) {
     $__fid = (int)$__fid;
     if (isset($__shown_ids[$__fid])) continue;
     if (!isset($__pizza_by_id[$__fid])) continue;
@@ -120,23 +131,25 @@ foreach (HOME_FEATURED_IDS as $__fid) {
     $__shown_ids[$__fid] = true;
 }
 
-// 4. Bloque 3 — Novedades (ítems marcados "¡Nuevo!", máx. 3, sin repetir ni carta secreta)
-foreach ($__visible_cats as $__vc) {
-    foreach ($__vc['items'] as $__it) {
-        if (count($__new_items) >= 3) break 2;
-        $__iid = (int)$__it['id'];
-        if (isset($__shown_ids[$__iid])) continue;
-        if (empty($__it['is_weekly_special'])) continue;
-        $__wtxt = trim((string)($__it['weekly_special_text'] ?? ''));
-        if ($__wtxt === '' || !$__is_new_label($__wtxt)) continue;
-        $__new_items[] = [
-            'item'      => $__it,
-            'cat_name'  => $__vc['name'],
-            'anchor'    => $__vc['anchor'],
-            'badge'     => $__wtxt,
-            'group_key' => 'novedades',
-        ];
-        $__shown_ids[$__iid] = true;
+// 4. Bloque 3 — Novedades (ítems marcados "¡Nuevo!", máx. configurable, sin repetir ni carta secreta)
+if ($__new_limit > 0) {
+    foreach ($__visible_cats as $__vc) {
+        foreach ($__vc['items'] as $__it) {
+            if (count($__new_items) >= $__new_limit) break 2;
+            $__iid = (int)$__it['id'];
+            if (isset($__shown_ids[$__iid])) continue;
+            if (empty($__it['is_weekly_special'])) continue;
+            $__wtxt = trim((string)($__it['weekly_special_text'] ?? ''));
+            if ($__wtxt === '' || !$__is_new_label($__wtxt)) continue;
+            $__new_items[] = [
+                'item'      => $__it,
+                'cat_name'  => $__vc['name'],
+                'anchor'    => $__vc['anchor'],
+                'badge'     => $__wtxt,
+                'group_key' => 'novedades',
+            ];
+            $__shown_ids[$__iid] = true;
+        }
     }
 }
 
@@ -197,14 +210,14 @@ $__render_home_card = static function (array $entry) use ($__carta_url, $__varia
 ?>
 <div class="home-wrap home-carta-wrap">
     <div class="home-section-head">
-        <h2 class="home-section-title">Nuestra Carta</h2>
-        <p class="home-section-sub">Un adelanto de lo que sale del horno. Armá tu pedido en la carta completa.</p>
+        <h2 class="home-section-title"><?php echo htmlspecialchars($__sec_title, ENT_QUOTES, 'UTF-8'); ?></h2>
+        <p class="home-section-sub"><?php echo htmlspecialchars($__sec_subtitle, ENT_QUOTES, 'UTF-8'); ?></p>
     </div>
 
     <?php if (!empty($__weekly_items)): ?>
         <div class="home-carta-group">
-            <p class="home-subhead">Pizza de la semana</p>
-            <div class="home-cards-track home-cards-track--featured" role="region" aria-label="Pizza de la semana">
+            <p class="home-subhead"><?php echo htmlspecialchars($__weekly_title, ENT_QUOTES, 'UTF-8'); ?></p>
+            <div class="home-cards-track home-cards-track--featured" role="region" aria-label="<?php echo htmlspecialchars($__weekly_title, ENT_QUOTES, 'UTF-8'); ?>">
                 <?php foreach ($__weekly_items as $__e) { $__render_home_card($__e); } ?>
             </div>
         </div>
@@ -212,8 +225,8 @@ $__render_home_card = static function (array $entry) use ($__carta_url, $__varia
 
     <?php if (!empty($__featured_list)): ?>
         <div class="home-carta-group">
-            <p class="home-subhead">Clásicas de la casa</p>
-            <div class="home-cards-track" role="region" aria-label="Clásicas de la casa">
+            <p class="home-subhead"><?php echo htmlspecialchars($__featured_title, ENT_QUOTES, 'UTF-8'); ?></p>
+            <div class="home-cards-track" role="region" aria-label="<?php echo htmlspecialchars($__featured_title, ENT_QUOTES, 'UTF-8'); ?>">
                 <?php foreach ($__featured_list as $__e) { $__render_home_card($__e); } ?>
             </div>
         </div>
@@ -221,8 +234,8 @@ $__render_home_card = static function (array $entry) use ($__carta_url, $__varia
 
     <?php if (!empty($__new_items)): ?>
         <div class="home-carta-group">
-            <p class="home-subhead">Novedades</p>
-            <div class="home-cards-track" role="region" aria-label="Novedades">
+            <p class="home-subhead"><?php echo htmlspecialchars($__new_title, ENT_QUOTES, 'UTF-8'); ?></p>
+            <div class="home-cards-track" role="region" aria-label="<?php echo htmlspecialchars($__new_title, ENT_QUOTES, 'UTF-8'); ?>">
                 <?php foreach ($__new_items as $__e) { $__render_home_card($__e); } ?>
             </div>
         </div>
@@ -232,10 +245,10 @@ $__render_home_card = static function (array $entry) use ($__carta_url, $__varia
         <a class="home-btn home-btn-primary home-btn-lg"
            href="<?php echo htmlspecialchars($__carta_url, ENT_QUOTES, 'UTF-8'); ?>"
            data-cta="pedir-resumen-cta">
-            Ver la carta completa y pedir
+            <?php echo htmlspecialchars($__cta_text, ENT_QUOTES, 'UTF-8'); ?>
         </a>
 
-        <?php if (!empty($__visible_cats)): ?>
+        <?php if ($__show_chips && !empty($__visible_cats)): ?>
             <div class="home-cat-chips" role="navigation" aria-label="Ir a categorías de la carta">
                 <?php foreach ($__visible_cats as $__vc): ?>
                     <a class="home-chip"

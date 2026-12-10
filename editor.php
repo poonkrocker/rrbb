@@ -11,6 +11,7 @@ require_once __DIR__ . '/db_connect.php';
 require_once __DIR__ . '/_mp_store_helpers.php';
 require_once __DIR__ . '/_shipping_helpers.php';
 require_once __DIR__ . '/_seo_helpers.php';
+require_once __DIR__ . '/_home_config.php';
 
 define('UPLOAD_DIR', $_SERVER['DOCUMENT_ROOT'] . '/Uploads/');
 define('UPLOAD_URL', '/Uploads/');
@@ -574,6 +575,126 @@ function uploadImageFromBase64(string $base64data, string $target_dir, string $p
     } finally {
         @unlink($tmp);
     }
+}
+
+// ── Upload de fotos del Home (conserva proporción horizontal, máx 1600px, WebP) ──
+function uploadHomeImageSecure(array $file, string $label = 'home', bool $is_logo = false): array {
+    $allowed_mime = ['image/jpeg', 'image/png', 'image/webp'];
+    if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+        throw new Exception("Error al recibir la imagen (código " . (int)($file['error'] ?? -1) . ").");
+    }
+    $finfo = finfo_open(FILEINFO_MIME_TYPE);
+    $mime  = finfo_file($finfo, $file['tmp_name']);
+    finfo_close($finfo);
+    if (!in_array($mime, $allowed_mime, true)) {
+        throw new Exception("Formato no permitido. Subí JPG, PNG o WEBP.");
+    }
+
+    $save_dir = defined('UPLOAD_DIR') ? UPLOAD_DIR : ($_SERVER['DOCUMENT_ROOT'] . '/Uploads/');
+    $pub_dir  = defined('UPLOAD_URL') ? UPLOAD_URL : '/Uploads/';
+    if (!is_dir($save_dir)) {
+        mkdir($save_dir, 0755, true);
+    }
+
+    $slug = substr(rrbbSlugify($label, 'home'), 0, 36);
+    $hash = substr(bin2hex(random_bytes(3)), 0, 6);
+
+    switch ($mime) {
+        case 'image/jpeg': $src = @imagecreatefromjpeg($file['tmp_name']); break;
+        case 'image/png':  $src = @imagecreatefrompng($file['tmp_name']);  break;
+        case 'image/webp': $src = @imagecreatefromwebp($file['tmp_name']); break;
+        default: $src = false;
+    }
+    if (!$src) {
+        throw new Exception("No se pudo leer la imagen subida.");
+    }
+
+    $orig_w = imagesx($src);
+    $orig_h = imagesy($src);
+    $max_w  = $is_logo ? 800 : 1600;
+    if ($orig_w > $max_w) {
+        $dst_w = $max_w;
+        $dst_h = max(1, (int)round($orig_h * ($max_w / $orig_w)));
+    } else {
+        $dst_w = $orig_w;
+        $dst_h = $orig_h;
+    }
+
+    $dst = imagecreatetruecolor($dst_w, $dst_h);
+    imagealphablending($dst, false);
+    imagesavealpha($dst, true);
+    $tr = imagecolorallocatealpha($dst, 0, 0, 0, 127);
+    imagefill($dst, 0, 0, $tr);
+    imagecopyresampled($dst, $src, 0, 0, 0, 0, $dst_w, $dst_h, $orig_w, $orig_h);
+
+    $ext      = ($is_logo && $mime === 'image/png') ? 'png' : 'webp';
+    $filename = 'home-' . $slug . '-' . $hash . '.' . $ext;
+    $dest     = $save_dir . $filename;
+    $ok = ($ext === 'png') ? @imagepng($dst, $dest, 7) : @imagewebp($dst, $dest, 82);
+
+    imagedestroy($src);
+    imagedestroy($dst);
+
+    if (!$ok) {
+        throw new Exception("Error al guardar la imagen en /Uploads.");
+    }
+    $bytes = (int)(@filesize($dest) ?: 0);
+    return [
+        'url'        => $pub_dir . $filename,
+        'filename'   => $filename,
+        'bytes'      => $bytes,
+        'size_label' => max(1, (int)round($bytes / 1024)) . ' KB',
+        'warning'    => ($bytes > 500 * 1024) ? 'Imagen pesada para móvil (>500 KB).' : '',
+    ];
+}
+
+// ── Upload de video de fondo del Home (.mp4 / .webm) ──
+function uploadHomeVideoSecure(array $file): array {
+    $err = (int)($file['error'] ?? UPLOAD_ERR_NO_FILE);
+    if ($err === UPLOAD_ERR_INI_SIZE || $err === UPLOAD_ERR_FORM_SIZE) {
+        throw new Exception("El video supera el límite de subida de PHP (" . ini_get('upload_max_filesize') . "). Comprimilo o subilo por FTP a /Uploads y elegilo desde la Biblioteca.");
+    }
+    if ($err !== UPLOAD_ERR_OK) {
+        throw new Exception("Error al recibir el video (código {$err}).");
+    }
+    $maxBytes = 20 * 1024 * 1024;
+    if ((int)($file['size'] ?? 0) > $maxBytes) {
+        throw new Exception("El video supera los 20 MB máximos recomendados.");
+    }
+    $finfo = finfo_open(FILEINFO_MIME_TYPE);
+    $mime  = finfo_file($finfo, $file['tmp_name']);
+    finfo_close($finfo);
+    $extMap = [
+        'video/mp4'  => 'mp4',
+        'video/webm' => 'webm',
+    ];
+    if (!isset($extMap[$mime])) {
+        throw new Exception("Formato de video no permitido ({$mime}). Solo se aceptan MP4 o WebM.");
+    }
+
+    $save_dir = defined('UPLOAD_DIR') ? UPLOAD_DIR : ($_SERVER['DOCUMENT_ROOT'] . '/Uploads/');
+    $pub_dir  = defined('UPLOAD_URL') ? UPLOAD_URL : '/Uploads/';
+    if (!is_dir($save_dir)) {
+        mkdir($save_dir, 0755, true);
+    }
+
+    $hash     = substr(bin2hex(random_bytes(3)), 0, 6);
+    $filename = 'home-video-arrabbiata-' . $hash . '.' . $extMap[$mime];
+    $dest     = $save_dir . $filename;
+    if (!move_uploaded_file($file['tmp_name'], $dest)) {
+        throw new Exception("No se pudo mover el video a /Uploads.");
+    }
+
+    $bytes = (int)(@filesize($dest) ?: 0);
+    $mb    = $bytes / 1048576;
+    $label = $bytes >= 1048576 ? number_format($mb, 1, ',', '.') . ' MB' : max(1, (int)round($bytes / 1024)) . ' KB';
+    return [
+        'url'        => $pub_dir . $filename,
+        'filename'   => $filename,
+        'bytes'      => $bytes,
+        'size_label' => $label,
+        'warning'    => ($mb > 2.5) ? 'Pesa más de 2,5 MB: puede tardar en datos móviles.' : '',
+    ];
 }
 
 // ── Procesamiento de TODAS las acciones POST (protegidas por CSRF) ──────────
@@ -1215,6 +1336,116 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $msgParts[] = "{$res['deleted']} archivo(s) obsoleto(s) eliminado(s)";
             }
             $success[] = implode(' · ', $msgParts) . ". Tus fotos (/Uploads), config.php y demás subcarpetas no fueron tocadas.";
+        } elseif ($action === 'upload_home_media') {
+            header('Content-Type: application/json; charset=utf-8');
+            try {
+                if (empty($_FILES['file'])) {
+                    throw new Exception('No se recibió ningún archivo.');
+                }
+                $kind  = (string)($_POST['media_kind'] ?? 'image');
+                $label = (string)($_POST['media_label'] ?? 'home');
+                if ($kind === 'video') {
+                    $res = uploadHomeVideoSecure($_FILES['file']);
+                } else {
+                    $res = uploadHomeImageSecure($_FILES['file'], $label, $kind === 'logo');
+                }
+                echo json_encode(['ok' => true] + $res, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            } catch (Throwable $upErr) {
+                http_response_code(400);
+                echo json_encode(['ok' => false, 'error' => $upErr->getMessage()], JSON_UNESCAPED_UNICODE);
+            }
+            exit;
+        } elseif ($action === 'save_home_config') {
+            $validSections = array_keys(rrbbHomeSectionDefinitions());
+            $rawOrder      = isset($_POST['section_order']) && is_array($_POST['section_order']) ? $_POST['section_order'] : $validSections;
+            $rawVisible    = isset($_POST['visible_sections']) && is_array($_POST['visible_sections']) ? $_POST['visible_sections'] : [];
+            $hiddenSecs    = array_values(array_diff($validSections, $rawVisible));
+
+            // Párrafos de ¿Qué hacemos? separados por líneas en blanco
+            $rawParaTxt = str_replace(["\r\n", "\r"], "\n", (string)($_POST['nosotros_paragraphs'] ?? ''));
+            $paragraphs = array_values(array_filter(
+                array_map('trim', preg_split("/\n\s*\n/", $rawParaTxt) ?: []),
+                static fn(string $p): bool => $p !== ''
+            ));
+
+            $featUrls   = isset($_POST['nos_feat_url']) && is_array($_POST['nos_feat_url']) ? $_POST['nos_feat_url'] : [];
+            $featAlts   = isset($_POST['nos_feat_alt']) && is_array($_POST['nos_feat_alt']) ? $_POST['nos_feat_alt'] : [];
+            $featPhotos = [];
+            foreach ($featUrls as $idx => $u) {
+                $u = trim((string)$u);
+                if ($u !== '') {
+                    $featPhotos[] = ['url' => $u, 'alt' => trim((string)($featAlts[$idx] ?? ''))];
+                }
+            }
+
+            $galUrls   = isset($_POST['nos_gal_url']) && is_array($_POST['nos_gal_url']) ? $_POST['nos_gal_url'] : [];
+            $galAlts   = isset($_POST['nos_gal_alt']) && is_array($_POST['nos_gal_alt']) ? $_POST['nos_gal_alt'] : [];
+            $galPhotos = [];
+            foreach ($galUrls as $idx => $u) {
+                $u = trim((string)$u);
+                if ($u !== '') {
+                    $galPhotos[] = ['url' => $u, 'alt' => trim((string)($galAlts[$idx] ?? ''))];
+                }
+            }
+
+            $featuredIds = isset($_POST['carta_featured_ids']) && is_array($_POST['carta_featured_ids'])
+                ? array_map('intval', $_POST['carta_featured_ids'])
+                : [];
+
+            $newCfg = [
+                'hero' => [
+                    'video_url'          => (string)($_POST['hero_video_url'] ?? ''),
+                    'poster_url'         => (string)($_POST['hero_poster_url'] ?? ''),
+                    'logo_url'           => (string)($_POST['hero_logo_url'] ?? ''),
+                    'h1'                 => (string)($_POST['hero_h1'] ?? ''),
+                    'subtitle'           => (string)($_POST['hero_subtitle'] ?? ''),
+                    'cta_primary_text'   => (string)($_POST['hero_cta_primary_text'] ?? ''),
+                    'cta_secondary_text' => (string)($_POST['hero_cta_secondary_text'] ?? ''),
+                    'show_video'         => !empty($_POST['hero_show_video']),
+                    'show_status_chip'   => !empty($_POST['hero_show_status_chip']),
+                ],
+                'nosotros' => [
+                    'title'           => (string)($_POST['nosotros_title'] ?? ''),
+                    'paragraphs'      => $paragraphs,
+                    'featured_photos' => $featPhotos,
+                    'gallery_title'   => (string)($_POST['nosotros_gallery_title'] ?? ''),
+                    'gallery_photos'  => $galPhotos,
+                ],
+                'carta' => [
+                    'title'               => (string)($_POST['carta_title'] ?? ''),
+                    'subtitle'            => (string)($_POST['carta_subtitle'] ?? ''),
+                    'weekly_title'        => (string)($_POST['carta_weekly_title'] ?? ''),
+                    'featured_title'      => (string)($_POST['carta_featured_title'] ?? ''),
+                    'new_title'           => (string)($_POST['carta_new_title'] ?? ''),
+                    'cta_text'            => (string)($_POST['carta_cta_text'] ?? ''),
+                    'featured_ids'        => $featuredIds,
+                    'new_limit'           => (int)($_POST['carta_new_limit'] ?? 3),
+                    'show_category_chips' => !empty($_POST['carta_show_category_chips']),
+                ],
+                'resenas' => [
+                    'cta_text' => (string)($_POST['resenas_cta_text'] ?? ''),
+                ],
+                'ubicacion' => [
+                    'title'         => (string)($_POST['ubicacion_title'] ?? ''),
+                    'cta_maps_text' => (string)($_POST['ubicacion_cta_maps_text'] ?? ''),
+                    'cta_wa_text'   => (string)($_POST['ubicacion_cta_wa_text'] ?? ''),
+                ],
+                'sticky_cta' => [
+                    'enabled'     => !empty($_POST['sticky_cta_enabled']),
+                    'label'       => (string)($_POST['sticky_cta_label'] ?? ''),
+                    'button_text' => (string)($_POST['sticky_cta_button_text'] ?? ''),
+                ],
+                'section_order'   => $rawOrder,
+                'hidden_sections' => $hiddenSecs,
+            ];
+
+            rrbbSaveHomeConfig($pdo, $newCfg);
+            touchSeoLastmod($pdo);
+            $success[] = 'Cambios del Home guardados correctamente. Abrí el Home para verlos en vivo.';
+        } elseif ($action === 'reset_home_config') {
+            rrbbResetHomeConfig($pdo);
+            touchSeoLastmod($pdo);
+            $success[] = 'Se restauraron todos los textos, fotos, video y orden del Home a los valores originales.';
         }
     } catch (Exception $e) {
         $errors[] = $e->getMessage();
@@ -1326,6 +1557,10 @@ $days_of_week = [
     'Sábado'    => 'S',
     'Domingo'   => 'D',
 ];
+
+$active_editor_tab = (($_GET['tab'] ?? $_POST['active_tab'] ?? 'carta') === 'home') ? 'home' : 'carta';
+$home_cfg          = rrbbGetHomeConfig($pdo);
+$home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary() : ['images' => [], 'videos' => []];
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -1695,10 +1930,47 @@ $days_of_week = [
         .status-badge.demo     { background: #e0e7ff; color: #3730a3; border: 1px solid #a5b4fc; }
         .status-badge.rejected { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
 
+        .editor-tabs {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin: -4px 0 20px;
+            padding-bottom: 12px;
+            border-bottom: 3px solid var(--ocre);
+        }
+        .editor-tab {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            padding: 10px 18px;
+            border-radius: 8px;
+            border: 2px solid var(--ocre-d);
+            background: var(--crema);
+            color: var(--marron);
+            font-family: var(--font-display);
+            font-size: 19px;
+            letter-spacing: .03em;
+            text-decoration: none;
+            transition: background-color .15s ease, color .15s ease, border-color .15s ease, transform .12s ease;
+        }
+        .editor-tab:hover {
+            background: var(--amarillo);
+            color: var(--marron);
+            border-color: var(--marron);
+            transform: translateY(-1px);
+        }
+        .editor-tab.is-active {
+            background: var(--rojo);
+            color: #fff;
+            border-color: var(--rojo-d);
+            box-shadow: 3px 3px 0 rgba(0, 0, 0, .18);
+        }
+
         @media (max-width: 768px) {
             .section { padding: 90px 12px 24px; }
             .editor-container { padding: 18px 14px; }
             .nav-menu a { font-size: 15px; padding: 5px 10px; }
+            .editor-tab { font-size: 17px; padding: 9px 14px; flex: 1 1 auto; justify-content: center; }
             .editor-form input, .editor-form select, .editor-form textarea,
             .modal-form input, .modal-form select, .modal-form textarea { max-width: 100% !important; }
         }
@@ -1707,7 +1979,7 @@ $days_of_week = [
 <body>
     <nav class="nav-menu">
         <ul>
-            <li><a href="index.php#home">Home</a></li>
+            <li><a href="index.php#home" target="_blank">Ver Home</a></li>
             <li><a href="carta/" target="_blank">Ver Carta</a></li>
             <li><a href="tienda/" target="_blank">Ver Tienda</a></li>
             <li><a href="panel.php">Estadísticas</a></li>
@@ -1717,13 +1989,22 @@ $days_of_week = [
 
     <section class="section">
         <div class="editor-container">
-            <h2>Editor de Menú</h2>
+            <div class="editor-tabs" role="tablist" aria-label="Secciones del editor">
+                <a href="editor.php?tab=carta" role="tab" aria-selected="<?php echo $active_editor_tab === 'carta' ? 'true' : 'false'; ?>" class="editor-tab<?php echo $active_editor_tab === 'carta' ? ' is-active' : ''; ?>">🍕 Carta y Ajustes</a>
+                <a href="editor.php?tab=home" role="tab" aria-selected="<?php echo $active_editor_tab === 'home' ? 'true' : 'false'; ?>" class="editor-tab<?php echo $active_editor_tab === 'home' ? ' is-active' : ''; ?>">🏠 Home</a>
+            </div>
+
             <?php foreach ($errors as $error): ?>
                 <p class="error"><?php echo htmlspecialchars($error, ENT_QUOTES, 'UTF-8'); ?></p>
             <?php endforeach; ?>
             <?php foreach ($success as $msg): ?>
                 <p class="success"><?php echo htmlspecialchars($msg, ENT_QUOTES, 'UTF-8'); ?></p>
             <?php endforeach; ?>
+
+            <?php if ($active_editor_tab === 'home'): ?>
+                <?php include __DIR__ . '/_editor_home_tab.php'; ?>
+            <?php else: ?>
+            <h2>Editor de Menú</h2>
 
             <!-- 1. Horarios de Atención (un solo paso con cruce de medianoche) -->
             <details>
@@ -2420,9 +2701,11 @@ $days_of_week = [
                     </div>
                 </div>
             </div>
+            <?php endif; ?>
         </div>
     </section>
 
+    <?php if ($active_editor_tab === 'carta'): ?>
     <!-- Modal de Recorte 1:1 -->
     <div id="crop-modal">
         <div id="crop-modal-inner">
@@ -3413,5 +3696,6 @@ $days_of_week = [
         }
     })();
     </script>
+    <?php endif; ?>
 </body>
 </html>
