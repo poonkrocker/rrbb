@@ -233,33 +233,60 @@
 
         const secretImage = document.getElementById('secret-image');
         if (secretImage) {
+            let secretPeekTimeout = null;
+            window.__triggerSecretPeek = function(durationMs) {
+                if (document.body.classList.contains('secret-mode')) return;
+                secretImage.classList.add('is-resting', 'is-peeking');
+                if (secretPeekTimeout) clearTimeout(secretPeekTimeout);
+                secretPeekTimeout = setTimeout(function() {
+                    secretImage.classList.remove('is-peeking');
+                }, durationMs || 3800);
+            };
+
+            // Aparece rápido al cargar (~2.2s), se asoma un instante y queda solapado abajo
+            setTimeout(function() {
+                window.__triggerSecretPeek(3800);
+            }, 2200);
+
+            // Luego vuelve a asomarse de forma sutil cada 35 segundos
             showImageInterval = setInterval(function() {
-                secretImage.classList.add('visible');
-                setTimeout(function() { secretImage.classList.remove('visible'); }, 5000);
-            }, 10000);
+                window.__triggerSecretPeek(3800);
+            }, 35000);
         }
     });
 
     function toggleSecretMode(ev) {
         if (ev && ev.preventDefault) ev.preventDefault();
         if (ev && ev.stopPropagation) ev.stopPropagation();
-        document.body.classList.toggle('secret-mode');
         const secretImage = document.getElementById('secret-image');
+        const isDesktopHover = window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
 
-        if (document.body.classList.contains('secret-mode')) {
-            if (showImageInterval) {
-                clearInterval(showImageInterval);
-                showImageInterval = null;
+        // En celular/táctil: 1er tap lo asoma desde abajo; 2do tap (cuando ya está asomado) abre la Carta Secreta
+        if (!isDesktopHover && secretImage && !secretImage.classList.contains('is-peeking')) {
+            if (typeof window.__triggerSecretPeek === 'function') {
+                window.__triggerSecretPeek(6000);
+            } else {
+                secretImage.classList.add('is-resting', 'is-peeking');
             }
-            if (secretImage) secretImage.style.display = 'none';
-            const unlockToast = document.getElementById('secretUnlockToast');
-            if (unlockToast) {
-                unlockToast.classList.add('show');
-                setTimeout(() => unlockToast.classList.remove('show'), 3200);
-            }
-            const secretSec = document.querySelector('.secret-category') || document.querySelector('.secret-item');
-            if (secretSec) secretSec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            return;
         }
+
+        document.body.classList.add('secret-mode');
+        if (showImageInterval) {
+            clearInterval(showImageInterval);
+            showImageInterval = null;
+        }
+        const dock = document.getElementById('secretPeekDock');
+        if (dock) dock.style.display = 'none';
+        if (secretImage) secretImage.style.display = 'none';
+
+        const unlockToast = document.getElementById('secretUnlockToast');
+        if (unlockToast) {
+            unlockToast.classList.add('show');
+            setTimeout(() => unlockToast.classList.remove('show'), 3200);
+        }
+        const secretSec = document.querySelector('.secret-category') || document.querySelector('.secret-item');
+        if (secretSec) secretSec.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
 
     function scrollToCategory(categoryId, ev, linkEl) {

@@ -801,43 +801,66 @@ body.secret-mode .pizza-item.secret-item { display: flex; }
 }
 
 /* ============================================================
-   CARTA SECRETA GIF
+   CARTA SECRETA — PEEK-A-BOO DESDE EL BORDE INFERIOR
    ============================================================ */
-.secret-image {
+.secret-peek-dock {
   position: fixed;
-  bottom: 18px;
-  right: 8px;
-  width: 92px;
-  height: auto;
-  max-height: 112px;
-  object-fit: contain;
+  right: 10px;
+  bottom: 0;
+  width: 104px;
+  height: 104px;
+  overflow: hidden;
   z-index: 95;
-  opacity: 0;
   pointer-events: none;
-  transform: translateX(115%) rotate(8deg);
-  filter: drop-shadow(0 6px 14px rgba(43, 26, 10, .28));
-  transition: opacity .35s ease, transform .48s cubic-bezier(.22, 1.28, .36, 1), bottom .25s ease;
+  transition: bottom .25s ease;
 }
-body.carta-page.has-cart-bar .secret-image {
-  bottom: 84px;
+
+body.carta-page.has-cart-bar .secret-peek-dock {
+  bottom: calc(64px + env(safe-area-inset-bottom, 0px));
 }
-.secret-image.visible {
-  opacity: 1;
+
+body.secret-mode .secret-peek-dock {
+  display: none;
+}
+
+.secret-image {
+  position: absolute;
+  bottom: 0;
+  right: 4px;
+  width: 94px;
+  height: auto;
+  display: block;
+  object-fit: contain;
+  cursor: pointer;
   pointer-events: auto;
-  transform: translateX(0) rotate(-3deg);
-  animation: secretWiggle 2.4s ease-in-out .55s infinite;
+  transform: translateY(108%);
+  filter: drop-shadow(0 -3px 10px rgba(43, 26, 10, .24));
+  transition: transform .48s cubic-bezier(.22, 1.25, .36, 1);
+  -webkit-tap-highlight-color: transparent;
 }
-.secret-image.visible:hover {
-  transform: translateX(-4px) rotate(0deg) scale(1.06);
+
+/* Solapado abajo: siempre asoma la parte superior espiando */
+.secret-image.is-resting {
+  transform: translateY(52%);
 }
-body.secret-mode .secret-image {
-  opacity: 0 !important;
-  pointer-events: none !important;
-  transform: translateX(120%);
+
+/* Asomado (peek automático, primer tap en móvil, o hover en PC): sigue saliendo desde abajo sin despegarse */
+.secret-image.is-peeking {
+  transform: translateY(14%);
+  animation: secretBob 2.2s ease-in-out .5s infinite;
 }
-@keyframes secretWiggle {
-  0%, 100% { transform: translateX(0) rotate(-3deg); }
-  50%      { transform: translateX(-4px) rotate(2deg); }
+
+@media (hover: hover) and (pointer: fine) {
+  .secret-image.is-resting:hover,
+  .secret-image.is-peeking:hover {
+    transform: translateY(12%);
+    animation: none;
+  }
+}
+
+@keyframes secretBob {
+  0%, 100% { transform: translateY(14%) rotate(0deg); }
+  50%      { transform: translateY(10%) rotate(-2.5deg); }
 }
 
 .secret-unlock-toast {
