@@ -136,13 +136,9 @@ $track_endpoint   = 'carta/track.php';
             </div>
         </section>
 
-        <!-- Menu Section (carta completa vive en CARTA_URL) -->
-        <section id="carta" class="section">
-            <div class="menu-container" style="text-align:center;">
-                <h2>Nuestra Carta</h2>
-                <p style="margin:12px auto 20px;max-width:520px;">Mirá todos nuestros platos, variantes y promos y armá tu pedido online.</p>
-                <a href="<?php echo htmlspecialchars(CARTA_URL, ENT_QUOTES, 'UTF-8'); ?>" class="hero-cta">Ver la carta completa y pedir</a>
-            </div>
+        <!-- Menu Section (carta resumida; carta completa y pedidos en CARTA_URL) -->
+        <section id="carta" class="section home-section home-carta">
+            <?php include __DIR__ . '/_home_carta_resumen.php'; ?>
         </section>
 
         <!-- Tienda Section -->
