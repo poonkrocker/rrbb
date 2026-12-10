@@ -56,36 +56,80 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
 }
 .ae-btn-link:hover { background: var(--azul-elec); color: #fff; }
 
-.ae-card {
-    background: #fff;
-    border: 2px solid var(--ocre);
-    border-radius: 10px;
-    padding: 18px 20px;
-    margin-bottom: 18px;
-    box-shadow: 0 3px 10px rgba(43, 26, 10, .05);
+.ae-card,
+.ae-details {
+    background: #fff !important;
+    border: 2px solid var(--ocre) !important;
+    border-radius: 10px !important;
+    margin-bottom: 14px !important;
+    box-shadow: 0 3px 10px rgba(43, 26, 10, .05) !important;
+    overflow: hidden;
 }
-.ae-card-head {
+.ae-details > summary {
     display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
+    align-items: center;
     justify-content: space-between;
-    gap: 8px;
-    margin-bottom: 14px;
-    padding-bottom: 8px;
-    border-bottom: 2px solid rgba(204, 20, 20, .14);
-}
-.ae-card-head h3 {
-    margin: 0;
-    font-family: var(--font-display);
+    gap: 10px;
+    padding: 14px 18px !important;
+    background: #fff !important;
+    color: var(--marron) !important;
+    font-family: var(--font-display) !important;
+    font-size: 1.24rem !important;
     font-weight: normal;
-    font-size: 21px;
-    color: var(--rojo);
-    letter-spacing: .02em;
+    text-transform: none !important;
+    letter-spacing: .02em !important;
+    border-bottom: 1px solid transparent !important;
+    cursor: pointer;
+    list-style: none;
+    transition: background-color .15s ease, color .15s ease;
 }
-.ae-card-sub {
-    font-size: 12.5px;
+.ae-details > summary::-webkit-details-marker { display: none; }
+.ae-details > summary::after {
+    content: '▾';
+    font-family: var(--font-body);
+    font-size: 16px;
+    color: #7c634d;
+    margin-left: auto;
+    flex-shrink: 0;
+    transition: transform .18s ease, color .15s ease;
+}
+.ae-details > summary:hover {
+    background: var(--crema) !important;
+    color: var(--rojo) !important;
+}
+.ae-details[open] > summary {
+    background: var(--crema) !important;
+    color: var(--rojo) !important;
+    border-bottom: 2px solid rgba(204, 20, 20, .14) !important;
+}
+.ae-details[open] > summary::after {
+    transform: rotate(180deg);
+    color: var(--rojo);
+}
+.ae-details-body {
+    padding: 18px 20px;
+    background: #fff;
+}
+.ae-sum-wrap {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.ae-sum-sub {
+    font-family: var(--font-body);
+    font-size: 11.5px;
+    font-weight: 600;
     color: #6b5340;
-    margin: 0;
+    background: var(--crema);
+    border: 1px solid var(--ocre);
+    border-radius: 999px;
+    padding: 2px 9px;
+}
+.ae-details[open] > summary .ae-sum-sub {
+    background: #fff;
+    color: var(--rojo);
+    border-color: rgba(204, 20, 20, .25);
 }
 .ae-grid-2 {
     display: grid;
@@ -245,12 +289,9 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
 </div>
 
 <!-- 1. TRANSFERENCIA Y TIENDA ONLINE -->
-<div class="ae-card">
-    <div class="ae-card-head">
-        <h3>1. Datos de Transferencia y Tienda Online</h3>
-        <p class="ae-card-sub">Cobros por WhatsApp y Mercado Pago</p>
-    </div>
-
+<details class="ae-details">
+    <summary><span class="ae-sum-wrap">💳 Datos de Transferencia y Tienda Online <span class="ae-sum-sub"><?php echo ($mp_token_configured && !$mp_is_sandbox) ? 'MP Real activo' : ($mp_token_configured ? 'Sandbox' : 'Demo'); ?></span></span></summary>
+    <div class="ae-details-body">
     <form method="POST" action="editor.php?tab=ajustes">
         <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($__csrf, ENT_QUOTES, 'UTF-8'); ?>">
         <input type="hidden" name="action" value="update_payments_and_store">
@@ -379,15 +420,13 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
         </table>
     </div>
     <?php endif; ?>
-</div>
+    </div>
+</details>
 
 <!-- 2. ENVÍOS POR DISTANCIA (GOOGLE MAPS Y CADETES) -->
-<div class="ae-card">
-    <div class="ae-card-head">
-        <h3>2. Envíos por Distancia (Google Maps y Cadetes)</h3>
-        <p class="ae-card-sub">Geocoding + Routes API con caché de 30 días</p>
-    </div>
-
+<details class="ae-details">
+    <summary><span class="ae-sum-wrap">🛵 Envíos por Distancia (Google Maps y Cadetes) <span class="ae-sum-sub"><?php echo count($shipping_rates); ?> tramo(s)</span></span></summary>
+    <div class="ae-details-body">
     <p class="ae-note">
         Calcula los kilómetros reales de recorrido desde tu local hasta la dirección del cliente usando <strong>Google Maps (Geocoding + Routes API Essentials)</strong> y aplica el precio de tu tabla de cadetes.
     </p>
@@ -515,15 +554,13 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
         <button type="submit" class="ae-btn ae-btn--muted" style="font-size:13px;padding:7px 13px;">Limpiar caché de Google Maps (<?php echo (int)$shipping_cache_count; ?>)</button>
     </form>
     <?php endif; ?>
-</div>
+    </div>
+</details>
 
 <!-- 3. PIXEL DE META Y GOOGLE ANALYTICS -->
-<div class="ae-card">
-    <div class="ae-card-head">
-        <h3>3. Pixel de Meta y Google Analytics</h3>
-        <p class="ae-card-sub">Activos en Home, Carta y Tienda</p>
-    </div>
-
+<details class="ae-details">
+    <summary><span class="ae-sum-wrap">📊 Pixel de Meta y Google Analytics <span class="ae-sum-sub">Home, Carta y Tienda</span></span></summary>
+    <div class="ae-details-body">
     <p class="ae-note">
         Estos IDs se inyectan automáticamente en <strong>arrabbiata.com.ar</strong>, <strong>carta.arrabbiata.com.ar</strong> y <strong>tienda.arrabbiata.com.ar</strong>, disparando eventos de comercio electrónico (<code>PageView</code>, <code>AddToCart</code>, <code>InitiateCheckout</code>, <code>Purchase</code>, <code>Contact</code> y <code>cta_pedir</code>).
     </p>
@@ -549,7 +586,8 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
         </div>
         <button type="submit" class="ae-btn">💾 Guardar Trackers</button>
     </form>
-</div>
+    </div>
+</details>
 
 <!-- 4. PUBLICAR DESDE GITHUB A PRODUCCIÓN (SIN FTP) -->
 <?php if ($deploy_status['available']):
@@ -557,18 +595,18 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
     $obsCount     = count($deploy_status['obsolete']);
     $hasWork      = ($pendingCount > 0 || $obsCount > 0);
 ?>
-<div class="ae-card" style="background:<?php echo $hasWork ? '#fffbf2' : '#f8fbff'; ?>;">
-    <div class="ae-card-head">
-        <h3>
-            4. Publicar desde GitHub a Producción (Sin FTP)
+<details class="ae-details">
+    <summary>
+        <span class="ae-sum-wrap">
+            🚀 Publicar desde GitHub a Producción (Sin FTP)
             <?php if ($pendingCount > 0): ?>
                 <span class="deploy-summary-badge"><?php echo $pendingCount; ?> cambio(s)</span>
             <?php else: ?>
                 <span class="deploy-summary-badge ok">Al día</span>
             <?php endif; ?>
-        </h3>
-    </div>
-
+        </span>
+    </summary>
+    <div class="ae-details-body" style="background:<?php echo $hasWork ? '#fffbf2' : '#f8fbff'; ?>;">
     <div class="deploy-meta">
         <?php if ($deploy_status['in_github']): ?>
             <strong>Estás en el editor de pruebas (<code>/github/editor.php</code>).</strong> Al publicar, también se actualizará <code>arrabbiata.com.ar/editor.php</code>.<br>
@@ -616,14 +654,15 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
         <?php if ($obsCount > 0): ?>
             <label class="ae-check" style="color:#991b1b;font-size:13px;">
                 <input type="checkbox" name="clean_obsolete" value="1" checked>
-                Eliminar también los <?php echo $obsCount; ?> archivo(s) viejos/inseguros listados arriba
+                <span>Eliminar también los <?php echo $obsCount; ?> archivo(s) viejos/inseguros listados arriba</span>
             </label>
         <?php endif; ?>
         <button type="submit" class="btn-deploy-now">
             <?php echo ($pendingCount > 0 || $obsCount > 0) ? '🚀 Publicar cambios a Producción ahora' : '🔄 Re-sincronizar todos los archivos'; ?>
         </button>
     </form>
-</div>
+    </div>
+</details>
 <?php endif; ?>
 
 <script>

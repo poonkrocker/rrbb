@@ -1934,44 +1934,43 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
         .editor-tabs {
             display: flex;
             flex-wrap: wrap;
-            gap: 8px;
-            margin: -4px 0 20px;
-            padding-bottom: 12px;
-            border-bottom: 3px solid var(--ocre);
+            gap: 6px;
+            margin: -8px 0 14px;
+            padding-bottom: 10px;
+            border-bottom: 1.5px solid var(--ocre);
         }
         .editor-tab {
             display: inline-flex;
             align-items: center;
-            gap: 7px;
-            padding: 10px 18px;
-            border-radius: 8px;
-            border: 2px solid var(--ocre-d);
+            gap: 5px;
+            padding: 6px 12px;
+            border-radius: 6px;
+            border: 1.5px solid var(--ocre-d);
             background: var(--crema);
             color: var(--marron);
-            font-family: var(--font-display);
-            font-size: 19px;
-            letter-spacing: .03em;
+            font-family: var(--font-body);
+            font-size: 13px;
+            font-weight: 700;
+            letter-spacing: .01em;
             text-decoration: none;
-            transition: background-color .15s ease, color .15s ease, border-color .15s ease, transform .12s ease;
+            transition: background-color .15s ease, color .15s ease, border-color .15s ease;
         }
         .editor-tab:hover {
             background: var(--amarillo);
             color: var(--marron);
             border-color: var(--marron);
-            transform: translateY(-1px);
         }
         .editor-tab.is-active {
             background: var(--rojo);
             color: #fff;
             border-color: var(--rojo-d);
-            box-shadow: 3px 3px 0 rgba(0, 0, 0, .18);
         }
 
         @media (max-width: 768px) {
             .section { padding: 90px 12px 24px; }
             .editor-container { padding: 18px 14px; }
             .nav-menu a { font-size: 15px; padding: 5px 10px; }
-            .editor-tab { font-size: 17px; padding: 9px 14px; flex: 1 1 auto; justify-content: center; }
+            .editor-tab { font-size: 12.5px; padding: 6px 10px; flex: 1 1 auto; justify-content: center; }
             .editor-form input, .editor-form select, .editor-form textarea,
             .modal-form input, .modal-form select, .modal-form textarea { max-width: 100% !important; }
         }
