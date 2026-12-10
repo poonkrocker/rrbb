@@ -88,7 +88,7 @@ $__is_staging_dir = (strpos((string)($_SERVER['REQUEST_URI'] ?? ''), '/github') 
 <?php endif; ?>
         }
         ['pointerdown','keydown','scroll','touchstart'].forEach(function(ev){ window.addEventListener(ev, load3p, { passive: true, once: true }); });
-        window.addEventListener('load', function(){ setTimeout(load3p, 2200); }, { once: true });
+        window.addEventListener('load', function(){ setTimeout(load3p, 6500); }, { once: true });
     })();
     </script>
 <?php else: ?>

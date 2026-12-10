@@ -201,7 +201,7 @@ $analytics_defer_third_party = true;
                      class="floating-logo home-hero-logo"
                      width="560"
                      height="373"
-                     fetchpriority="high">
+                     decoding="async">
                 <?php endif; ?>
                 <h1 class="home-hero-h1"><?php echo htmlspecialchars((string)$hero_cfg['h1'], ENT_QUOTES, 'UTF-8'); ?></h1>
                 <p class="home-hero-sub"><?php echo htmlspecialchars((string)$hero_cfg['subtitle'], ENT_QUOTES, 'UTF-8'); ?></p>
@@ -449,6 +449,9 @@ document.addEventListener('DOMContentLoaded', function() {
             const startHeroVideo = function() {
                 if (heroVideo.dataset.loaded) return;
                 heroVideo.dataset.loaded = '1';
+                ['pointerdown', 'touchstart', 'scroll'].forEach(function(ev) {
+                    window.removeEventListener(ev, startHeroVideo, { passive: true });
+                });
                 const srcEl = document.createElement('source');
                 srcEl.src = heroVideo.getAttribute('data-src');
                 srcEl.type = heroVideo.getAttribute('data-type') || 'video/mp4';
@@ -460,9 +463,13 @@ document.addEventListener('DOMContentLoaded', function() {
                 const p = heroVideo.play();
                 if (p && typeof p.catch === 'function') p.catch(function() {});
             };
-            window.addEventListener('load', function() {
-                setTimeout(startHeroVideo, 1200);
-            }, { once: true });
+            if (window.innerWidth >= 768) {
+                window.addEventListener('load', startHeroVideo, { once: true });
+            } else {
+                ['pointerdown', 'touchstart', 'scroll'].forEach(function(ev) {
+                    window.addEventListener(ev, startHeroVideo, { passive: true, once: true });
+                });
+            }
         }
     }
 });
