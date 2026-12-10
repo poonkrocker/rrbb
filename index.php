@@ -439,6 +439,9 @@ document.addEventListener('DOMContentLoaded', function() {
         const loc = raw.replace(/^pedir-/, '') || raw;
         window.dataLayer = window.dataLayer || [];
         window.dataLayer.push({ event: 'cta_pedir', cta_location: loc });
+        if (typeof window.rrbbSetHomeCta === 'function') {
+            window.rrbbSetHomeCta(loc);
+        }
     });
 
     const heroVideo = document.querySelector('.home-hero-video[data-src]');
