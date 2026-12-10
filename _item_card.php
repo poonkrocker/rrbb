@@ -1,9 +1,8 @@
 <?php
 /**
- * _item_card.php — Tarjeta unificada de producto de la CARTA (pizzas, variantes, vegana, extras, secreta).
- *
- * Usa atributos data-* en lugar de interpolar nombres dentro de strings JS inline,
- * evitando por completo roturas con comillas simples/dobles o caracteres especiales.
+ * _item_card.php — Tarjeta unificada de producto de la CARTA (mobile horizontal,
+ *                  desktop grilla, CTA explícito + Agregar, stepper vivo en carrito,
+ *                  variantes, vegana, extras y carta secreta).
  */
 
 if (!function_exists('fmtArs')) {
@@ -28,7 +27,6 @@ $cat_name_lower    = mb_strtolower((string)($category['name'] ?? ''), 'UTF-8');
 $is_pizza_category = (strpos($cat_name_lower, 'pizza') !== false || strpos($cat_name_lower, 'secreta') !== false);
 $show_extras       = $enable_extras && $is_pizza_category && !$variants_use_modal && !empty($available_extras);
 
-// Etiqueta superior derecha: Destacado tiene prioridad de texto; Carta Secreta muestra su badge propio
 $badge_text = '';
 if (!empty($item['is_weekly_special'])) {
     $badge_text = trim((string)($item['weekly_special_text'] ?? '')) ?: '¡Destacado!';
@@ -46,64 +44,68 @@ $__img_meta = rrbbBuildImageSrcset((string)($item['image_url'] ?? ''));
 $imgUrl     = $__img_meta['src'];
 $imgAlt     = rrbbBuildItemAlt($item, (string)($category['name'] ?? ''));
 $itemAnchor = 'plato-' . rrbbSlugify((string)($item['name'] ?? ''), 'item') . '-' . (int)$item['id'];
+$__is_eager = (isset($__carta_card_idx) && $__carta_card_idx < 2 && empty($item['is_secret_menu']));
+$__has_vegan = !empty($item['has_vegan_option']);
+$__is_featured = !empty($item['is_weekly_special']);
 ?>
 <article id="<?php echo htmlspecialchars($itemAnchor, ENT_QUOTES, 'UTF-8'); ?>"
          class="pizza-item <?php echo !empty($item['is_secret_menu']) ? 'secret-item' : ''; ?> <?php echo $has_variants ? 'has-variants' : ''; ?>"
          data-item-id="<?php echo (int)$item['id']; ?>"
          data-item-name="<?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?>"
          data-item-price="<?php echo (float)$item['price']; ?>"
-         data-has-vegan="<?php echo !empty($item['has_vegan_option']) ? 'true' : 'false'; ?>"
+         data-has-vegan="<?php echo $__has_vegan ? 'true' : 'false'; ?>"
+         data-is-featured="<?php echo $__is_featured ? 'true' : 'false'; ?>"
          data-has-variants="<?php echo $has_variants ? 'true' : 'false'; ?>"
+         data-variants-modal="<?php echo $variants_use_modal ? 'true' : 'false'; ?>"
          <?php if ($has_variants && $variants_use_modal): ?>
              onclick="openVariantModal(this.dataset.itemId)"
          <?php else: ?>
              onclick="addCardItemToCart(this, false)"
          <?php endif; ?>>
 
-    <div class="img-wrapper">
-        <?php if ($badge_text !== ''): ?>
-            <span class="weekly-special-label"><?php echo htmlspecialchars($badge_text, ENT_QUOTES, 'UTF-8'); ?></span>
-        <?php endif; ?>
-        <?php $__is_eager = (isset($__carta_card_idx) && $__carta_card_idx < 2 && empty($item['is_secret_menu'])); ?>
-        <img src="<?php echo htmlspecialchars($imgUrl, ENT_QUOTES, 'UTF-8'); ?>"
-             <?php if ($__img_meta['srcset'] !== ''): ?>
-             srcset="<?php echo htmlspecialchars($__img_meta['srcset'], ENT_QUOTES, 'UTF-8'); ?>"
-             sizes="<?php echo htmlspecialchars($__img_meta['sizes'], ENT_QUOTES, 'UTF-8'); ?>"
-             <?php endif; ?>
-             alt="<?php echo htmlspecialchars($imgAlt, ENT_QUOTES, 'UTF-8'); ?>"
-             width="400"
-             height="400"
-             loading="<?php echo $__is_eager ? 'eager' : 'lazy'; ?>"
-             decoding="async">
+    <div class="added-toast" aria-live="polite">✓ Agregado</div>
+
+    <div class="card-main-row">
+        <div class="img-wrapper">
+            <?php if ($badge_text !== ''): ?>
+                <span class="weekly-special-label"><?php echo htmlspecialchars($badge_text, ENT_QUOTES, 'UTF-8'); ?></span>
+            <?php endif; ?>
+            <img src="<?php echo htmlspecialchars($imgUrl, ENT_QUOTES, 'UTF-8'); ?>"
+                 <?php if ($__img_meta['srcset'] !== ''): ?>
+                 srcset="<?php echo htmlspecialchars($__img_meta['srcset'], ENT_QUOTES, 'UTF-8'); ?>"
+                 sizes="<?php echo htmlspecialchars($__img_meta['sizes'], ENT_QUOTES, 'UTF-8'); ?>"
+                 <?php endif; ?>
+                 alt="<?php echo htmlspecialchars($imgAlt, ENT_QUOTES, 'UTF-8'); ?>"
+                 width="400"
+                 height="400"
+                 loading="<?php echo $__is_eager ? 'eager' : 'lazy'; ?>"
+                 decoding="async">
+            <span class="card-qty-pill" aria-hidden="true"></span>
+        </div>
+
+        <div class="card-info-col">
+            <div class="item-title-row">
+                <<?php echo $__item_htag; ?>><?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?></<?php echo $__item_htag; ?>>
+                <?php if ($__has_vegan): ?>
+                    <?php if ($has_variants && $variants_use_modal): ?>
+                        <button type="button" class="vegan-badge-btn" onclick="event.stopPropagation(); openVariantModal(this.closest('.pizza-item').dataset.itemId, true)" title="Elegir variante en versión vegana">🌿 Vegana</button>
+                    <?php else: ?>
+                        <button type="button" class="vegan-badge-btn" onclick="event.stopPropagation(); addCardItemToCart(this.closest('.pizza-item'), true)" title="Pedir en versión vegana">🌿 Vegana</button>
+                    <?php endif; ?>
+                <?php endif; ?>
+            </div>
+            <?php if (trim((string)($item['description'] ?? '')) !== ''): ?>
+                <p class="item-desc"><?php echo nl2br(htmlspecialchars((string)$item['description'], ENT_QUOTES, 'UTF-8')); ?></p>
+            <?php endif; ?>
+        </div>
     </div>
 
-    <?php if ($has_variants && $variants_use_modal): ?>
-        <div class="item-title-row">
-            <<?php echo $__item_htag; ?>><?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?></<?php echo $__item_htag; ?>>
-            <?php if (!empty($item['has_vegan_option'])): ?>
-                <button type="button" class="vegan-badge-btn" onclick="event.stopPropagation(); openVariantModal(this.closest('.pizza-item').dataset.itemId, true)" title="Elegir variante en versión vegana">🌿 Vegana</button>
-            <?php endif; ?>
-        </div>
-        <p class="item-desc"><?php echo nl2br(htmlspecialchars((string)($item['description'] ?? ''), ENT_QUOTES, 'UTF-8')); ?></p>
-        <div class="added-toast">✓ Agregada</div>
-        <div class="price-container variant-price-container">
-            <p class="variant-from">Desde $<span class="item-price" data-price="<?php echo (float)$variant_min; ?>"><?php echo fmtArs($variant_min); ?></span></p>
-            <span class="variant-hint"><?php echo (int)$variant_count; ?> variantes · tocá para elegir</span>
-        </div>
-
-    <?php elseif ($has_variants): ?>
-        <div class="item-title-row">
-            <<?php echo $__item_htag; ?>><?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?></<?php echo $__item_htag; ?>>
-            <?php if (!empty($item['has_vegan_option'])): ?>
-                <button type="button" class="vegan-badge-btn" onclick="event.stopPropagation(); addCardItemToCart(this.closest('.pizza-item'), true)" title="Pedir en versión vegana">🌿 Vegana</button>
-            <?php endif; ?>
-        </div>
-        <p class="item-desc"><?php echo nl2br(htmlspecialchars((string)($item['description'] ?? ''), ENT_QUOTES, 'UTF-8')); ?></p>
+    <?php if ($has_variants && !$variants_use_modal): ?>
         <?php
             $__default = $item_variants[0];
             $__variants_json = htmlspecialchars((string)json_encode($item_variants, JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8');
         ?>
-        <div class="variant-picker" data-variants="<?php echo $__variants_json; ?>">
+        <div class="card-body-extras variant-picker" data-variants="<?php echo $__variants_json; ?>" onclick="event.stopPropagation()">
             <div class="variant-pills">
                 <?php foreach ($item_variants as $vi => $v): ?>
                     <button type="button"
@@ -125,7 +127,7 @@ $itemAnchor = 'plato-' . rrbbSlugify((string)($item['name'] ?? ''), 'item') . '-
                         <?php foreach ($available_extras as $extra): ?>
                             <button type="button"
                                     class="extra-pill"
-                                    data-extra-id="<?php echo htmlspecialchars((string)$extra['id'], ENT_QUOTES, 'UTF-8'); ?>"
+                                    data-extra-id="<?php echo (int)$extra['id']; ?>"
                                     data-extra-name="<?php echo htmlspecialchars((string)$extra['name'], ENT_QUOTES, 'UTF-8'); ?>"
                                     data-extra-price="<?php echo (float)$extra['price']; ?>"
                                     onclick="toggleItemExtra(this, event)">
@@ -136,51 +138,60 @@ $itemAnchor = 'plato-' . rrbbSlugify((string)($item['name'] ?? ''), 'item') . '-
                     </div>
                 </div>
             <?php endif; ?>
-            <div class="added-toast">✓ Agregada</div>
-            <div class="price-container">
-                <p>$<span class="item-price variant-current-price" data-price="<?php echo (float)$__default['price']; ?>"><?php echo fmtArs($__default['price']); ?></span></p>
+        </div>
+        <div class="price-container" onclick="event.stopPropagation()">
+            <div class="price-block">
+                <p class="price-main">$<span class="item-price variant-current-price" data-price="<?php echo (float)$__default['price']; ?>"><?php echo fmtArs($__default['price']); ?></span></p>
+            </div>
+            <div class="card-cta-group">
+                <button type="button" class="card-add-btn" onclick="event.stopPropagation(); addCardItemToCart(this.closest('.pizza-item'), false)">+ Agregar</button>
+            </div>
+        </div>
+
+    <?php elseif ($has_variants && $variants_use_modal): ?>
+        <div class="price-container variant-price-container" onclick="event.stopPropagation()">
+            <div class="price-block">
+                <p class="variant-from">Desde $<span class="item-price" data-price="<?php echo (float)$variant_min; ?>"><?php echo fmtArs($variant_min); ?></span></p>
+                <span class="variant-hint"><?php echo (int)$variant_count; ?> opciones disponibles</span>
+            </div>
+            <div class="card-cta-group">
+                <button type="button" class="card-add-btn is-choose" onclick="event.stopPropagation(); openVariantModal(this.closest('.pizza-item').dataset.itemId)">Elegir</button>
             </div>
         </div>
 
     <?php else: ?>
         <?php if ($show_extras): ?>
-            <div class="item-title-row">
-                <<?php echo $__item_htag; ?>><?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?></<?php echo $__item_htag; ?>>
-                <?php if (!empty($item['has_vegan_option'])): ?>
-                    <button type="button" class="vegan-badge-btn" onclick="event.stopPropagation(); addCardItemToCart(this.closest('.pizza-item'), true)" title="Pedir en versión vegana">🌿 Vegana</button>
-                <?php endif; ?>
-            </div>
-            <p class="item-desc"><?php echo nl2br(htmlspecialchars((string)($item['description'] ?? ''), ENT_QUOTES, 'UTF-8')); ?></p>
-            <div class="pizza-extras-container" onclick="event.stopPropagation()">
-                <span class="extras-label">Sumale a tu pizza:</span>
-                <div class="extras-pills">
-                    <?php foreach ($available_extras as $extra): ?>
-                        <button type="button"
-                                class="extra-pill"
-                                data-extra-id="<?php echo htmlspecialchars((string)$extra['id'], ENT_QUOTES, 'UTF-8'); ?>"
-                                data-extra-name="<?php echo htmlspecialchars((string)$extra['name'], ENT_QUOTES, 'UTF-8'); ?>"
-                                data-extra-price="<?php echo (float)$extra['price']; ?>"
-                                onclick="toggleItemExtra(this, event)">
-                            <span class="extra-plus">+</span> <?php echo htmlspecialchars((string)$extra['name'], ENT_QUOTES, 'UTF-8'); ?>
-                            <span class="extra-price-tag">(+$<?php echo fmtArs($extra['price']); ?>)</span>
-                        </button>
-                    <?php endforeach; ?>
+            <div class="card-body-extras" onclick="event.stopPropagation()">
+                <div class="pizza-extras-container">
+                    <span class="extras-label">Sumale a tu pizza:</span>
+                    <div class="extras-pills">
+                        <?php foreach ($available_extras as $extra): ?>
+                            <button type="button"
+                                    class="extra-pill"
+                                    data-extra-id="<?php echo (int)$extra['id']; ?>"
+                                    data-extra-name="<?php echo htmlspecialchars((string)$extra['name'], ENT_QUOTES, 'UTF-8'); ?>"
+                                    data-extra-price="<?php echo (float)$extra['price']; ?>"
+                                    onclick="toggleItemExtra(this, event)">
+                                <span class="extra-plus">+</span> <?php echo htmlspecialchars((string)$extra['name'], ENT_QUOTES, 'UTF-8'); ?>
+                                <span class="extra-price-tag">(+$<?php echo fmtArs($extra['price']); ?>)</span>
+                            </button>
+                        <?php endforeach; ?>
+                    </div>
                 </div>
             </div>
-            <div class="added-toast">✓ Agregada</div>
-            <div class="price-container">
-                <p>$<span class="item-price" data-price="<?php echo (float)$item['price']; ?>"><?php echo fmtArs($item['price']); ?></span></p>
-            </div>
-        <?php else: ?>
-            <<?php echo $__item_htag; ?>><?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?></<?php echo $__item_htag; ?>>
-            <p class="item-desc"><?php echo nl2br(htmlspecialchars((string)($item['description'] ?? ''), ENT_QUOTES, 'UTF-8')); ?></p>
-            <div class="added-toast">✓ Agregada</div>
-            <div class="price-container">
-                <p>$<span class="item-price" data-price="<?php echo (float)$item['price']; ?>"><?php echo fmtArs($item['price']); ?></span></p>
-                <?php if (!empty($item['has_vegan_option'])): ?>
-                    <button type="button" class="vegan-button" onclick="event.stopPropagation(); addCardItemToCart(this.closest('.pizza-item'), true)">🌿 Versión Vegana</button>
-                <?php endif; ?>
-            </div>
         <?php endif; ?>
+        <div class="price-container" onclick="event.stopPropagation()">
+            <div class="price-block">
+                <p class="price-main">$<span class="item-price" data-price="<?php echo (float)$item['price']; ?>"><?php echo fmtArs($item['price']); ?></span></p>
+            </div>
+            <div class="card-cta-group">
+                <div class="card-stepper" data-stepper-for="<?php echo (int)$item['id']; ?>">
+                    <button type="button" class="card-step-btn" onclick="event.stopPropagation(); decrementCardItem(this.closest('.pizza-item'))" aria-label="Quitar una unidad">−</button>
+                    <span class="card-step-qty">0</span>
+                    <button type="button" class="card-step-btn" onclick="event.stopPropagation(); addCardItemToCart(this.closest('.pizza-item'), false)" aria-label="Agregar otra unidad">+</button>
+                </div>
+                <button type="button" class="card-add-btn" onclick="event.stopPropagation(); addCardItemToCart(this.closest('.pizza-item'), false)">+ Agregar</button>
+            </div>
+        </div>
     <?php endif; ?>
 </article>

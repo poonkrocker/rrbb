@@ -1,21 +1,22 @@
 <?php
 /**
- * _variant_modal.php — Modal para elegir VARIANTES (>3 opciones) con precio propio.
- * Habilitado tanto en horario de atención como fuera de horario (pedidos programados).
+ * _variant_modal.php — Modal bottom-sheet para elegir VARIANTES (>3 opciones) con precio propio.
  */
 $variants_by_item = $variants_by_item ?? [];
 ?>
-<div id="variantModal" class="variant-modal">
+<div id="variantModal" class="variant-modal" role="dialog" aria-modal="true" aria-labelledby="variantModalTitle">
     <div class="variant-modal-header">
         <h3 id="variantModalTitle">Elegí tu variante</h3>
         <button type="button" class="variant-modal-close" onclick="closeVariantModal()" aria-label="Cerrar">&times;</button>
     </div>
-    <div id="variantModalVeganWrap" style="display:none; margin-bottom:10px;">
-        <label style="display:inline-flex; align-items:center; gap:6px; font-size:0.88rem; font-weight:600; color:#15803d; cursor:pointer;">
-            <input type="checkbox" id="variantModalVeganCheck"> 🌿 Pedir en versión vegana
-        </label>
+    <div class="variant-modal-body">
+        <div id="variantModalVeganWrap" style="display:none; margin-bottom:12px;">
+            <label style="display:inline-flex; align-items:center; gap:8px; font-size:0.9rem; font-weight:700; color:#15803d; cursor:pointer; background:#ECFDF3; border:1px solid #BBF7D0; padding:8px 12px; border-radius:10px; width:100%;">
+                <input type="checkbox" id="variantModalVeganCheck" style="width:18px;height:18px;"> 🌿 Pedir en versión vegana
+            </label>
+        </div>
+        <div id="variantModalOptions" class="variant-modal-options"></div>
     </div>
-    <div id="variantModalOptions" class="variant-modal-options"></div>
 </div>
 
 <script>
@@ -28,6 +29,10 @@ $variants_by_item = $variants_by_item ?? [];
         const card = document.querySelector('.pizza-item[data-item-id="' + itemId + '"]');
         const baseName = card ? (card.dataset.itemName || '') : '';
         const hasVegan = card ? (card.dataset.hasVegan === 'true') : false;
+
+        if (typeof window.rrbbTrackCartaEvent === 'function') {
+            window.rrbbTrackCartaEvent('variant_open', baseName || String(itemId));
+        }
 
         document.getElementById('variantModalTitle').textContent = baseName || 'Elegí tu variante';
 
@@ -59,9 +64,12 @@ $variants_by_item = $variants_by_item ?? [];
 
             row.addEventListener('click', function() {
                 const isVeg = Boolean(hasVegan && veganCheck && veganCheck.checked);
+                if (isVeg && typeof window.rrbbTrackCartaEvent === 'function') {
+                    window.rrbbTrackCartaEvent('vegan_toggle', baseName + ' — ' + v.name);
+                }
                 let displayName = baseName + ' — ' + v.name;
                 if (isVeg) displayName += ' (Vegana)';
-                addToCart(displayName, price, String(itemId), isVeg, 'v' + v.id);
+                addToCart(displayName, price, String(itemId), isVeg, 'v' + v.id, []);
                 if (card) {
                     const toast = card.querySelector('.added-toast');
                     if (toast) {
@@ -75,10 +83,11 @@ $variants_by_item = $variants_by_item ?? [];
         });
 
         const modal = document.getElementById('variantModal');
-        modal.style.display = 'block';
+        modal.style.display = 'flex';
         modal.classList.add('active');
         const ov = document.getElementById('overlay');
         if (ov) { ov.style.display = 'block'; ov.classList.add('active'); }
+        document.body.classList.add('modal-open');
     }
 
     function closeVariantModal() {
@@ -93,6 +102,7 @@ $variants_by_item = $variants_by_item ?? [];
         if (!anyOtherOpen) {
             const ov = document.getElementById('overlay');
             if (ov) { ov.style.display = 'none'; ov.classList.remove('active'); }
+            document.body.classList.remove('modal-open');
         }
     }
 </script>

@@ -135,22 +135,40 @@ $__is_staging_dir = (strpos((string)($_SERVER['REQUEST_URI'] ?? ''), '/github') 
         var TRACK_URL = <?php echo json_encode($__t_url); ?>;
         var SKIP_VIEW = <?php echo json_encode($__skip_vw); ?>;
 
-        // 1. Sesión anónima de pestaña (para conectar el embudo visita -> carrito -> pedido)
+        // Helpers de cookie first-party cross-subdominio (.arrabbiata.com.ar)
+        var cookieDomain = /(^|\.)arrabbiata\.com\.ar$/i.test(location.hostname) ? '; domain=.arrabbiata.com.ar' : '';
+        var cookieSecure = location.protocol === 'https:' ? '; Secure' : '';
+        function readCookie(name) {
+            try {
+                var m = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
+                return m ? decodeURIComponent(m[1]) : '';
+            } catch (e) { return ''; }
+        }
+        function writeCookie(name, val, maxAgeSec) {
+            try {
+                document.cookie = name + '=' + encodeURIComponent(val)
+                    + '; path=/' + cookieDomain + '; max-age=' + (maxAgeSec || 1800) + '; SameSite=Lax' + cookieSecure;
+            } catch (e) {}
+        }
+
+        // 1. Sesión anónima unificada entre Home, Carta y Tienda (.arrabbiata.com.ar)
         var sid = '';
         try {
-            sid = sessionStorage.getItem('rrbb_sid') || '';
+            sid = readCookie('rrbb_sid') || sessionStorage.getItem('rrbb_sid') || '';
             if (!sid) {
                 sid = 's_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 10);
-                sessionStorage.setItem('rrbb_sid', sid);
             }
+            sessionStorage.setItem('rrbb_sid', sid);
+            writeCookie('rrbb_sid', sid, 1800);
         } catch (e) {
             sid = 's_' + Math.random().toString(36).slice(2, 12);
         }
 
-        // 2. Captura y persistencia de UTMs / Click IDs / Referrer inicial
+        // 2. Captura y persistencia cross-subdominio de UTMs / Click IDs / Referrer / CTA del Home
         var attr = {};
         try {
-            attr = JSON.parse(sessionStorage.getItem('rrbb_attr') || '{}') || {};
+            var rawAttr = readCookie('rrbb_attr') || sessionStorage.getItem('rrbb_attr') || '{}';
+            attr = JSON.parse(rawAttr) || {};
         } catch (e) { attr = {}; }
 
         try {
@@ -159,14 +177,28 @@ $__is_staging_dir = (strpos((string)($_SERVER['REQUEST_URI'] ?? ''), '/github') 
                 var val = sp.get(k);
                 if (val) attr[k] = val;
             });
-            if (!attr.initial_ref && document.referrer && document.referrer.indexOf(location.hostname) === -1) {
-                attr.initial_ref = document.referrer;
+            if (!attr.initial_ref && document.referrer && document.referrer.indexOf('arrabbiata.com.ar') === -1 && document.referrer.indexOf(location.hostname) === -1) {
+                attr.initial_ref = document.referrer.slice(0, 180);
             }
-            sessionStorage.setItem('rrbb_attr', JSON.stringify(attr));
+            var attrJson = JSON.stringify(attr);
+            sessionStorage.setItem('rrbb_attr', attrJson);
+            writeCookie('rrbb_attr', attrJson, 1800);
         } catch (e) {}
 
         window.rrbbGetAttribution = function() { return attr; };
         window.rrbbGetSessionId   = function() { return sid; };
+        window.rrbbSetHomeCta     = function(loc) {
+            try {
+                if (!loc) return;
+                attr.home_cta = String(loc).slice(0, 64);
+                var attrJson = JSON.stringify(attr);
+                sessionStorage.setItem('rrbb_attr', attrJson);
+                writeCookie('rrbb_attr', attrJson, 1800);
+                if (typeof window.rrbbTrackBeacon === 'function') {
+                    window.rrbbTrackBeacon({ type: 'funnel', step: 'home_cta_click', item_name: attr.home_cta });
+                }
+            } catch (e) {}
+        };
 
         // 3. Envío de beacon al backend propio (carta/track.php)
         window.rrbbTrackBeacon = function(payload) {

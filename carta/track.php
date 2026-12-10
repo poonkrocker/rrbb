@@ -234,7 +234,30 @@ try {
     if ($type === 'funnel') {
         if (isAutomatedBotUa($ua)) { echo '{"ok":true}'; exit; }
         $step = (string)($data['step'] ?? '');
-        if (!in_array($step, ['add_to_cart', 'open_cart', 'open_pickup_slot'], true)) {
+        $allowedSteps = [
+            'add_to_cart',
+            'open_cart',
+            'open_pickup_slot',
+            'home_cta_click',
+            'category_click',
+            'filter_use',
+            'variant_open',
+            'extra_add',
+            'vegan_toggle',
+            'remove_from_cart',
+            'clear_cart',
+            'upsell_add',
+            'delivery_mode',
+            'shipping_quote_ok',
+            'shipping_quote_fail',
+            'payment_select',
+            'checkout_error',
+            'slot_select',
+            'mp_checkout_start',
+            'mp_payment_ok',
+            'mp_payment_fail',
+        ];
+        if (!in_array($step, $allowedSteps, true)) {
             http_response_code(400); echo '{"ok":false}'; exit;
         }
         $insFun = function() use ($pdo, $now, $source, $step, $sessionId, $iph, $data) {

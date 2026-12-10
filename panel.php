@@ -466,6 +466,73 @@ try {
     error_log('panel funnel query: ' . $e->getMessage());
 }
 
+// ── Micro-eventos de Carta: Upsell, Fricciones, CTAs del Home y Mercado Pago ──
+$microSummary = [
+    'upsell_count'     => 0,
+    'upsell_rev'       => 0.0,
+    'ship_ok'          => 0,
+    'ship_fail'        => 0,
+    'checkout_errors'  => 0,
+    'mp_start'         => 0,
+    'mp_ok'            => 0,
+    'mp_fail'          => 0,
+    'home_cta_clicks'  => 0,
+];
+$microTopUpsells   = [];
+$microTopFrictions = [];
+$microTopHomeCtas  = [];
+$microTopCats      = [];
+try {
+    $pMic  = [$since, $until];
+    $chMic = buildChannelSql($channel, $pMic);
+
+    $stM1 = $pdo->prepare("
+        SELECT step, COUNT(*) AS cnt, COALESCE(SUM(value), 0) AS val
+        FROM funnel_events
+        WHERE created_at BETWEEN ? AND ? $chMic
+          AND step IN ('upsell_add','shipping_quote_ok','shipping_quote_fail','checkout_error','mp_checkout_start','mp_payment_ok','mp_payment_fail','home_cta_click')
+        GROUP BY step
+    ");
+    $stM1->execute($pMic);
+    foreach ($stM1->fetchAll(PDO::FETCH_ASSOC) as $mr) {
+        $st = (string)$mr['step'];
+        if ($st === 'upsell_add')          { $microSummary['upsell_count']    = (int)$mr['cnt']; $microSummary['upsell_rev'] = (float)$mr['val']; }
+        elseif ($st === 'shipping_quote_ok')   $microSummary['ship_ok']         = (int)$mr['cnt'];
+        elseif ($st === 'shipping_quote_fail') $microSummary['ship_fail']       = (int)$mr['cnt'];
+        elseif ($st === 'checkout_error')      $microSummary['checkout_errors'] = (int)$mr['cnt'];
+        elseif ($st === 'mp_checkout_start')   $microSummary['mp_start']        = (int)$mr['cnt'];
+        elseif ($st === 'mp_payment_ok')       $microSummary['mp_ok']           = (int)$mr['cnt'];
+        elseif ($st === 'mp_payment_fail')     $microSummary['mp_fail']         = (int)$mr['cnt'];
+        elseif ($st === 'home_cta_click')      $microSummary['home_cta_clicks'] = (int)$mr['cnt'];
+    }
+
+    $stM2 = $pdo->prepare("
+        SELECT step, COALESCE(NULLIF(item_name,''), '(sin detalle)') AS lbl, COUNT(*) AS cnt, COALESCE(SUM(value), 0) AS val
+        FROM funnel_events
+        WHERE created_at BETWEEN ? AND ? $chMic
+          AND step IN ('upsell_add','checkout_error','shipping_quote_fail','home_cta_click','category_click','filter_use','extra_add')
+        GROUP BY step, lbl
+        ORDER BY cnt DESC
+        LIMIT 80
+    ");
+    $stM2->execute($pMic);
+    foreach ($stM2->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $st  = (string)$row['step'];
+        $rec = ['step' => $st, 'lbl' => (string)$row['lbl'], 'cnt' => (int)$row['cnt'], 'val' => (float)$row['val']];
+        if ($st === 'upsell_add' && count($microTopUpsells) < 6) {
+            $microTopUpsells[] = $rec;
+        } elseif (($st === 'checkout_error' || $st === 'shipping_quote_fail') && count($microTopFrictions) < 8) {
+            $microTopFrictions[] = $rec;
+        } elseif ($st === 'home_cta_click' && count($microTopHomeCtas) < 6) {
+            $microTopHomeCtas[] = $rec;
+        } elseif (($st === 'category_click' || $st === 'filter_use' || $st === 'extra_add') && count($microTopCats) < 8) {
+            $microTopCats[] = $rec;
+        }
+    }
+} catch (Throwable $e) {
+    error_log('panel micro-events query: ' . $e->getMessage());
+}
+
 // ── Series diarias, orígenes, dispositivos y pedidos ──
 $labels = []; $visByDay = []; $ordByDay = []; $revByDay = [];
 $cursor = new DateTime($sinceDt->format('Y-m-d'));
@@ -1007,6 +1074,109 @@ $extrasAttachPct = $kpi['pedidos'] > 0 ? ($ordersWithExtras / $kpi['pedidos']) *
                 <?php else: ?>
                     <div class="empty">Sin datos en este período</div>
                 <?php endif; ?>
+            </div>
+
+            <!-- Diagnóstico de Conversión, Upsell y Fricciones -->
+            <div class="card full">
+                <div class="card-head">
+                    <h2>🔍 Diagnóstico de Conversión, Upsell y Fricciones</h2>
+                    <span class="hint">Datos de comportamiento en Home y Carta para detectar caídas y potenciar ventas</span>
+                </div>
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:14px;">
+                    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;">
+                        <div style="font-size:1.2rem;font-weight:800;color:#15803d;"><?php echo number_format($microSummary['upsell_count'], 0, ',', '.'); ?></div>
+                        <div style="font-size:.78rem;font-weight:700;color:#334155;">🥤 Upsells sumados</div>
+                        <div style="font-size:.74rem;color:#64748b;"><?php echo $money($microSummary['upsell_rev']); ?> extra</div>
+                    </div>
+                    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;">
+                        <div style="font-size:1.2rem;font-weight:800;color:#1d4ed8;"><?php echo number_format($microSummary['ship_ok'], 0, ',', '.'); ?> / <span style="color:#b91c1c;"><?php echo number_format($microSummary['ship_fail'], 0, ',', '.'); ?></span></div>
+                        <div style="font-size:.78rem;font-weight:700;color:#334155;">🛵 Envíos OK / Fallidos</div>
+                        <div style="font-size:.74rem;color:#64748b;">Cotizador Google Maps</div>
+                    </div>
+                    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;">
+                        <div style="font-size:1.2rem;font-weight:800;color:#b91c1c;"><?php echo number_format($microSummary['checkout_errors'], 0, ',', '.'); ?></div>
+                        <div style="font-size:.78rem;font-weight:700;color:#334155;">⚠️ Fricciones en formulario</div>
+                        <div style="font-size:.74rem;color:#64748b;">Errores al intentar confirmar</div>
+                    </div>
+                    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;">
+                        <div style="font-size:1.2rem;font-weight:800;color:#0369a1;"><?php echo number_format($microSummary['mp_ok'], 0, ',', '.'); ?> / <?php echo number_format($microSummary['mp_start'], 0, ',', '.'); ?></div>
+                        <div style="font-size:.78rem;font-weight:700;color:#334155;">💳 MP Carta (OK / Iniciados)</div>
+                        <div style="font-size:.74rem;color:#64748b;">Fallidos: <?php echo number_format($microSummary['mp_fail'], 0, ',', '.'); ?></div>
+                    </div>
+                    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;">
+                        <div style="font-size:1.2rem;font-weight:800;color:#9a3412;"><?php echo number_format($microSummary['home_cta_clicks'], 0, ',', '.'); ?></div>
+                        <div style="font-size:.78rem;font-weight:700;color:#334155;">🏠 Clics Home → Carta</div>
+                        <div style="font-size:.74rem;color:#64748b;">CTAs y tarjetas del Home</div>
+                    </div>
+                </div>
+
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;">
+                    <div>
+                        <h3 style="font-size:.86rem;margin:0 0 6px;color:#991b1b;">⚠️ Principales fricciones y envíos fallidos</h3>
+                        <?php if ($microTopFrictions): ?>
+                            <table class="data-table">
+                                <thead><tr><th>Motivo / Dirección</th><th class="num">Veces</th></tr></thead>
+                                <tbody>
+                                    <?php foreach ($microTopFrictions as $mf): ?>
+                                        <tr>
+                                            <td><span style="opacity:.7;font-size:.72rem;"><?php echo $mf['step'] === 'shipping_quote_fail' ? '🛵 ' : '📝 '; ?></span><?php echo htmlspecialchars($mf['lbl'], ENT_QUOTES, 'UTF-8'); ?></td>
+                                            <td class="num"><b><?php echo number_format($mf['cnt'], 0, ',', '.'); ?></b></td>
+                                        </tr>
+                                    <?php endforeach; ?>
+                                </tbody>
+                            </table>
+                        <?php else: ?>
+                            <div class="empty">Sin fricciones registradas en este período</div>
+                        <?php endif; ?>
+                    </div>
+
+                    <div>
+                        <h3 style="font-size:.86rem;margin:0 0 6px;color:#15803d;">🥤 Top Upsells sumados en el carrito</h3>
+                        <?php if ($microTopUpsells): ?>
+                            <table class="data-table">
+                                <thead><tr><th>Producto</th><th class="num">Cant.</th><th class="num">Extra</th></tr></thead>
+                                <tbody>
+                                    <?php foreach ($microTopUpsells as $mu): ?>
+                                        <tr>
+                                            <td><?php echo htmlspecialchars($mu['lbl'], ENT_QUOTES, 'UTF-8'); ?></td>
+                                            <td class="num"><b><?php echo number_format($mu['cnt'], 0, ',', '.'); ?></b></td>
+                                            <td class="num"><?php echo $money($mu['val']); ?></td>
+                                        </tr>
+                                    <?php endforeach; ?>
+                                </tbody>
+                            </table>
+                        <?php else: ?>
+                            <div class="empty">Sin upsells registrados aún</div>
+                        <?php endif; ?>
+                    </div>
+
+                    <div>
+                        <h3 style="font-size:.86rem;margin:0 0 6px;color:#1e3a8a;">🧭 Interacciones en Carta y CTAs Home</h3>
+                        <?php if ($microTopCats || $microTopHomeCtas): ?>
+                            <table class="data-table">
+                                <thead><tr><th>Acción</th><th class="num">Clics</th></tr></thead>
+                                <tbody>
+                                    <?php foreach ($microTopHomeCtas as $hc): ?>
+                                        <tr>
+                                            <td>🏠 CTA Home: <b><?php echo htmlspecialchars($hc['lbl'], ENT_QUOTES, 'UTF-8'); ?></b></td>
+                                            <td class="num"><b><?php echo number_format($hc['cnt'], 0, ',', '.'); ?></b></td>
+                                        </tr>
+                                    <?php endforeach; ?>
+                                    <?php foreach ($microTopCats as $mc):
+                                        $ico = $mc['step'] === 'extra_add' ? '➕ Extra: ' : ($mc['step'] === 'filter_use' ? '🔎 Filtro: ' : '📂 Cat.: ');
+                                    ?>
+                                        <tr>
+                                            <td><?php echo $ico . htmlspecialchars($mc['lbl'], ENT_QUOTES, 'UTF-8'); ?></td>
+                                            <td class="num"><b><?php echo number_format($mc['cnt'], 0, ',', '.'); ?></b></td>
+                                        </tr>
+                                    <?php endforeach; ?>
+                                </tbody>
+                            </table>
+                        <?php else: ?>
+                            <div class="empty">Sin interacciones detalladas aún</div>
+                        <?php endif; ?>
+                    </div>
+                </div>
             </div>
 
             <!-- Evolución diaria -->
