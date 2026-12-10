@@ -1558,7 +1558,8 @@ $days_of_week = [
     'Domingo'   => 'D',
 ];
 
-$active_editor_tab = (($_GET['tab'] ?? $_POST['active_tab'] ?? 'carta') === 'home') ? 'home' : 'carta';
+$__raw_tab = (string)($_GET['tab'] ?? $_POST['active_tab'] ?? 'carta');
+$active_editor_tab = in_array($__raw_tab, ['carta', 'ajustes', 'home'], true) ? $__raw_tab : 'carta';
 $home_cfg          = rrbbGetHomeConfig($pdo);
 $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary() : ['images' => [], 'videos' => []];
 ?>
@@ -1636,184 +1637,112 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
         }
 
         .nav-menu {
-            position: fixed; top: 16px; left: 50%; transform: translateX(-50%);
-            z-index: 10000; background: var(--ocre); border: 2px solid var(--azul-elec);
-            border-radius: 8px; padding: 5px 12px; box-shadow: 3px 3px 0 var(--azul-elec);
-            display: inline-block; max-width: calc(100vw - 16px); transition: all .2s ease;
+            position: fixed; top: 20px; left: 50%; transform: translateX(-50%);
+            z-index: 10000; background: var(--ocre); border: 3px solid var(--azul-elec);
+            border-radius: 4px; padding: 8px 22px; box-shadow: 4px 4px 0 var(--azul-elec);
+            display: inline-block; transition: all .2s ease;
         }
-        .nav-menu ul {
-            list-style: none; display: flex; align-items: center; gap: 4px; margin: 0;
-            flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
-        }
-        .nav-menu ul::-webkit-scrollbar { display: none; }
-        .nav-menu li { flex-shrink: 0; }
+        .nav-menu ul { list-style: none; display: flex; gap: 4px; margin: 0; }
         .nav-menu a {
-            display: inline-flex; align-items: center; white-space: nowrap;
             text-decoration: none; color: var(--marron); font-family: var(--font-display);
-            font-size: 19px; padding: 6px 12px; border-radius: 5px; letter-spacing: .03em; transition: all .18s ease;
+            font-size: 21px; padding: 6px 14px; border-radius: 2px; letter-spacing: .03em; transition: all .2s ease;
         }
         .nav-menu a:hover { background: var(--rojo); color: #fff; transform: translateY(-1px); }
 
         .section {
-            width: 100%; padding: 92px 20px 44px;
+            width: 100%; padding: 110px 20px 40px;
             background: repeating-linear-gradient(45deg, var(--ocre) 0 22px, var(--ocre-d) 22px 44px);
             min-height: 100vh;
         }
         .editor-container {
-            max-width: 920px; margin: 0 auto; background: var(--blanco);
-            border: 3px solid var(--azul-elec); border-radius: 12px;
-            padding: 28px 28px 34px; box-shadow: 6px 6px 0 var(--azul-elec);
+            max-width: 880px; margin: 0 auto; background: var(--blanco);
+            border: 3px solid var(--azul-elec); border-radius: var(--radius);
+            padding: 34px 30px; box-shadow: 6px 6px 0 var(--azul-elec);
         }
         .editor-container h2 {
-            text-align: left; font-size: 2.2rem; margin: 0;
+            text-align: center; font-size: 2.6rem; margin-bottom: 28px;
             color: var(--rojo); font-family: var(--font-display); font-weight: normal;
-            letter-spacing: .02em; text-shadow: none;
+            letter-spacing: .02em; text-shadow: 2px 2px 0 var(--ocre);
         }
-        .editor-tab-header {
-            display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-            gap: 12px; margin-bottom: 20px; padding-bottom: 14px; border-bottom: 2px solid var(--ocre);
-        }
-        .editor-tab-sub {
-            font-size: 13px; color: #6b5340; margin: 4px 0 0; line-height: 1.45;
-        }
-        .editor-quick-links {
-            display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
-        }
-        .editor-quick-link {
-            display: inline-flex; align-items: center; gap: 5px; padding: 8px 13px;
-            border-radius: 6px; background: #fff; color: var(--azul-elec);
-            border: 2px solid var(--azul-elec); font-family: var(--font-body);
-            font-size: 13px; font-weight: 700; text-decoration: none; transition: all .15s ease;
-        }
-        .editor-quick-link:hover { background: var(--azul-elec); color: #fff; }
-        .editor-group-label {
-            font-family: var(--font-body); font-size: 11.5px; font-weight: 800;
-            text-transform: uppercase; letter-spacing: .09em; color: #7c634d;
-            margin: 22px 0 10px; padding-left: 2px;
-        }
-        .editor-group-label:first-of-type { margin-top: 4px; }
 
-        /* Acordeones armonizados con las tarjetas de la pestaña Home */
         details {
-            margin-bottom: 14px; background: #fff;
-            border: 2px solid var(--ocre); border-radius: 10px;
-            box-shadow: 0 3px 10px rgba(43, 26, 10, .05); overflow: hidden;
-            transition: border-color .15s ease, box-shadow .15s ease;
+            margin-bottom: 20px; background: var(--crema);
+            border: 2px solid var(--azul-elec); border-radius: var(--radius);
+            box-shadow: 3px 3px 0 var(--azul-barra); overflow: hidden;
         }
-        details:hover { border-color: var(--ocre-d); }
-        details[open] {
-            border-color: var(--ocre-d);
-            box-shadow: 0 5px 16px rgba(43, 26, 10, .09);
+        details summary {
+            padding: 15px 18px; font-size: 1.35rem; color: var(--marron);
+            font-family: var(--font-display); cursor: pointer;
+            border-bottom: 2px solid var(--azul-elec); text-transform: uppercase;
+            letter-spacing: 1px; list-style: none;
         }
-        details > summary {
-            display: flex; align-items: center; justify-content: space-between; gap: 10px;
-            padding: 14px 18px; font-size: 1.24rem; color: var(--marron);
-            font-family: var(--font-display); font-weight: normal; cursor: pointer;
-            background: #fff; border-bottom: 1px solid transparent;
-            letter-spacing: .02em; list-style: none; transition: background-color .15s ease, color .15s ease;
-        }
-        details > summary::-webkit-details-marker { display: none; }
-        details > summary::after {
-            content: '▾'; font-family: var(--font-body); font-size: 16px;
-            color: #7c634d; margin-left: auto; flex-shrink: 0;
-            transition: transform .18s ease, color .15s ease;
-        }
-        details > summary:hover {
-            background-color: var(--crema); color: var(--rojo);
-        }
-        details[open] > summary {
-            background-color: var(--crema); color: var(--rojo);
-            border-bottom: 2px solid rgba(204, 20, 20, .14);
-        }
-        details[open] > summary::after {
-            transform: rotate(180deg); color: var(--rojo);
-        }
-        .summary-title-wrap {
-            display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px;
-        }
-        .summary-count-pill {
-            display: inline-block; padding: 2px 9px; border-radius: 999px;
-            font-family: var(--font-body); font-size: 11.5px; font-weight: 700;
-            background: var(--crema); color: #6b5340; border: 1px solid var(--ocre);
-            letter-spacing: 0; text-transform: none;
-        }
-        details[open] > summary .summary-count-pill {
-            background: #fff; color: var(--rojo); border-color: rgba(204, 20, 20, .25);
-        }
+        details summary::-webkit-details-marker { display: none; }
+        details summary:hover, details[open] summary { background-color: var(--rojo); color: #fff; }
 
-        .editor-form { padding: 18px 20px; display: flex; flex-direction: column; gap: 10px; background: #fff; }
-        .editor-form h3, .hours-table-container h3 {
-            font-family: var(--font-display); font-weight: normal; font-size: 1.25rem;
-            color: var(--rojo); letter-spacing: .02em; margin: 6px 0 6px;
-            padding-bottom: 6px; border-bottom: 1.5px solid rgba(204, 20, 20, .14);
-        }
+        .editor-form { padding: 20px; display: flex; flex-direction: column; gap: 10px; }
         .editor-form input:not([type="url"]):not([type="file"]):not([type="checkbox"]),
         .editor-form select,
         .modal-form input:not([type="url"]):not([type="file"]):not([type="checkbox"]),
         .modal-form select {
-            width: 100%; max-width: 360px; padding: 9px 12px; margin: 4px 0;
-            border: 1.5px solid var(--ocre-d); border-radius: 6px; font-size: 14px;
-            font-family: var(--font-body); color: var(--marron); background: var(--blanco);
+            width: 100%; max-width: 340px; padding: 10px 14px; margin: 6px 0;
+            border: 2px solid var(--ocre-d); border-radius: 6px; font-size: 15px;
+            font-family: var(--font-body); color: var(--marron); background: #fff;
         }
         .editor-form textarea, .editor-form input[type="url"],
         .modal-form textarea, .modal-form input[type="url"] {
-            width: 100%; max-width: 580px; padding: 9px 12px; margin: 4px 0;
-            border: 1.5px solid var(--ocre-d); border-radius: 6px; font-size: 14px;
-            font-family: var(--font-body); color: var(--marron); background: var(--blanco);
+            width: 100%; max-width: 560px; padding: 10px 14px; margin: 6px 0;
+            border: 2px solid var(--ocre-d); border-radius: 6px; font-size: 15px;
+            font-family: var(--font-body); color: var(--marron); background: #fff;
         }
         .editor-form input:focus, .editor-form select:focus, .editor-form textarea:focus,
         .modal-form input:focus, .modal-form select:focus, .modal-form textarea:focus {
-            border-color: var(--azul-elec); background: #fff; outline: none; box-shadow: 0 0 0 3px rgba(26, 95, 191, 0.16);
+            border-color: var(--azul-elec); outline: none; box-shadow: 0 0 0 3px rgba(26, 95, 191, 0.18);
         }
         .editor-form label, .modal-form label {
-            font-size: 13px; color: var(--marron); font-weight: 700; margin: 4px 0 2px; display: inline-block;
+            font-size: 0.95rem; color: var(--marron); font-weight: 700; margin: 6px 0 2px; display: inline-block;
         }
-        .editor-form p.note, .modal-form p.note { font-size: 13px; color: #6b5340; margin: 2px 0 6px; line-height: 1.48; }
+        .editor-form p.note, .modal-form p.note { font-size: 0.88rem; color: #6b5a45; margin: 4px 0; line-height: 1.4; }
 
-        .toggle-group { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; margin: 8px 0; }
+        .toggle-group { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; margin: 10px 0; }
         .toggle-inputs { display: flex; flex-direction: column; gap: 6px; }
-        .days-selector, .toggle-selector { display: flex; gap: 8px; flex-wrap: wrap; }
+        .days-selector, .toggle-selector { display: flex; gap: 10px; flex-wrap: wrap; }
         .day-toggle, .option-toggle {
-            width: 38px; height: 38px; border-radius: 50%;
+            width: 40px; height: 40px; border-radius: 50%;
             background-color: var(--crema); color: var(--marron);
             display: flex; align-items: center; justify-content: center;
-            font-size: 14px; font-weight: 700; cursor: pointer; user-select: none;
-            transition: all 0.16s ease; border: 1.5px solid var(--ocre-d);
+            font-size: 15px; font-weight: 700; cursor: pointer; user-select: none;
+            transition: all 0.18s ease; border: 2px solid var(--ocre-d);
         }
         .day-toggle.active, .option-toggle.active { background-color: var(--rojo); color: #fff; border-color: var(--rojo-d); }
         .day-toggle:hover, .option-toggle:hover { background-color: var(--rojo-f); color: #fff; border-color: var(--rojo-d); }
 
         .editor-form button, .modal-form button {
             background: var(--rojo); color: #fff; border: 2px solid var(--rojo-d);
-            padding: 9px 18px; border-radius: 6px; cursor: pointer;
-            font-size: 14px; font-weight: 700; font-family: var(--font-body);
-            align-self: flex-start; box-shadow: 2px 2px 0 rgba(0, 0, 0, .18); transition: all 0.15s ease;
+            padding: 10px 22px; border-radius: 6px; cursor: pointer;
+            font-size: 15px; font-weight: 700; font-family: var(--font-body);
+            align-self: flex-start; box-shadow: 3px 3px 0 var(--rojo-d); transition: all 0.15s ease;
         }
         .editor-form button:hover, .modal-form button:hover {
-            background: var(--rojo-d); transform: translate(-1px, -1px); box-shadow: 3px 3px 0 rgba(0, 0, 0, .22);
+            background: var(--rojo-f); transform: translate(-1px, -1px); box-shadow: 4px 4px 0 var(--rojo-d);
         }
 
         .item-grid {
-            display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
-            gap: 14px; padding: 18px 20px; background: var(--blanco);
+            display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+            gap: 16px; padding: 20px;
         }
         .item-card {
-            background: #fff; border: 1.5px solid var(--ocre); border-radius: 10px;
-            overflow: hidden; box-shadow: 0 3px 10px rgba(43, 26, 10, .06);
-            transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+            background: #fff; border: 2px solid var(--azul-elec); border-radius: var(--radius);
+            overflow: hidden; box-shadow: 3px 3px 0 var(--azul-barra);
+            transition: transform 0.15s ease, box-shadow 0.15s ease;
             cursor: pointer; position: relative; display: flex; flex-direction: column;
         }
         .item-card:focus-visible {
-            outline: 3px solid var(--amarillo); outline-offset: 2px;
+            outline: 3px solid var(--rojo); outline-offset: 3px;
         }
         .item-card .item-card-edit-hint {
-            display: block; margin: auto 9px 9px; padding: 6px 8px;
-            border-radius: 6px; background: var(--crema); color: var(--marron);
-            border: 1px solid var(--ocre); font-size: .75rem; font-weight: 700; text-align: center;
-            transition: background-color .15s ease, color .15s ease;
-        }
-        .item-card:hover .item-card-edit-hint {
-            background: var(--rojo); color: #fff; border-color: var(--rojo-d);
+            display: block; margin: auto 8px 9px; padding: 6px 8px;
+            border-radius: 5px; background: #eef4ff; color: var(--azul-elec);
+            font-size: .76rem; font-weight: 700; text-align: center;
         }
         .modal { padding: max(10px, env(safe-area-inset-top)) 10px max(10px, env(safe-area-inset-bottom)); }
         .modal-content {
@@ -1824,17 +1753,16 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
         .modal-close {
             position: sticky; top: 0; z-index: 5; float: right;
             display: flex; align-items: center; justify-content: center;
-            width: 38px; height: 38px; margin: -10px -10px 4px 8px;
-            background: var(--crema); border: 1.5px solid var(--ocre-d); border-radius: 50%;
-            box-shadow: 0 2px 6px rgba(0,0,0,.12);
+            width: 40px; height: 40px; margin: -12px -12px 4px 8px;
+            background: var(--blanco); border-radius: 50%; box-shadow: 0 1px 5px rgba(0,0,0,.18);
         }
         .modal-form { clear: both; }
         .modal-form input, .modal-form select, .modal-form textarea,
         .modal-form button { touch-action: manipulation; }
         @media (max-width: 640px) {
             .item-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 12px; }
-            .item-card img { height: 108px; }
-            .item-card h3 { font-size: .95rem; line-height: 1.2; overflow-wrap: anywhere; }
+            .item-card img { height: 112px; }
+            .item-card h3 { font-size: .96rem; line-height: 1.2; overflow-wrap: anywhere; }
             .modal { align-items: flex-start; }
             .modal-content {
                 width: 100%; max-width: none; max-height: calc(100dvh - 20px);
@@ -1856,11 +1784,11 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
             .modal-form > form > div[style*="display:flex"] button { flex: 1 1 100%; }
         }
         .item-card.is-hidden-item { opacity: 0.55; }
-        .item-card:hover { transform: translateY(-2px); border-color: var(--rojo); box-shadow: 0 6px 16px rgba(204, 20, 20, .14); }
-        .item-card img { width: 100%; height: 108px; object-fit: cover; background: #efe6d6; }
-        .item-card h3 { font-size: 1rem; color: var(--marron); margin: 9px 9px 4px; font-family: var(--font-display); font-weight: normal; text-align: center; }
-        .item-card-badges { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; padding: 0 8px 8px; }
-        .mini-badge { font-size: 0.68rem; font-weight: 700; padding: 2px 7px; border-radius: 99px; }
+        .item-card:hover { transform: translate(-2px, -2px); box-shadow: 5px 5px 0 var(--azul-barra); }
+        .item-card img { width: 100%; height: 105px; object-fit: cover; }
+        .item-card h3 { font-size: 1rem; color: var(--marron); margin: 8px 8px 4px; font-family: var(--font-display); font-weight: normal; text-align: center; }
+        .item-card-badges { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; padding: 0 6px 8px; }
+        .mini-badge { font-size: 0.68rem; font-weight: 700; padding: 2px 6px; border-radius: 99px; }
         .mini-badge.dest { background: #fee2e2; color: #b91c1c; }
         .mini-badge.sec  { background: #ede9fe; color: #6d28d9; }
         .mini-badge.veg  { background: #dcfce7; color: #15803d; }
@@ -1869,64 +1797,51 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
 
         .modal {
             display: none; position: fixed; inset: 0;
-            background: rgba(20, 12, 6, 0.72); z-index: 1000;
+            background: rgba(43, 26, 10, 0.65); z-index: 1000;
             justify-content: center; align-items: center; overflow-y: auto;
         }
         .modal-content {
-            background: var(--blanco); border: 2px solid var(--ocre-d);
-            border-radius: 12px; padding: 24px; max-width: 640px; width: 92%;
-            position: relative; box-shadow: 0 14px 36px rgba(20, 12, 6, .32);
+            background: var(--blanco); border: 3px solid var(--azul-elec);
+            border-radius: var(--radius); padding: 24px; max-width: 640px; width: 92%;
+            position: relative; box-shadow: 6px 6px 0 var(--azul-elec);
             max-height: 86vh; overflow-y: auto;
         }
         .modal-close {
-            position: absolute; top: 10px; right: 14px; font-size: 1.5rem;
+            position: absolute; top: 10px; right: 14px; font-size: 1.7rem;
             cursor: pointer; color: var(--marron); line-height: 1;
         }
-        .modal-close:hover { color: var(--rojo); background: #fee2e2; border-color: #fca5a5; }
+        .modal-close:hover { color: var(--rojo); }
         .modal-content img.current-item-img {
             max-width: 100%; max-height: 180px; object-fit: contain;
             border-radius: 8px; margin-bottom: 12px; display: block;
-            border: 1.5px solid var(--ocre);
         }
 
-        .category-list { display: grid; grid-template-columns: 1fr; gap: 14px; padding: 18px 20px; background: #fff; }
+        .category-list { display: grid; grid-template-columns: 1fr; gap: 16px; padding: 20px; }
         .error {
-            color: #991b1b; background: #fee2e2; border: 1.5px solid #fca5a5;
-            border-radius: 8px; font-size: 0.94rem; margin: 10px 0 14px; padding: 11px 14px;
-            text-align: left; font-weight: 600;
+            color: #fff; background: var(--rojo); border: 2px solid var(--rojo-d);
+            border-radius: 6px; font-size: 0.96rem; margin: 10px 0; padding: 10px 14px;
+            text-align: center; font-weight: 600;
         }
         .success {
-            color: #166534; background: #dcfce7; border: 1.5px solid #86efac;
-            border-radius: 8px; font-size: 0.94rem; margin: 10px 0 14px; padding: 11px 14px;
-            text-align: left; font-weight: 600;
+            color: #fff; background: var(--verde-wa-d); border: 2px solid #0e6e5f;
+            border-radius: 6px; font-size: 0.96rem; margin: 10px 0; padding: 10px 14px;
+            text-align: center; font-weight: 600;
         }
 
-        .hours-table-container { overflow-x: auto; padding: 0 20px 20px; background: #fff; }
+        .hours-table-container { overflow-x: auto; padding: 0 20px 20px; }
         .hours-table {
-            width: 100%; border-collapse: collapse; margin: 10px 0 4px;
-            background: #fff; border: 1.5px solid var(--ocre); border-radius: 8px; overflow: hidden;
+            width: 100%; border-collapse: collapse; margin: 12px 0;
+            background: #fff; border: 2px solid var(--azul-elec); border-radius: var(--radius); overflow: hidden;
         }
         .hours-table th, .hours-table td {
-            border-bottom: 1px solid var(--ocre); border-right: 1px solid rgba(184, 149, 90, .35);
-            padding: 9px 10px; text-align: left; font-size: 13px; vertical-align: middle;
+            border: 1px solid var(--ocre-d); padding: 8px; text-align: left; font-size: 13px; vertical-align: middle;
         }
-        .hours-table th:last-child, .hours-table td:last-child { border-right: none; }
-        .hours-table tr:last-child td { border-bottom: none; }
-        .hours-table th {
-            background-color: var(--crema); color: var(--marron);
-            font-family: var(--font-body); font-weight: 700; font-size: 12.5px;
-            text-transform: uppercase; letter-spacing: .04em;
-        }
+        .hours-table th { background-color: var(--azul-elec); color: #fff; font-family: var(--font-display); font-weight: normal; letter-spacing: .03em; }
         .hours-table td form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
         .hours-table select, .hours-table input[type="time"] {
-            padding: 6px 8px; border-radius: 5px; border: 1.5px solid var(--ocre-d);
-            background: var(--blanco); font-size: 13px; max-width: 125px;
+            padding: 6px 8px; border-radius: 5px; border: 1px solid var(--ocre-d); font-size: 13px; max-width: 125px;
         }
-        .hours-table button {
-            padding: 6px 10px; font-size: 12px; border-radius: 5px; border: 1.5px solid var(--ocre-d);
-            background: var(--crema); color: var(--marron); font-weight: 700; cursor: pointer;
-        }
-        .hours-table button:hover { background: var(--rojo); color: #fff; border-color: var(--rojo-d); }
+        .hours-table button { padding: 6px 10px; font-size: 12px; }
         .midnight-badge {
             display: inline-block; background: #dbeafe; color: #1e40af;
             border: 1px solid #93c5fd; border-radius: 99px; font-size: 0.72rem;
@@ -1934,47 +1849,47 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
         }
 
         .weekly-special-text {
-            width: 100%; max-width: 420px; padding: 9px 12px; margin: 4px 0 8px;
-            border: 1.5px solid var(--ocre-d); border-radius: 6px; font-size: 14px; background: var(--blanco);
+            width: 100%; max-width: 420px; padding: 10px 14px; margin: 4px 0 8px;
+            border: 2px solid var(--ocre-d); border-radius: 6px; font-size: 15px; background: #fff;
         }
         .btn-add-schedule {
             background: var(--crema) !important; color: var(--azul-elec) !important;
             border: 1.5px dashed var(--azul-elec) !important; box-shadow: none !important;
-            padding: 7px 14px !important; font-size: 0.86rem !important; margin-top: 4px;
+            padding: 7px 16px !important; font-size: 0.88rem !important; margin-top: 4px;
         }
         .btn-add-schedule:hover { background: var(--azul-elec) !important; color: #fff !important; border-style: solid !important; }
 
         .deploy-box {
-            padding: 18px 20px; background: #f8fbff;
+            padding: 18px 20px; background: #eef6ff;
         }
-        .deploy-box.has-changes { background: #fffbf2; }
+        .deploy-box.has-changes { background: #fff8eb; }
         .deploy-summary-badge {
-            display: inline-block; margin-left: 6px; padding: 2px 9px;
-            border-radius: 99px; font-family: var(--font-body); font-size: 0.74rem;
+            display: inline-block; margin-left: 10px; padding: 2px 10px;
+            border-radius: 99px; font-family: var(--font-body); font-size: 0.78rem;
             font-weight: 700; text-transform: none; letter-spacing: 0; vertical-align: middle;
-            background: #fef3c7; color: #92400e; border: 1px solid #f59e0b;
+            background: #fef3c7; color: #92400e; border: 1.5px solid #f59e0b;
         }
         .deploy-summary-badge.ok {
             background: #dcfce7; color: #166534; border-color: #86efac;
         }
-        .deploy-meta { font-size: 0.86rem; color: #475569; margin-bottom: 10px; line-height: 1.5; }
+        .deploy-meta { font-size: 0.85rem; color: #475569; margin-bottom: 10px; line-height: 1.45; }
         .deploy-pill-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
         .deploy-pill {
-            font-size: 0.76rem; font-weight: 700; padding: 3px 9px; border-radius: 99px;
+            font-size: 0.78rem; font-weight: 700; padding: 3px 9px; border-radius: 99px;
             background: #fff; border: 1px solid #cbd5e1; color: #1e293b; font-family: monospace;
         }
         .deploy-pill.nuevo { background: #dcfce7; border-color: #86efac; color: #166534; }
         .deploy-pill.obs { background: #fee2e2; border-color: #fca5a5; color: #991b1b; }
         .btn-deploy-now {
             background: #16a34a !important; color: #fff !important; border: 2px solid #15803d !important;
-            box-shadow: 2px 2px 0 rgba(0, 0, 0, .18) !important; padding: 10px 20px !important;
-            font-size: 0.96rem !important; font-weight: 700 !important; border-radius: 6px !important; cursor: pointer;
+            box-shadow: 3px 3px 0 #166534 !important; padding: 11px 22px !important;
+            font-size: 1rem !important; font-weight: 700 !important; border-radius: 8px !important; cursor: pointer;
         }
         .btn-deploy-now:hover { background: #15803d !important; transform: translate(-1px,-1px); }
 
         .bulk-cat-header {
-            font-weight: 700; margin: 14px 0 6px; font-size: 0.96rem; color: var(--marron);
-            border-bottom: 1.5px solid var(--ocre); padding-bottom: 6px;
+            font-weight: 700; margin: 14px 0 4px; font-size: 0.98rem; color: var(--marron);
+            border-bottom: 1.5px solid #d6cbb8; padding-bottom: 6px;
             display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
         }
         .bulk-cat-title {
@@ -1982,7 +1897,7 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
             transition: background 0.15s ease; user-select: none;
         }
         .bulk-cat-title:hover {
-            background: var(--crema); color: var(--azul-elec);
+            background: #e0ecff; color: var(--azul-elec);
         }
         .cat-inline-edit-input {
             padding: 4px 8px !important; margin: 0 !important; width: 220px !important;
@@ -1990,26 +1905,26 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
             border: 2px solid var(--azul-elec) !important; border-radius: 5px !important;
         }
         .bulk-cat-del-btn {
-            background: #fff !important; color: #991b1b !important;
+            background: #fff !important; color: #cc0000 !important;
             border: 1.5px solid #fca5a5 !important; border-radius: 20px !important;
-            padding: 2px 10px !important; font-size: 0.8rem !important; font-weight: 700 !important;
+            padding: 2px 10px !important; font-size: 0.82rem !important; font-weight: 700 !important;
             cursor: pointer !important; box-shadow: none !important; line-height: 1.3 !important;
         }
         .bulk-cat-del-btn:hover {
-            background: #dc2626 !important; color: #fff !important; border-color: #991b1b !important;
+            background: #cc0000 !important; color: #fff !important; border-color: #991b1b !important;
         }
         .empty-cat-note {
             font-size: 0.84rem; color: #7c6f5b; font-style: italic;
-            padding: 8px 12px; background: var(--crema); border: 1px dashed var(--ocre-d);
+            padding: 8px 12px; background: #faf6ee; border: 1px dashed #d6cbb8;
             border-radius: 6px; margin-bottom: 8px;
         }
         .sub-divider {
-            border: none; border-top: 1.5px dashed var(--ocre); margin: 16px 0 12px;
+            border: none; border-top: 2px dashed var(--ocre-d); margin: 18px 0 12px;
         }
 
         .status-badge {
             display: inline-block; padding: 3px 10px; border-radius: 99px;
-            font-size: 0.74rem; font-weight: 700; text-transform: uppercase;
+            font-size: 0.76rem; font-weight: 700; text-transform: uppercase;
         }
         .status-badge.approved { background: #dcfce7; color: #166534; border: 1px solid #86efac; }
         .status-badge.pending  { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
@@ -2053,14 +1968,10 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
         }
 
         @media (max-width: 768px) {
-            .section { padding: 82px 12px 28px; }
-            .editor-container { padding: 18px 14px 24px; }
-            .nav-menu { top: 10px; padding: 4px 6px; }
-            .nav-menu a { font-size: 13.5px; padding: 5px 7px; }
+            .section { padding: 90px 12px 24px; }
+            .editor-container { padding: 18px 14px; }
+            .nav-menu a { font-size: 15px; padding: 5px 10px; }
             .editor-tab { font-size: 17px; padding: 9px 14px; flex: 1 1 auto; justify-content: center; }
-            details > summary { padding: 13px 14px; font-size: 1.12rem; }
-            .editor-form { padding: 14px; }
-            .hours-table-container { padding: 0 14px 14px; }
             .editor-form input, .editor-form select, .editor-form textarea,
             .modal-form input, .modal-form select, .modal-form textarea { max-width: 100% !important; }
         }
@@ -2069,9 +1980,9 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
 <body>
     <nav class="nav-menu">
         <ul>
-            <li><a href="index.php#home" target="_blank">Home</a></li>
-            <li><a href="carta/" target="_blank">Carta</a></li>
-            <li><a href="tienda/" target="_blank">Tienda</a></li>
+            <li><a href="index.php#home" target="_blank">Ver Home</a></li>
+            <li><a href="carta/" target="_blank">Ver Carta</a></li>
+            <li><a href="tienda/" target="_blank">Ver Tienda</a></li>
             <li><a href="panel.php">Estadísticas</a></li>
             <li><a href="logout.php">Logout</a></li>
         </ul>
@@ -2080,7 +1991,8 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
     <section class="section">
         <div class="editor-container">
             <div class="editor-tabs" role="tablist" aria-label="Secciones del editor">
-                <a href="editor.php?tab=carta" role="tab" aria-selected="<?php echo $active_editor_tab === 'carta' ? 'true' : 'false'; ?>" class="editor-tab<?php echo $active_editor_tab === 'carta' ? ' is-active' : ''; ?>">🍕 Carta y Ajustes</a>
+                <a href="editor.php?tab=carta" role="tab" aria-selected="<?php echo $active_editor_tab === 'carta' ? 'true' : 'false'; ?>" class="editor-tab<?php echo $active_editor_tab === 'carta' ? ' is-active' : ''; ?>">🍕 Carta</a>
+                <a href="editor.php?tab=ajustes" role="tab" aria-selected="<?php echo $active_editor_tab === 'ajustes' ? 'true' : 'false'; ?>" class="editor-tab<?php echo $active_editor_tab === 'ajustes' ? ' is-active' : ''; ?>">⚙️ Ajustes y Datos</a>
                 <a href="editor.php?tab=home" role="tab" aria-selected="<?php echo $active_editor_tab === 'home' ? 'true' : 'false'; ?>" class="editor-tab<?php echo $active_editor_tab === 'home' ? ' is-active' : ''; ?>">🏠 Home</a>
             </div>
 
@@ -2093,23 +2005,14 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
 
             <?php if ($active_editor_tab === 'home'): ?>
                 <?php include __DIR__ . '/_editor_home_tab.php'; ?>
+            <?php elseif ($active_editor_tab === 'ajustes'): ?>
+                <?php include __DIR__ . '/_editor_ajustes_tab.php'; ?>
             <?php else: ?>
-            <div class="editor-tab-header">
-                <div>
-                    <h2>Carta y Ajustes</h2>
-                    <p class="editor-tab-sub">Administrá horarios, categorías, precios, productos, envíos y cobros de <strong>carta.arrabbiata.com.ar</strong> y <strong>tienda.arrabbiata.com.ar</strong>.</p>
-                </div>
-                <div class="editor-quick-links">
-                    <a class="editor-quick-link" href="carta/" target="_blank" rel="noopener">🍕 Ver Carta ↗</a>
-                    <a class="editor-quick-link" href="tienda/" target="_blank" rel="noopener">🛍️ Ver Tienda ↗</a>
-                </div>
-            </div>
-
-            <div class="editor-group-label">Gestión de la carta</div>
+            <h2>Editor de Menú</h2>
 
             <!-- 1. Horarios de Atención (un solo paso con cruce de medianoche) -->
             <details>
-                <summary><span class="summary-title-wrap">🕒 Horarios de atención <span class="summary-count-pill"><?php echo count($business_hours); ?> franja(s)</span></span></summary>
+                <summary>Administrar Horarios de Atención</summary>
                 <div class="editor-form">
                     <h3>Agregar Nuevo Horario</h3>
                     <p class="note">
@@ -2184,7 +2087,7 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
 
             <!-- 2. Categorías y Actualización Masiva (Unificado) -->
             <details>
-                <summary><span class="summary-title-wrap">📂 Categorías y actualización masiva <span class="summary-count-pill"><?php echo count($categories); ?> categorías</span></span></summary>
+                <summary>Categorías y Actualización Masiva</summary>
                 <div class="editor-form">
                     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
                         <h3 style="margin:0;">Categorías, orden, visibilidad y precios</h3>
@@ -2307,7 +2210,7 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
 
             <!-- 3. Agregar Nuevo Producto -->
             <details>
-                <summary><span class="summary-title-wrap">➕ Agregar nuevo producto</span></summary>
+                <summary>Agregar Nuevo Producto</summary>
                 <div class="editor-form">
                     <form method="POST" enctype="multipart/form-data" onsubmit="return validateItemForm(this)">
                         <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
@@ -2396,7 +2299,7 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
 
             <!-- 4. Productos Existentes (acceso directo a edición individual; el orden se gestiona por categoría arriba) -->
             <details>
-                <summary><span class="summary-title-wrap">✏️ Editar productos existentes <span class="summary-count-pill"><?php echo count($menu_items); ?> productos</span></span></summary>
+                <summary>Editar productos existentes</summary>
                 <p class="note" style="padding:14px 20px 0;">Seleccioná un producto para abrir su ficha. El orden se administra exclusivamente en «Categorías y Actualización Masiva».</p>
                 <div class="item-grid" id="item-grid">
                     <?php foreach ($menu_items_by_category as $category_id => $items): ?>
@@ -2421,370 +2324,6 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                     <?php endforeach; ?>
                 </div>
             </details>
-
-            <div class="editor-group-label">Tienda, envíos y sitio</div>
-
-            <!-- 5. Datos de Transferencia y Tienda Online (Unificado) -->
-            <details>
-                <summary><span class="summary-title-wrap">💳 Transferencia y Tienda Online</span></summary>
-                <div class="editor-form">
-                    <form method="POST">
-                        <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
-                        <input type="hidden" name="action" value="update_payments_and_store">
-
-                        <h3>Datos de Transferencia (Carta / WhatsApp)</h3>
-                        <p class="note">Se muestran en el carrito y en el mensaje de WhatsApp cuando el cliente elige pagar por transferencia.</p>
-                        <label>Alias CBU/CVU:</label><br>
-                        <input type="text" name="transfer_alias" value="<?php echo htmlspecialchars($transfer_alias, ENT_QUOTES, 'UTF-8'); ?>" placeholder="Alias" maxlength="190" required><br>
-                        <label>Titular de la cuenta:</label><br>
-                        <input type="text" name="transfer_holder" value="<?php echo htmlspecialchars($transfer_holder, ENT_QUOTES, 'UTF-8'); ?>" placeholder="Titular de la cuenta" maxlength="190" required>
-
-                        <hr class="sub-divider">
-
-                        <h3>Tienda Online y Pasarela Mercado Pago</h3>
-                        <?php if ($mp_token_configured && !$mp_is_sandbox): ?>
-                            <p style="background:#dcfce7;border:1.5px solid #86efac;color:#166534;padding:10px 14px;border-radius:8px;font-weight:700;margin:8px 0;">
-                                🟢 Cobro Real Activo (Mercado Pago Wallet) — Access Token: <code><?php echo htmlspecialchars($mp_token_preview, ENT_QUOTES, 'UTF-8'); ?></code><?php if (!empty($mp_cfg['has_secret'])): ?> · Firma Webhook HMAC activa<?php endif; ?>.
-                            </p>
-                        <?php elseif ($mp_token_configured && $mp_is_sandbox): ?>
-                            <p style="background:#dbeafe;border:1.5px solid #93c5fd;color:#1e40af;padding:10px 14px;border-radius:8px;font-weight:700;margin:8px 0;">
-                                🔵 Modo Prueba / Sandbox Activo — Access Token: <code><?php echo htmlspecialchars($mp_token_preview, ENT_QUOTES, 'UTF-8'); ?></code>. No se realizan cobros reales.
-                            </p>
-                        <?php else: ?>
-                            <div style="background:#fef3c7;border:1.5px solid #fcd34d;color:#92400e;padding:12px 14px;border-radius:8px;font-size:0.9rem;line-height:1.55;margin:8px 0;">
-                                <strong>🟡 Modo Demo (Sin cobro real todavía):</strong> Agregá tu <strong>Access Token</strong> de Mercado Pago en <code>/home/c2652217/config.php</code> dentro de <code>'mercadopago'</code>:<br>
-                                <code style="display:block;margin-top:6px;background:#fff;padding:8px 10px;border-radius:4px;color:#1e293b;white-space:pre-wrap;">'mercadopago' =&gt; [
-    'access_token'   =&gt; 'APP_USR-tu-access-token',
-    'webhook_secret' =&gt; 'tu-clave-secreta-del-webhook',
-],</code>
-                            </div>
-                        <?php endif; ?>
-
-                        <label style="margin-top:10px;">Costo fijo de envío a domicilio en Tienda (ARS):</label>
-                        <p class="note">Si ponés <strong>0</strong>, el carrito avisa que el envío se coordina por WhatsApp. Si ponés un monto mayor a 0 (ej. <code>4500</code>), se suma automáticamente al cobro de Mercado Pago.</p>
-                        <input type="number" step="0.01" min="0" name="store_shipping_cost" value="<?php echo htmlspecialchars($store_shipping_cost, ENT_QUOTES, 'UTF-8'); ?>" placeholder="0" required>
-
-                        <p class="note" style="margin-top:10px;">
-                            <strong>¿Cómo mostrar productos en la Tienda?</strong> Creá una categoría cuyo nombre contenga la palabra <strong>Tienda</strong> (ej. <em>Tienda</em> o <em>Tienda Merch</em>) y cargale productos. Aparecerá sola en el Home y en <a href="tienda/" target="_blank" style="color:var(--azul-elec);text-decoration:underline;">tienda.arrabbiata.com.ar (/tienda/)</a>.
-                        </p>
-
-                        <div style="margin-top:12px;"><button type="submit">Guardar Transferencia y Tienda</button></div>
-                    </form>
-                </div>
-
-                <?php if (!empty($store_orders)): ?>
-                <div class="hours-table-container">
-                    <h3>Últimas Compras en Tienda</h3>
-                    <table class="hours-table">
-                        <thead>
-                            <tr>
-                                <th>Fecha / Ref</th>
-                                <th>Cliente</th>
-                                <th>Entrega</th>
-                                <th>Detalle</th>
-                                <th>Total / Estado</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <?php foreach ($store_orders as $so):
-                                $soItems = json_decode((string)$so['items_json'], true) ?: [];
-                                $stClass = in_array($so['status'], ['approved', 'pending', 'in_process', 'demo'], true)
-                                    ? ($so['status'] === 'in_process' ? 'pending' : $so['status'])
-                                    : 'rejected';
-                                $stLabels = [
-                                    'approved'        => 'Pagado',
-                                    'pending'         => 'Pendiente',
-                                    'in_process'      => 'En revisión',
-                                    'demo'            => 'Demo',
-                                    'rejected'        => 'Rechazado',
-                                    'cancelled'       => 'Cancelado',
-                                    'refunded'        => 'Reembolsado',
-                                    'charged_back'    => 'Contracargo',
-                                    'amount_mismatch' => 'Monto distinto',
-                                ];
-                                $stLabel = $stLabels[$so['status']] ?? $so['status'];
-                                $waDigits = preg_replace('/\D+/', '', (string)$so['customer_phone']);
-                                if ($waDigits !== '') {
-                                    $waDigits = ltrim($waDigits, '0');
-                                    if (strlen($waDigits) === 10) {
-                                        $waDigits = '549' . $waDigits;
-                                    } elseif (strpos($waDigits, '54') === 0 && strpos($waDigits, '549') !== 0 && strlen($waDigits) === 12) {
-                                        $waDigits = '549' . substr($waDigits, 2);
-                                    }
-                                }
-                            ?>
-                            <tr>
-                                <td>
-                                    <strong><?php echo htmlspecialchars((string)$so['reference'], ENT_QUOTES, 'UTF-8'); ?></strong><br>
-                                    <span style="font-size:11px;color:#666;"><?php echo htmlspecialchars((string)$so['created_at'], ENT_QUOTES, 'UTF-8'); ?></span>
-                                </td>
-                                <td>
-                                    <strong><?php echo htmlspecialchars((string)$so['customer_name'], ENT_QUOTES, 'UTF-8'); ?></strong><br>
-                                    <span style="font-size:12px;"><?php echo htmlspecialchars((string)$so['customer_email'], ENT_QUOTES, 'UTF-8'); ?></span><br>
-                                    <?php if ($waDigits !== ''): ?>
-                                        <a href="https://wa.me/<?php echo htmlspecialchars($waDigits, ENT_QUOTES, 'UTF-8'); ?>" target="_blank" rel="noopener" style="color:#15803d;font-weight:700;font-size:12px;">📱 <?php echo htmlspecialchars((string)$so['customer_phone'], ENT_QUOTES, 'UTF-8'); ?></a>
-                                    <?php else: ?>
-                                        <?php echo htmlspecialchars((string)$so['customer_phone'], ENT_QUOTES, 'UTF-8'); ?>
-                                    <?php endif; ?>
-                                </td>
-                                <td>
-                                    <?php if ($so['delivery_type'] === 'envio'): ?>
-                                        <strong>🛵 Envío</strong><br>
-                                        <span style="font-size:12px;"><?php echo htmlspecialchars((string)$so['address'], ENT_QUOTES, 'UTF-8'); ?></span>
-                                    <?php else: ?>
-                                        <strong>🏪 Retiro en local</strong>
-                                    <?php endif; ?>
-                                </td>
-                                <td style="font-size:12px;">
-                                    <?php foreach ($soItems as $sit): ?>
-                                        <div>• <?php echo htmlspecialchars((string)($sit['name'] ?? ''), ENT_QUOTES, 'UTF-8'); ?> x<?php echo (int)($sit['qty'] ?? 1); ?></div>
-                                    <?php endforeach; ?>
-                                </td>
-                                <td>
-                                    <strong>$<?php echo number_format((float)$so['total'], 0, ',', '.'); ?></strong><br>
-                                    <span class="status-badge <?php echo htmlspecialchars($stClass, ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($stLabel, ENT_QUOTES, 'UTF-8'); ?></span>
-                                </td>
-                            </tr>
-                            <?php endforeach; ?>
-                        </tbody>
-                    </table>
-                </div>
-                <?php endif; ?>
-            </details>
-
-            <!-- 6. Envíos por Distancia (Google Maps y Tabla de Cadetes) -->
-            <details>
-                <summary><span class="summary-title-wrap">🛵 Envíos por distancia (Google Maps y cadetes)</span></summary>
-                <div class="editor-form">
-                    <h3>Cálculo automático de envío por distancia</h3>
-                    <p class="note">
-                        Calcula los kilómetros reales de recorrido desde tu local hasta la dirección del cliente usando <strong>Google Maps (Geocoding + Routes API Essentials)</strong> y aplica el precio correspondiente de tu tabla de cadetes. Las direcciones consultadas se guardan en caché por 30 días para minimizar llamadas a Google.
-                    </p>
-
-                    <?php if ($gmaps_key_configured && !empty($shipping_rates)): ?>
-                        <p style="background:#dcfce7;border:1.5px solid #86efac;color:#166534;padding:10px 14px;border-radius:8px;font-weight:700;margin:8px 0;">
-                            🟢 Envíos por Distancia Activos — API Key: <code><?php echo htmlspecialchars($gmaps_key_preview, ENT_QUOTES, 'UTF-8'); ?></code> · <?php echo count($shipping_rates); ?> tramo(s) cargados · Caché: <?php echo (int)$shipping_cache_count; ?> dirección(es).
-                        </p>
-                    <?php elseif ($gmaps_key_configured): ?>
-                        <p style="background:#dbeafe;border:1.5px solid #93c5fd;color:#1e40af;padding:10px 14px;border-radius:8px;font-weight:700;margin:8px 0;">
-                            🔵 API Key de Google Maps conectada (<code><?php echo htmlspecialchars($gmaps_key_preview, ENT_QUOTES, 'UTF-8'); ?></code>), pero todavía no cargaste los tramos de la tabla de cadetes abajo.
-                        </p>
-                    <?php else: ?>
-                        <div style="background:#fef3c7;border:1.5px solid #fcd34d;color:#92400e;padding:12px 14px;border-radius:8px;font-size:0.9rem;line-height:1.55;margin:8px 0;">
-                            <strong>🟡 Falta API Key de Google Maps en <code>/home/c2652217/config.php</code>:</strong> Mientras tanto podés cargar y guardar tu tabla de cadetes acá abajo. Cuando tengas la clave (con <strong>Geocoding API</strong> y <strong>Routes API</strong> habilitadas), agregá este bloque en tu <code>config.php</code>:<br>
-                            <code style="display:block;margin-top:6px;background:#fff;padding:8px 10px;border-radius:4px;color:#1e293b;white-space:pre-wrap;">'google_maps' =&gt; [
-    'api_key' =&gt; 'AIzaSy-tu-api-key-restringida',
-],</code>
-                        </div>
-                    <?php endif; ?>
-
-                    <form method="POST" style="margin-top:14px;">
-                        <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
-                        <input type="hidden" name="action" value="update_shipping_settings">
-
-                        <h4 style="margin:12px 0 6px;">Tabla de Costos de Cadetes por Kilómetro</h4>
-                        <p class="note">
-                            Cargá cada tramo en orden ascendente (ej. hasta <strong>2</strong> km → $2500, hasta <strong>4</strong> km → $3500, hasta <strong>6</strong> km → $4800). Si una dirección supera el último tramo, el sistema avisa automáticamente que está fuera de radio.
-                        </p>
-
-                        <div style="overflow-x:auto;">
-                            <table class="hours-table" id="shippingRatesTable" style="margin:8px 0;">
-                                <thead>
-                                    <tr>
-                                        <th style="width:120px;">Hasta (km)</th>
-                                        <th style="width:140px;">Costo ($ ARS)</th>
-                                        <th>Zona / Etiqueta (opcional)</th>
-                                        <th style="width:52px;"></th>
-                                    </tr>
-                                </thead>
-                                <tbody id="shippingRatesBody">
-                                    <?php
-                                    $rowsToRender = !empty($shipping_rates)
-                                        ? $shipping_rates
-                                        : [['max_km' => '', 'price' => '', 'label' => '']];
-                                    foreach ($rowsToRender as $rt):
-                                    ?>
-                                    <tr>
-                                        <td><input type="number" step="0.1" min="0.1" name="rate_max_km[]" value="<?php echo htmlspecialchars((string)$rt['max_km'], ENT_QUOTES, 'UTF-8'); ?>" placeholder="Ej. 2" style="width:100%;margin:0;"></td>
-                                        <td><input type="number" step="1" min="0" name="rate_price[]" value="<?php echo htmlspecialchars((string)$rt['price'], ENT_QUOTES, 'UTF-8'); ?>" placeholder="Ej. 2500" style="width:100%;margin:0;"></td>
-                                        <td><input type="text" name="rate_label[]" value="<?php echo htmlspecialchars((string)$rt['label'], ENT_QUOTES, 'UTF-8'); ?>" placeholder="Ej. Alberdi / Centro" maxlength="100" style="width:100%;margin:0;"></td>
-                                        <td style="text-align:center;"><button type="button" onclick="removeShippingRateRow(this)" title="Quitar tramo" style="background:#dc2626;color:#fff;border:none;border-radius:4px;padding:6px 10px;cursor:pointer;font-weight:700;">✕</button></td>
-                                    </tr>
-                                    <?php endforeach; ?>
-                                </tbody>
-                            </table>
-                        </div>
-                        <div style="margin:6px 0 14px;display:flex;gap:8px;flex-wrap:wrap;">
-                            <button type="button" onclick="addShippingRateRow()" style="background:#1A5FBF;color:#fff;border:none;border-radius:6px;padding:7px 14px;cursor:pointer;font-weight:700;font-size:0.86rem;">+ Agregar tramo</button>
-                            <?php if (empty($shipping_rates)): ?>
-                                <button type="button" onclick="loadSampleShippingRates()" style="background:#f1f5f9;color:#1e293b;border:1px solid #cbd5e1;border-radius:6px;padding:7px 14px;cursor:pointer;font-weight:600;font-size:0.86rem;">Cargar tabla de ejemplo</button>
-                            <?php endif; ?>
-                        </div>
-
-                        <hr class="sub-divider">
-
-                        <h4 style="margin:10px 0 6px;">Dónde activar y origen del local</h4>
-                        <div style="display:flex;gap:18px;flex-wrap:wrap;margin:8px 0 12px;">
-                            <label style="display:flex;align-items:center;gap:6px;font-weight:600;cursor:pointer;">
-                                <input type="checkbox" name="shipping_apply_tienda" value="1" <?php echo !empty($shipping_settings['apply_tienda']) ? 'checked' : ''; ?> style="width:auto;margin:0;">
-                                Aplicar en Tienda Online (<code>tienda.arrabbiata.com.ar</code>)
-                            </label>
-                            <label style="display:flex;align-items:center;gap:6px;font-weight:600;cursor:pointer;">
-                                <input type="checkbox" name="shipping_apply_carta" value="1" <?php echo !empty($shipping_settings['apply_carta']) ? 'checked' : ''; ?> style="width:auto;margin:0;">
-                                Aplicar en Carta / Pizzería (<code>arrabbiata.com.ar</code> y <code>carta.arrabbiata.com.ar</code>)
-                            </label>
-                        </div>
-
-                        <label>Modo de cálculo de recorrido:</label>
-                        <select name="shipping_travel_mode">
-                            <option value="DRIVE" <?php echo ($shipping_settings['travel_mode'] === 'DRIVE') ? 'selected' : ''; ?>>Auto / Ruta vial estándar (DRIVE — recomendado en Argentina)</option>
-                            <option value="TWO_WHEELER" <?php echo ($shipping_settings['travel_mode'] === 'TWO_WHEELER') ? 'selected' : ''; ?>>Moto / Cadete (TWO_WHEELER — con respaldo automático a DRIVE)</option>
-                        </select>
-
-                        <label style="margin-top:8px;">Dirección de salida (Local):</label>
-                        <input type="text" name="shipping_origin_address" value="<?php echo htmlspecialchars((string)$shipping_settings['origin_address'], ENT_QUOTES, 'UTF-8'); ?>" maxlength="250" required>
-
-                        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-top:6px;">
-                            <div>
-                                <label>Latitud origen:</label>
-                                <input type="text" name="shipping_origin_lat" value="<?php echo htmlspecialchars((string)$shipping_settings['origin_lat'], ENT_QUOTES, 'UTF-8'); ?>" required>
-                            </div>
-                            <div>
-                                <label>Longitud origen:</label>
-                                <input type="text" name="shipping_origin_lng" value="<?php echo htmlspecialchars((string)$shipping_settings['origin_lng'], ENT_QUOTES, 'UTF-8'); ?>" required>
-                            </div>
-                            <div>
-                                <label>Ciudad por defecto:</label>
-                                <input type="text" name="shipping_city_bias" value="<?php echo htmlspecialchars((string)$shipping_settings['city_bias'], ENT_QUOTES, 'UTF-8'); ?>" maxlength="120" required>
-                            </div>
-                        </div>
-
-                        <div style="margin-top:12px;">
-                            <button type="submit">Guardar Tabla y Configuración de Envíos</button>
-                        </div>
-                    </form>
-
-                    <hr class="sub-divider">
-
-                    <h4 style="margin:10px 0 6px;">🧪 Probar dirección en vivo</h4>
-                    <p class="note">Verificá cuántos kilómetros calcula Google Maps y qué tarifa de tu tabla aplica antes de publicarlo a los clientes.</p>
-                    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-                        <input type="text" id="testShippingAddress" placeholder="Ej. Av. Colón 2500 o Plaza España" style="flex:1;min-width:220px;margin:0;">
-                        <button type="button" id="btnTestShipping" onclick="testShippingQuote()" style="background:#0f766e;color:#fff;border:none;border-radius:6px;padding:10px 16px;cursor:pointer;font-weight:700;">Probar cálculo</button>
-                    </div>
-                    <div id="testShippingResult" style="display:none;margin-top:10px;padding:10px 14px;border-radius:8px;font-size:0.9rem;line-height:1.5;"></div>
-
-                    <?php if ($shipping_cache_count > 0): ?>
-                    <form method="POST" style="margin-top:14px;" onsubmit="return confirm('¿Limpiar las <?php echo (int)$shipping_cache_count; ?> direcciones guardadas en caché?');">
-                        <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
-                        <input type="hidden" name="action" value="clear_shipping_cache">
-                        <button type="submit" style="background:#64748b;color:#fff;font-size:0.84rem;padding:7px 14px;">Limpiar caché de Google Maps (<?php echo (int)$shipping_cache_count; ?>)</button>
-                    </form>
-                    <?php endif; ?>
-                </div>
-            </details>
-
-            <!-- 7. Pixel de Meta y Google Analytics / Tag Manager -->
-            <details>
-                <summary><span class="summary-title-wrap">📊 Pixel de Meta y Google Analytics</span></summary>
-                <div class="editor-form">
-                    <h3>Trackers activos en Home, Carta y Tienda</h3>
-                    <p class="note">
-                        Estos IDs se inyectan automáticamente en <strong>arrabbiata.com.ar</strong>, <strong>carta.arrabbiata.com.ar</strong> y <strong>tienda.arrabbiata.com.ar</strong>, disparando eventos estándar de comercio electrónico:
-                        <code>PageView</code>, <code>AddToCart</code>, <code>InitiateCheckout</code>, <code>Purchase</code> (con código único y monto en ARS) y <code>Contact</code>.
-                    </p>
-                    <form method="POST">
-                        <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
-                        <input type="hidden" name="action" value="update_tracking_settings">
-                        <label>Google Tag Manager ID (Contenedor):</label>
-                        <input type="text" name="gtm_id" value="<?php echo htmlspecialchars($gtm_id, ENT_QUOTES, 'UTF-8'); ?>" placeholder="GTM-5JWLLKC7" maxlength="32">
-                        <label>Meta Pixel ID (Facebook / Instagram Ads):</label>
-                        <input type="text" name="meta_pixel_id" value="<?php echo htmlspecialchars($meta_pixel_id, ENT_QUOTES, 'UTF-8'); ?>" placeholder="313442609878673" maxlength="32">
-                        <label>Google Analytics 4 ID directo (opcional si ya lo cargás dentro de GTM):</label>
-                        <input type="text" name="ga4_id" value="<?php echo htmlspecialchars($ga4_id, ENT_QUOTES, 'UTF-8'); ?>" placeholder="G-XXXXXXXXXX (opcional)" maxlength="32">
-                        <div style="margin-top:8px;"><button type="submit">Guardar Trackers</button></div>
-                    </form>
-                </div>
-            </details>
-
-            <!-- 7. Publicar desde GitHub a Producción (Colapsable, al final) -->
-            <?php if ($deploy_status['available']):
-                $pendingCount = count($deploy_status['pending']);
-                $obsCount     = count($deploy_status['obsolete']);
-                $hasWork      = ($pendingCount > 0 || $obsCount > 0);
-            ?>
-            <details>
-                <summary>
-                    <span class="summary-title-wrap">
-                        🚀 Publicar desde GitHub a Producción (Sin FTP)
-                        <?php if ($pendingCount > 0): ?>
-                            <span class="deploy-summary-badge"><?php echo $pendingCount; ?> cambio(s)</span>
-                        <?php else: ?>
-                            <span class="deploy-summary-badge ok">Al día</span>
-                        <?php endif; ?>
-                    </span>
-                </summary>
-                <div class="deploy-box <?php echo $hasWork ? 'has-changes' : ''; ?>">
-                    <div class="deploy-meta">
-                        <?php if ($deploy_status['in_github']): ?>
-                            <strong>Estás en el editor de pruebas (<code>/github/editor.php</code>).</strong> Al publicar, también se actualizará <code>arrabbiata.com.ar/editor.php</code>.<br>
-                        <?php endif; ?>
-                        Origen: <code><?php echo htmlspecialchars($deploy_status['src'], ENT_QUOTES, 'UTF-8'); ?></code> &rarr;
-                        Destino: <code><?php echo htmlspecialchars($deploy_status['dst'], ENT_QUOTES, 'UTF-8'); ?></code>
-                        <?php if (!empty($deploy_status['git']['hash'])): ?>
-                            <br>Última versión en <code>/github</code>: <strong><code><?php echo htmlspecialchars($deploy_status['git']['hash'], ENT_QUOTES, 'UTF-8'); ?></code></strong>
-                            <?php if (!empty($deploy_status['git']['date'])): ?>(<?php echo htmlspecialchars($deploy_status['git']['date'], ENT_QUOTES, 'UTF-8'); ?>)<?php endif; ?>
-                            <?php if (!empty($deploy_status['git']['msg'])): ?> — <em><?php echo htmlspecialchars($deploy_status['git']['msg'], ENT_QUOTES, 'UTF-8'); ?></em><?php endif; ?>
-                        <?php endif; ?>
-                    </div>
-
-                    <?php if ($pendingCount > 0): ?>
-                        <p style="font-size:0.9rem;font-weight:700;color:#92400e;">
-                            Hay <?php echo $pendingCount; ?> archivo(s) con cambios listos para pasar a producción:
-                        </p>
-                        <div class="deploy-pill-list">
-                            <?php foreach ($deploy_status['pending'] as $pf): ?>
-                                <span class="deploy-pill <?php echo htmlspecialchars($pf['status'], ENT_QUOTES, 'UTF-8'); ?>">
-                                    <?php echo ($pf['status'] === 'nuevo' ? '+ ' : '↻ ') . htmlspecialchars($pf['file'], ENT_QUOTES, 'UTF-8'); ?>
-                                </span>
-                            <?php endforeach; ?>
-                        </div>
-                    <?php else: ?>
-                        <p style="font-size:0.92rem;font-weight:700;color:#166534;margin-bottom:8px;">
-                            ✓ Producción (<code>public_html</code>, <code>/carta</code> y <code>/tienda</code>) está 100% al día con <code>/github</code> (<?php echo (int)$deploy_status['total_files']; ?> archivos verificados).
-                        </p>
-                    <?php endif; ?>
-
-                    <?php if ($obsCount > 0): ?>
-                        <p style="font-size:0.86rem;font-weight:700;color:#991b1b;margin-top:6px;">
-                            Archivos viejos / inseguros detectados en producción:
-                        </p>
-                        <div class="deploy-pill-list">
-                            <?php foreach ($deploy_status['obsolete'] as $of): ?>
-                                <span class="deploy-pill obs">🗑 <?php echo htmlspecialchars($of, ENT_QUOTES, 'UTF-8'); ?></span>
-                            <?php endforeach; ?>
-                        </div>
-                    <?php endif; ?>
-
-                    <form method="POST" onsubmit="return confirm('¿Publicar ahora los archivos desde /github hacia public_html, /carta y /tienda? (Tus fotos en /Uploads, config.php y otras carpetas no se tocan)');" style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-top:8px;">
-                        <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
-                        <input type="hidden" name="action" value="deploy_from_github">
-                        <?php if ($pendingCount === 0 && $obsCount === 0): ?>
-                            <input type="hidden" name="force_all" value="1">
-                        <?php endif; ?>
-                        <?php if ($obsCount > 0): ?>
-                            <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.86rem;font-weight:600;color:#991b1b;cursor:pointer;margin:0;">
-                                <input type="checkbox" name="clean_obsolete" value="1" checked style="width:auto;margin:0;">
-                                Eliminar también los <?php echo $obsCount; ?> archivo(s) viejos/inseguros listados arriba
-                            </label>
-                        <?php endif; ?>
-                        <button type="submit" class="btn-deploy-now">
-                            <?php echo ($pendingCount > 0 || $obsCount > 0) ? '🚀 Publicar cambios a Producción ahora' : '🔄 Re-sincronizar todos los archivos'; ?>
-                        </button>
-                    </form>
-                </div>
-            </details>
-            <?php endif; ?>
 
             <!-- Modal de Edición -->
             <div class="modal" id="edit-item-modal">
