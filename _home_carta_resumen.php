@@ -157,8 +157,11 @@ $__render_home_card = static function (array $entry) use ($__carta_url, $__varia
     $minPrice = $hasVars ? min(array_column($itemVars, 'price')) : (float)$it['price'];
     $priceTxt = ($hasVars ? 'Desde $' : '$') . fmtArs($minPrice);
     $desc     = trim((string)($it['description'] ?? ''));
+    $ctaAttr  = 'pedir-' . (string)($entry['group_key'] ?? 'resumen');
     ?>
-    <a class="home-card" href="<?php echo htmlspecialchars($href, ENT_QUOTES, 'UTF-8'); ?>">
+    <a class="home-card"
+       href="<?php echo htmlspecialchars($href, ENT_QUOTES, 'UTF-8'); ?>"
+       data-cta="<?php echo htmlspecialchars($ctaAttr, ENT_QUOTES, 'UTF-8'); ?>">
         <div class="home-card-media">
             <?php if ($badge !== ''): ?>
                 <span class="home-card-badge"><?php echo htmlspecialchars($badge, ENT_QUOTES, 'UTF-8'); ?></span>
@@ -226,14 +229,18 @@ $__render_home_card = static function (array $entry) use ($__carta_url, $__varia
     <?php endif; ?>
 
     <div class="home-carta-footer">
-        <a class="home-btn home-btn-primary home-btn-lg" href="<?php echo htmlspecialchars($__carta_url, ENT_QUOTES, 'UTF-8'); ?>">
+        <a class="home-btn home-btn-primary home-btn-lg"
+           href="<?php echo htmlspecialchars($__carta_url, ENT_QUOTES, 'UTF-8'); ?>"
+           data-cta="pedir-resumen-cta">
             Ver la carta completa y pedir
         </a>
 
         <?php if (!empty($__visible_cats)): ?>
             <div class="home-cat-chips" role="navigation" aria-label="Ir a categorías de la carta">
                 <?php foreach ($__visible_cats as $__vc): ?>
-                    <a class="home-chip" href="<?php echo htmlspecialchars($__carta_url . '#' . $__vc['anchor'], ENT_QUOTES, 'UTF-8'); ?>">
+                    <a class="home-chip"
+                       href="<?php echo htmlspecialchars($__carta_url . '#' . $__vc['anchor'], ENT_QUOTES, 'UTF-8'); ?>"
+                       data-cta="pedir-chip-<?php echo htmlspecialchars($__vc['slug'], ENT_QUOTES, 'UTF-8'); ?>">
                         <?php echo htmlspecialchars($__vc['name'], ENT_QUOTES, 'UTF-8'); ?>
                     </a>
                 <?php endforeach; ?>

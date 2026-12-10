@@ -151,7 +151,7 @@ $track_endpoint   = 'carta/track.php';
                 <li><a href="#tienda">Tienda</a></li>
                 <?php endif; ?>
                 <li><a href="#ubicacion">Ubicación</a></li>
-                <li><a href="<?php echo htmlspecialchars(CARTA_URL, ENT_QUOTES, 'UTF-8'); ?>" class="home-nav-cta">Pedir</a></li>
+                <li><a href="<?php echo htmlspecialchars(CARTA_URL, ENT_QUOTES, 'UTF-8'); ?>" class="home-nav-cta" data-cta="pedir-nav">Pedir</a></li>
             </ul>
         </nav>
 
@@ -183,7 +183,7 @@ $track_endpoint   = 'carta/track.php';
                     <span><?php echo htmlspecialchars($hero_status_text, ENT_QUOTES, 'UTF-8'); ?></span>
                 </div>
                 <div class="home-hero-actions">
-                    <a href="<?php echo htmlspecialchars(CARTA_URL, ENT_QUOTES, 'UTF-8'); ?>" class="home-btn home-btn-primary home-btn-lg">Pedir ahora</a>
+                    <a href="<?php echo htmlspecialchars(CARTA_URL, ENT_QUOTES, 'UTF-8'); ?>" class="home-btn home-btn-primary home-btn-lg" data-cta="pedir-hero">Pedir ahora</a>
                     <a href="#ubicacion" class="home-btn home-btn-secondary home-btn-lg">Cómo llegar</a>
                 </div>
             </div>
@@ -355,7 +355,7 @@ $track_endpoint   = 'carta/track.php';
 <?php if (!$has_store_products): ?>
 <div class="home-mobile-cta" id="homeMobileCta" aria-label="Acceso rápido a la carta">
     <span class="home-mobile-cta-label">Pizzería Arrabbiata</span>
-    <a class="home-btn home-btn-primary" href="<?php echo htmlspecialchars(CARTA_URL, ENT_QUOTES, 'UTF-8'); ?>">Pedir ahora</a>
+    <a class="home-btn home-btn-primary" href="<?php echo htmlspecialchars(CARTA_URL, ENT_QUOTES, 'UTF-8'); ?>" data-cta="pedir-barra-sticky">Pedir ahora</a>
 </div>
 <?php endif; ?>
 
@@ -390,6 +390,15 @@ document.addEventListener('DOMContentLoaded', function() {
         }, { threshold: 0.1 });
         io.observe(heroEl);
     }
+
+    document.addEventListener('click', function(e) {
+        const cta = e.target && e.target.closest ? e.target.closest('[data-cta]') : null;
+        if (!cta) return;
+        const raw = cta.getAttribute('data-cta') || '';
+        const loc = raw.replace(/^pedir-/, '') || raw;
+        window.dataLayer = window.dataLayer || [];
+        window.dataLayer.push({ event: 'cta_pedir', cta_location: loc });
+    });
 });
 </script>
 </body>
