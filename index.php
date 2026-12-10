@@ -35,7 +35,7 @@ $biz_phone_raw = (string)($restaurant_schema['telephone'] ?? '');
 $biz_wa_digits = preg_replace('/\D+/', '', $biz_phone_raw) ?? '';
 $biz_phone_fmt = $biz_phone_raw;
 if (preg_match('/^549(\d{3})(\d{3})(\d{4})$/', $biz_wa_digits, $pm)) {
-    $biz_phone_fmt = "{$pm[1]} {$pm[2]}-{$pm[3]}";
+    $biz_phone_fmt = "+549 {$pm[1]} {$pm[2]}-{$pm[3]}";
 }
 $biz_email    = (string)($restaurant_schema['email'] ?? '');
 $biz_maps_url = (string)($restaurant_schema['hasMap'] ?? '');
