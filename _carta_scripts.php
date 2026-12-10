@@ -242,17 +242,17 @@
                 if (secretPeekTimeout) clearTimeout(secretPeekTimeout);
                 secretPeekTimeout = setTimeout(function() {
                     secretImage.classList.remove('is-peeking', 'is-open-peek');
-                }, durationMs || 3400);
+                }, durationMs || 3800);
             };
 
             // Aparece rápido al cargar (~2.2s), se asoma un instante y queda solapado abajo
             setTimeout(function() {
-                window.__triggerSecretPeek(3400, false);
+                window.__triggerSecretPeek(3800, false);
             }, 2200);
 
             // Luego vuelve a asomarse de forma sutil cada 35 segundos
             showImageInterval = setInterval(function() {
-                window.__triggerSecretPeek(3400, false);
+                window.__triggerSecretPeek(3800, false);
             }, 35000);
         }
     });
@@ -263,10 +263,10 @@
         const secretImage = document.getElementById('secret-image');
         const isDesktopHover = window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
 
-        // En celular/táctil: 1er tap sube para mostrarse completo (baja solo en 5.4s si no vuelve a tocar); 2do tap abre la Carta Secreta
+        // En celular/táctil: 1er tap sube para mostrarse completo (baja solo en 3.8s si no vuelve a tocar); 2do tap abre la Carta Secreta
         if (!isDesktopHover && secretImage && !secretImage.classList.contains('is-open-peek')) {
             if (typeof window.__triggerSecretPeek === 'function') {
-                window.__triggerSecretPeek(5400, true);
+                window.__triggerSecretPeek(3800, true);
             } else {
                 secretImage.classList.add('is-resting', 'is-open-peek');
             }
