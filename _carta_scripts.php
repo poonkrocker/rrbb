@@ -231,21 +231,42 @@
             if (e.key === 'Escape') onOverlayClick();
         });
 
+        const secretStage = document.getElementById('secretPeekStage');
         const secretImage = document.getElementById('secret-image');
-        if (secretImage) {
+        const secretStill = document.getElementById('secret-still');
+        if (secretStage && secretImage) {
+            const captureStillFrame = function() {
+                if (!secretStill || !secretImage.naturalWidth || !secretImage.naturalHeight) return;
+                try {
+                    secretStill.width  = secretImage.naturalWidth;
+                    secretStill.height = secretImage.naturalHeight;
+                    const ctx = secretStill.getContext('2d');
+                    if (ctx) {
+                        ctx.clearRect(0, 0, secretStill.width, secretStill.height);
+                        ctx.drawImage(secretImage, 0, 0);
+                        secretStage.classList.add('has-still');
+                    }
+                } catch (e) {}
+            };
+            if (secretImage.complete && secretImage.naturalWidth > 0) {
+                captureStillFrame();
+            } else {
+                secretImage.addEventListener('load', captureStillFrame, { once: true });
+            }
+
             let secretPeekTimeout = null;
             window.__triggerSecretPeek = function(durationMs, fullReveal) {
                 if (document.body.classList.contains('secret-mode')) return;
-                secretImage.classList.add('is-resting');
-                secretImage.classList.toggle('is-open-peek', Boolean(fullReveal));
-                secretImage.classList.toggle('is-peeking', !fullReveal);
+                secretStage.classList.add('is-resting');
+                secretStage.classList.toggle('is-open-peek', Boolean(fullReveal));
+                secretStage.classList.toggle('is-peeking', !fullReveal);
                 if (secretPeekTimeout) clearTimeout(secretPeekTimeout);
                 secretPeekTimeout = setTimeout(function() {
-                    secretImage.classList.remove('is-peeking', 'is-open-peek');
+                    secretStage.classList.remove('is-peeking', 'is-open-peek');
                 }, durationMs || 3800);
             };
 
-            // Aparece rápido al cargar (~2.2s), se asoma un instante y queda solapado abajo
+            // Aparece rápido al cargar (~2.2s), se asoma un instante y queda solapado quieto abajo
             setTimeout(function() {
                 window.__triggerSecretPeek(3800, false);
             }, 2200);
@@ -260,15 +281,15 @@
     function toggleSecretMode(ev) {
         if (ev && ev.preventDefault) ev.preventDefault();
         if (ev && ev.stopPropagation) ev.stopPropagation();
-        const secretImage = document.getElementById('secret-image');
+        const secretStage = document.getElementById('secretPeekStage');
         const isDesktopHover = window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
 
         // En celular/táctil: 1er tap sube para mostrarse completo (baja solo en 3.8s si no vuelve a tocar); 2do tap abre la Carta Secreta
-        if (!isDesktopHover && secretImage && !secretImage.classList.contains('is-open-peek')) {
+        if (!isDesktopHover && secretStage && !secretStage.classList.contains('is-open-peek')) {
             if (typeof window.__triggerSecretPeek === 'function') {
                 window.__triggerSecretPeek(3800, true);
             } else {
-                secretImage.classList.add('is-resting', 'is-open-peek');
+                secretStage.classList.add('is-resting', 'is-open-peek');
             }
             return;
         }
@@ -280,7 +301,6 @@
         }
         const dock = document.getElementById('secretPeekDock');
         if (dock) dock.style.display = 'none';
-        if (secretImage) secretImage.style.display = 'none';
 
         const unlockToast = document.getElementById('secretUnlockToast');
         if (unlockToast) {

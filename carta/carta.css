@@ -823,14 +823,11 @@ body.secret-mode .secret-peek-dock {
   display: none;
 }
 
-.secret-image {
+.secret-peek-stage {
   position: absolute;
   bottom: 0;
   right: 4px;
   width: 94px;
-  height: auto;
-  display: block;
-  object-fit: contain;
   cursor: pointer;
   pointer-events: auto;
   transform: translateY(108%);
@@ -838,32 +835,62 @@ body.secret-mode .secret-peek-dock {
   -webkit-tap-highlight-color: transparent;
 }
 
-/* Solapado abajo: muy discreto en celular, apenas espiando */
-.secret-image.is-resting {
+.secret-image,
+.secret-still {
+  width: 94px;
+  height: auto;
+  display: block;
+  object-fit: contain;
+}
+
+.secret-still {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Solapado abajo: completamente quieto (muestra frame congelado, sin animación CSS ni GIF) */
+.secret-peek-stage.is-resting {
   transform: translateY(68%);
+  animation: none;
+}
+.secret-peek-stage.has-still.is-resting:not(.is-peeking):not(.is-open-peek) .secret-still {
+  opacity: 1;
+}
+.secret-peek-stage.has-still.is-resting:not(.is-peeking):not(.is-open-peek) .secret-image {
+  opacity: 0;
 }
 
 /* Asomado automático (parcial, sin mostrar todo el círculo) */
-.secret-image.is-peeking {
+.secret-peek-stage.is-peeking {
   transform: translateY(18%);
   animation: secretBob 2.2s ease-in-out .45s infinite;
 }
 
 /* Al hacer 1er tap en celular: sube para mostrarse completo */
-.secret-image.is-open-peek {
+.secret-peek-stage.is-open-peek {
   transform: translateY(0%);
   animation: secretBobFull 2s ease-in-out .4s infinite;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .secret-image.is-resting {
+  .secret-peek-stage.is-resting {
     transform: translateY(62%);
   }
-  .secret-image.is-resting:hover,
-  .secret-image.is-peeking:hover,
-  .secret-image.is-open-peek:hover {
+  .secret-peek-stage.is-resting:hover,
+  .secret-peek-stage.is-peeking:hover,
+  .secret-peek-stage.is-open-peek:hover {
     transform: translateY(0%);
     animation: none;
+  }
+  .secret-peek-stage.has-still:hover .secret-still {
+    opacity: 0;
+  }
+  .secret-peek-stage.has-still:hover .secret-image {
+    opacity: 1;
   }
 }
 
