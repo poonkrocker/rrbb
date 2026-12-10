@@ -1636,112 +1636,184 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
         }
 
         .nav-menu {
-            position: fixed; top: 20px; left: 50%; transform: translateX(-50%);
-            z-index: 10000; background: var(--ocre); border: 3px solid var(--azul-elec);
-            border-radius: 4px; padding: 8px 22px; box-shadow: 4px 4px 0 var(--azul-elec);
-            display: inline-block; transition: all .2s ease;
+            position: fixed; top: 16px; left: 50%; transform: translateX(-50%);
+            z-index: 10000; background: var(--ocre); border: 2px solid var(--azul-elec);
+            border-radius: 8px; padding: 5px 12px; box-shadow: 3px 3px 0 var(--azul-elec);
+            display: inline-block; max-width: calc(100vw - 16px); transition: all .2s ease;
         }
-        .nav-menu ul { list-style: none; display: flex; gap: 4px; margin: 0; }
+        .nav-menu ul {
+            list-style: none; display: flex; align-items: center; gap: 4px; margin: 0;
+            flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
+        }
+        .nav-menu ul::-webkit-scrollbar { display: none; }
+        .nav-menu li { flex-shrink: 0; }
         .nav-menu a {
+            display: inline-flex; align-items: center; white-space: nowrap;
             text-decoration: none; color: var(--marron); font-family: var(--font-display);
-            font-size: 21px; padding: 6px 14px; border-radius: 2px; letter-spacing: .03em; transition: all .2s ease;
+            font-size: 19px; padding: 6px 12px; border-radius: 5px; letter-spacing: .03em; transition: all .18s ease;
         }
         .nav-menu a:hover { background: var(--rojo); color: #fff; transform: translateY(-1px); }
 
         .section {
-            width: 100%; padding: 110px 20px 40px;
+            width: 100%; padding: 92px 20px 44px;
             background: repeating-linear-gradient(45deg, var(--ocre) 0 22px, var(--ocre-d) 22px 44px);
             min-height: 100vh;
         }
         .editor-container {
-            max-width: 880px; margin: 0 auto; background: var(--blanco);
-            border: 3px solid var(--azul-elec); border-radius: var(--radius);
-            padding: 34px 30px; box-shadow: 6px 6px 0 var(--azul-elec);
+            max-width: 920px; margin: 0 auto; background: var(--blanco);
+            border: 3px solid var(--azul-elec); border-radius: 12px;
+            padding: 28px 28px 34px; box-shadow: 6px 6px 0 var(--azul-elec);
         }
         .editor-container h2 {
-            text-align: center; font-size: 2.6rem; margin-bottom: 28px;
+            text-align: left; font-size: 2.2rem; margin: 0;
             color: var(--rojo); font-family: var(--font-display); font-weight: normal;
-            letter-spacing: .02em; text-shadow: 2px 2px 0 var(--ocre);
+            letter-spacing: .02em; text-shadow: none;
         }
+        .editor-tab-header {
+            display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+            gap: 12px; margin-bottom: 20px; padding-bottom: 14px; border-bottom: 2px solid var(--ocre);
+        }
+        .editor-tab-sub {
+            font-size: 13px; color: #6b5340; margin: 4px 0 0; line-height: 1.45;
+        }
+        .editor-quick-links {
+            display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+        }
+        .editor-quick-link {
+            display: inline-flex; align-items: center; gap: 5px; padding: 8px 13px;
+            border-radius: 6px; background: #fff; color: var(--azul-elec);
+            border: 2px solid var(--azul-elec); font-family: var(--font-body);
+            font-size: 13px; font-weight: 700; text-decoration: none; transition: all .15s ease;
+        }
+        .editor-quick-link:hover { background: var(--azul-elec); color: #fff; }
+        .editor-group-label {
+            font-family: var(--font-body); font-size: 11.5px; font-weight: 800;
+            text-transform: uppercase; letter-spacing: .09em; color: #7c634d;
+            margin: 22px 0 10px; padding-left: 2px;
+        }
+        .editor-group-label:first-of-type { margin-top: 4px; }
 
+        /* Acordeones armonizados con las tarjetas de la pestaña Home */
         details {
-            margin-bottom: 20px; background: var(--crema);
-            border: 2px solid var(--azul-elec); border-radius: var(--radius);
-            box-shadow: 3px 3px 0 var(--azul-barra); overflow: hidden;
+            margin-bottom: 14px; background: #fff;
+            border: 2px solid var(--ocre); border-radius: 10px;
+            box-shadow: 0 3px 10px rgba(43, 26, 10, .05); overflow: hidden;
+            transition: border-color .15s ease, box-shadow .15s ease;
         }
-        details summary {
-            padding: 15px 18px; font-size: 1.35rem; color: var(--marron);
-            font-family: var(--font-display); cursor: pointer;
-            border-bottom: 2px solid var(--azul-elec); text-transform: uppercase;
-            letter-spacing: 1px; list-style: none;
+        details:hover { border-color: var(--ocre-d); }
+        details[open] {
+            border-color: var(--ocre-d);
+            box-shadow: 0 5px 16px rgba(43, 26, 10, .09);
         }
-        details summary::-webkit-details-marker { display: none; }
-        details summary:hover, details[open] summary { background-color: var(--rojo); color: #fff; }
+        details > summary {
+            display: flex; align-items: center; justify-content: space-between; gap: 10px;
+            padding: 14px 18px; font-size: 1.24rem; color: var(--marron);
+            font-family: var(--font-display); font-weight: normal; cursor: pointer;
+            background: #fff; border-bottom: 1px solid transparent;
+            letter-spacing: .02em; list-style: none; transition: background-color .15s ease, color .15s ease;
+        }
+        details > summary::-webkit-details-marker { display: none; }
+        details > summary::after {
+            content: '▾'; font-family: var(--font-body); font-size: 16px;
+            color: #7c634d; margin-left: auto; flex-shrink: 0;
+            transition: transform .18s ease, color .15s ease;
+        }
+        details > summary:hover {
+            background-color: var(--crema); color: var(--rojo);
+        }
+        details[open] > summary {
+            background-color: var(--crema); color: var(--rojo);
+            border-bottom: 2px solid rgba(204, 20, 20, .14);
+        }
+        details[open] > summary::after {
+            transform: rotate(180deg); color: var(--rojo);
+        }
+        .summary-title-wrap {
+            display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px;
+        }
+        .summary-count-pill {
+            display: inline-block; padding: 2px 9px; border-radius: 999px;
+            font-family: var(--font-body); font-size: 11.5px; font-weight: 700;
+            background: var(--crema); color: #6b5340; border: 1px solid var(--ocre);
+            letter-spacing: 0; text-transform: none;
+        }
+        details[open] > summary .summary-count-pill {
+            background: #fff; color: var(--rojo); border-color: rgba(204, 20, 20, .25);
+        }
 
-        .editor-form { padding: 20px; display: flex; flex-direction: column; gap: 10px; }
+        .editor-form { padding: 18px 20px; display: flex; flex-direction: column; gap: 10px; background: #fff; }
+        .editor-form h3, .hours-table-container h3 {
+            font-family: var(--font-display); font-weight: normal; font-size: 1.25rem;
+            color: var(--rojo); letter-spacing: .02em; margin: 6px 0 6px;
+            padding-bottom: 6px; border-bottom: 1.5px solid rgba(204, 20, 20, .14);
+        }
         .editor-form input:not([type="url"]):not([type="file"]):not([type="checkbox"]),
         .editor-form select,
         .modal-form input:not([type="url"]):not([type="file"]):not([type="checkbox"]),
         .modal-form select {
-            width: 100%; max-width: 340px; padding: 10px 14px; margin: 6px 0;
-            border: 2px solid var(--ocre-d); border-radius: 6px; font-size: 15px;
-            font-family: var(--font-body); color: var(--marron); background: #fff;
+            width: 100%; max-width: 360px; padding: 9px 12px; margin: 4px 0;
+            border: 1.5px solid var(--ocre-d); border-radius: 6px; font-size: 14px;
+            font-family: var(--font-body); color: var(--marron); background: var(--blanco);
         }
         .editor-form textarea, .editor-form input[type="url"],
         .modal-form textarea, .modal-form input[type="url"] {
-            width: 100%; max-width: 560px; padding: 10px 14px; margin: 6px 0;
-            border: 2px solid var(--ocre-d); border-radius: 6px; font-size: 15px;
-            font-family: var(--font-body); color: var(--marron); background: #fff;
+            width: 100%; max-width: 580px; padding: 9px 12px; margin: 4px 0;
+            border: 1.5px solid var(--ocre-d); border-radius: 6px; font-size: 14px;
+            font-family: var(--font-body); color: var(--marron); background: var(--blanco);
         }
         .editor-form input:focus, .editor-form select:focus, .editor-form textarea:focus,
         .modal-form input:focus, .modal-form select:focus, .modal-form textarea:focus {
-            border-color: var(--azul-elec); outline: none; box-shadow: 0 0 0 3px rgba(26, 95, 191, 0.18);
+            border-color: var(--azul-elec); background: #fff; outline: none; box-shadow: 0 0 0 3px rgba(26, 95, 191, 0.16);
         }
         .editor-form label, .modal-form label {
-            font-size: 0.95rem; color: var(--marron); font-weight: 700; margin: 6px 0 2px; display: inline-block;
+            font-size: 13px; color: var(--marron); font-weight: 700; margin: 4px 0 2px; display: inline-block;
         }
-        .editor-form p.note, .modal-form p.note { font-size: 0.88rem; color: #6b5a45; margin: 4px 0; line-height: 1.4; }
+        .editor-form p.note, .modal-form p.note { font-size: 13px; color: #6b5340; margin: 2px 0 6px; line-height: 1.48; }
 
-        .toggle-group { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; margin: 10px 0; }
+        .toggle-group { display: flex; gap: 18px; align-items: flex-start; flex-wrap: wrap; margin: 8px 0; }
         .toggle-inputs { display: flex; flex-direction: column; gap: 6px; }
-        .days-selector, .toggle-selector { display: flex; gap: 10px; flex-wrap: wrap; }
+        .days-selector, .toggle-selector { display: flex; gap: 8px; flex-wrap: wrap; }
         .day-toggle, .option-toggle {
-            width: 40px; height: 40px; border-radius: 50%;
+            width: 38px; height: 38px; border-radius: 50%;
             background-color: var(--crema); color: var(--marron);
             display: flex; align-items: center; justify-content: center;
-            font-size: 15px; font-weight: 700; cursor: pointer; user-select: none;
-            transition: all 0.18s ease; border: 2px solid var(--ocre-d);
+            font-size: 14px; font-weight: 700; cursor: pointer; user-select: none;
+            transition: all 0.16s ease; border: 1.5px solid var(--ocre-d);
         }
         .day-toggle.active, .option-toggle.active { background-color: var(--rojo); color: #fff; border-color: var(--rojo-d); }
         .day-toggle:hover, .option-toggle:hover { background-color: var(--rojo-f); color: #fff; border-color: var(--rojo-d); }
 
         .editor-form button, .modal-form button {
             background: var(--rojo); color: #fff; border: 2px solid var(--rojo-d);
-            padding: 10px 22px; border-radius: 6px; cursor: pointer;
-            font-size: 15px; font-weight: 700; font-family: var(--font-body);
-            align-self: flex-start; box-shadow: 3px 3px 0 var(--rojo-d); transition: all 0.15s ease;
+            padding: 9px 18px; border-radius: 6px; cursor: pointer;
+            font-size: 14px; font-weight: 700; font-family: var(--font-body);
+            align-self: flex-start; box-shadow: 2px 2px 0 rgba(0, 0, 0, .18); transition: all 0.15s ease;
         }
         .editor-form button:hover, .modal-form button:hover {
-            background: var(--rojo-f); transform: translate(-1px, -1px); box-shadow: 4px 4px 0 var(--rojo-d);
+            background: var(--rojo-d); transform: translate(-1px, -1px); box-shadow: 3px 3px 0 rgba(0, 0, 0, .22);
         }
 
         .item-grid {
-            display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
-            gap: 16px; padding: 20px;
+            display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+            gap: 14px; padding: 18px 20px; background: var(--blanco);
         }
         .item-card {
-            background: #fff; border: 2px solid var(--azul-elec); border-radius: var(--radius);
-            overflow: hidden; box-shadow: 3px 3px 0 var(--azul-barra);
-            transition: transform 0.15s ease, box-shadow 0.15s ease;
+            background: #fff; border: 1.5px solid var(--ocre); border-radius: 10px;
+            overflow: hidden; box-shadow: 0 3px 10px rgba(43, 26, 10, .06);
+            transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
             cursor: pointer; position: relative; display: flex; flex-direction: column;
         }
         .item-card:focus-visible {
-            outline: 3px solid var(--rojo); outline-offset: 3px;
+            outline: 3px solid var(--amarillo); outline-offset: 2px;
         }
         .item-card .item-card-edit-hint {
-            display: block; margin: auto 8px 9px; padding: 6px 8px;
-            border-radius: 5px; background: #eef4ff; color: var(--azul-elec);
-            font-size: .76rem; font-weight: 700; text-align: center;
+            display: block; margin: auto 9px 9px; padding: 6px 8px;
+            border-radius: 6px; background: var(--crema); color: var(--marron);
+            border: 1px solid var(--ocre); font-size: .75rem; font-weight: 700; text-align: center;
+            transition: background-color .15s ease, color .15s ease;
+        }
+        .item-card:hover .item-card-edit-hint {
+            background: var(--rojo); color: #fff; border-color: var(--rojo-d);
         }
         .modal { padding: max(10px, env(safe-area-inset-top)) 10px max(10px, env(safe-area-inset-bottom)); }
         .modal-content {
@@ -1752,16 +1824,17 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
         .modal-close {
             position: sticky; top: 0; z-index: 5; float: right;
             display: flex; align-items: center; justify-content: center;
-            width: 40px; height: 40px; margin: -12px -12px 4px 8px;
-            background: var(--blanco); border-radius: 50%; box-shadow: 0 1px 5px rgba(0,0,0,.18);
+            width: 38px; height: 38px; margin: -10px -10px 4px 8px;
+            background: var(--crema); border: 1.5px solid var(--ocre-d); border-radius: 50%;
+            box-shadow: 0 2px 6px rgba(0,0,0,.12);
         }
         .modal-form { clear: both; }
         .modal-form input, .modal-form select, .modal-form textarea,
         .modal-form button { touch-action: manipulation; }
         @media (max-width: 640px) {
             .item-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 12px; }
-            .item-card img { height: 112px; }
-            .item-card h3 { font-size: .96rem; line-height: 1.2; overflow-wrap: anywhere; }
+            .item-card img { height: 108px; }
+            .item-card h3 { font-size: .95rem; line-height: 1.2; overflow-wrap: anywhere; }
             .modal { align-items: flex-start; }
             .modal-content {
                 width: 100%; max-width: none; max-height: calc(100dvh - 20px);
@@ -1783,11 +1856,11 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
             .modal-form > form > div[style*="display:flex"] button { flex: 1 1 100%; }
         }
         .item-card.is-hidden-item { opacity: 0.55; }
-        .item-card:hover { transform: translate(-2px, -2px); box-shadow: 5px 5px 0 var(--azul-barra); }
-        .item-card img { width: 100%; height: 105px; object-fit: cover; }
-        .item-card h3 { font-size: 1rem; color: var(--marron); margin: 8px 8px 4px; font-family: var(--font-display); font-weight: normal; text-align: center; }
-        .item-card-badges { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; padding: 0 6px 8px; }
-        .mini-badge { font-size: 0.68rem; font-weight: 700; padding: 2px 6px; border-radius: 99px; }
+        .item-card:hover { transform: translateY(-2px); border-color: var(--rojo); box-shadow: 0 6px 16px rgba(204, 20, 20, .14); }
+        .item-card img { width: 100%; height: 108px; object-fit: cover; background: #efe6d6; }
+        .item-card h3 { font-size: 1rem; color: var(--marron); margin: 9px 9px 4px; font-family: var(--font-display); font-weight: normal; text-align: center; }
+        .item-card-badges { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; padding: 0 8px 8px; }
+        .mini-badge { font-size: 0.68rem; font-weight: 700; padding: 2px 7px; border-radius: 99px; }
         .mini-badge.dest { background: #fee2e2; color: #b91c1c; }
         .mini-badge.sec  { background: #ede9fe; color: #6d28d9; }
         .mini-badge.veg  { background: #dcfce7; color: #15803d; }
@@ -1796,51 +1869,64 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
 
         .modal {
             display: none; position: fixed; inset: 0;
-            background: rgba(43, 26, 10, 0.65); z-index: 1000;
+            background: rgba(20, 12, 6, 0.72); z-index: 1000;
             justify-content: center; align-items: center; overflow-y: auto;
         }
         .modal-content {
-            background: var(--blanco); border: 3px solid var(--azul-elec);
-            border-radius: var(--radius); padding: 24px; max-width: 640px; width: 92%;
-            position: relative; box-shadow: 6px 6px 0 var(--azul-elec);
+            background: var(--blanco); border: 2px solid var(--ocre-d);
+            border-radius: 12px; padding: 24px; max-width: 640px; width: 92%;
+            position: relative; box-shadow: 0 14px 36px rgba(20, 12, 6, .32);
             max-height: 86vh; overflow-y: auto;
         }
         .modal-close {
-            position: absolute; top: 10px; right: 14px; font-size: 1.7rem;
+            position: absolute; top: 10px; right: 14px; font-size: 1.5rem;
             cursor: pointer; color: var(--marron); line-height: 1;
         }
-        .modal-close:hover { color: var(--rojo); }
+        .modal-close:hover { color: var(--rojo); background: #fee2e2; border-color: #fca5a5; }
         .modal-content img.current-item-img {
             max-width: 100%; max-height: 180px; object-fit: contain;
             border-radius: 8px; margin-bottom: 12px; display: block;
+            border: 1.5px solid var(--ocre);
         }
 
-        .category-list { display: grid; grid-template-columns: 1fr; gap: 16px; padding: 20px; }
+        .category-list { display: grid; grid-template-columns: 1fr; gap: 14px; padding: 18px 20px; background: #fff; }
         .error {
-            color: #fff; background: var(--rojo); border: 2px solid var(--rojo-d);
-            border-radius: 6px; font-size: 0.96rem; margin: 10px 0; padding: 10px 14px;
-            text-align: center; font-weight: 600;
+            color: #991b1b; background: #fee2e2; border: 1.5px solid #fca5a5;
+            border-radius: 8px; font-size: 0.94rem; margin: 10px 0 14px; padding: 11px 14px;
+            text-align: left; font-weight: 600;
         }
         .success {
-            color: #fff; background: var(--verde-wa-d); border: 2px solid #0e6e5f;
-            border-radius: 6px; font-size: 0.96rem; margin: 10px 0; padding: 10px 14px;
-            text-align: center; font-weight: 600;
+            color: #166534; background: #dcfce7; border: 1.5px solid #86efac;
+            border-radius: 8px; font-size: 0.94rem; margin: 10px 0 14px; padding: 11px 14px;
+            text-align: left; font-weight: 600;
         }
 
-        .hours-table-container { overflow-x: auto; padding: 0 20px 20px; }
+        .hours-table-container { overflow-x: auto; padding: 0 20px 20px; background: #fff; }
         .hours-table {
-            width: 100%; border-collapse: collapse; margin: 12px 0;
-            background: #fff; border: 2px solid var(--azul-elec); border-radius: var(--radius); overflow: hidden;
+            width: 100%; border-collapse: collapse; margin: 10px 0 4px;
+            background: #fff; border: 1.5px solid var(--ocre); border-radius: 8px; overflow: hidden;
         }
         .hours-table th, .hours-table td {
-            border: 1px solid var(--ocre-d); padding: 8px; text-align: left; font-size: 13px; vertical-align: middle;
+            border-bottom: 1px solid var(--ocre); border-right: 1px solid rgba(184, 149, 90, .35);
+            padding: 9px 10px; text-align: left; font-size: 13px; vertical-align: middle;
         }
-        .hours-table th { background-color: var(--azul-elec); color: #fff; font-family: var(--font-display); font-weight: normal; letter-spacing: .03em; }
+        .hours-table th:last-child, .hours-table td:last-child { border-right: none; }
+        .hours-table tr:last-child td { border-bottom: none; }
+        .hours-table th {
+            background-color: var(--crema); color: var(--marron);
+            font-family: var(--font-body); font-weight: 700; font-size: 12.5px;
+            text-transform: uppercase; letter-spacing: .04em;
+        }
         .hours-table td form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
         .hours-table select, .hours-table input[type="time"] {
-            padding: 6px 8px; border-radius: 5px; border: 1px solid var(--ocre-d); font-size: 13px; max-width: 125px;
+            padding: 6px 8px; border-radius: 5px; border: 1.5px solid var(--ocre-d);
+            background: var(--blanco); font-size: 13px; max-width: 125px;
         }
-        .hours-table button { padding: 6px 10px; font-size: 12px; }
+        .hours-table button {
+            padding: 6px 10px; font-size: 12px; border-radius: 5px; border: 1.5px solid var(--ocre-d);
+            background: var(--crema); color: var(--marron); font-weight: 700; cursor: pointer;
+        }
+        .hours-table button:hover { background: var(--rojo); color: #fff; border-color: var(--rojo-d); }
         .midnight-badge {
             display: inline-block; background: #dbeafe; color: #1e40af;
             border: 1px solid #93c5fd; border-radius: 99px; font-size: 0.72rem;
@@ -1848,47 +1934,47 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
         }
 
         .weekly-special-text {
-            width: 100%; max-width: 420px; padding: 10px 14px; margin: 4px 0 8px;
-            border: 2px solid var(--ocre-d); border-radius: 6px; font-size: 15px; background: #fff;
+            width: 100%; max-width: 420px; padding: 9px 12px; margin: 4px 0 8px;
+            border: 1.5px solid var(--ocre-d); border-radius: 6px; font-size: 14px; background: var(--blanco);
         }
         .btn-add-schedule {
             background: var(--crema) !important; color: var(--azul-elec) !important;
             border: 1.5px dashed var(--azul-elec) !important; box-shadow: none !important;
-            padding: 7px 16px !important; font-size: 0.88rem !important; margin-top: 4px;
+            padding: 7px 14px !important; font-size: 0.86rem !important; margin-top: 4px;
         }
         .btn-add-schedule:hover { background: var(--azul-elec) !important; color: #fff !important; border-style: solid !important; }
 
         .deploy-box {
-            padding: 18px 20px; background: #eef6ff;
+            padding: 18px 20px; background: #f8fbff;
         }
-        .deploy-box.has-changes { background: #fff8eb; }
+        .deploy-box.has-changes { background: #fffbf2; }
         .deploy-summary-badge {
-            display: inline-block; margin-left: 10px; padding: 2px 10px;
-            border-radius: 99px; font-family: var(--font-body); font-size: 0.78rem;
+            display: inline-block; margin-left: 6px; padding: 2px 9px;
+            border-radius: 99px; font-family: var(--font-body); font-size: 0.74rem;
             font-weight: 700; text-transform: none; letter-spacing: 0; vertical-align: middle;
-            background: #fef3c7; color: #92400e; border: 1.5px solid #f59e0b;
+            background: #fef3c7; color: #92400e; border: 1px solid #f59e0b;
         }
         .deploy-summary-badge.ok {
             background: #dcfce7; color: #166534; border-color: #86efac;
         }
-        .deploy-meta { font-size: 0.85rem; color: #475569; margin-bottom: 10px; line-height: 1.45; }
+        .deploy-meta { font-size: 0.86rem; color: #475569; margin-bottom: 10px; line-height: 1.5; }
         .deploy-pill-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
         .deploy-pill {
-            font-size: 0.78rem; font-weight: 700; padding: 3px 9px; border-radius: 99px;
+            font-size: 0.76rem; font-weight: 700; padding: 3px 9px; border-radius: 99px;
             background: #fff; border: 1px solid #cbd5e1; color: #1e293b; font-family: monospace;
         }
         .deploy-pill.nuevo { background: #dcfce7; border-color: #86efac; color: #166534; }
         .deploy-pill.obs { background: #fee2e2; border-color: #fca5a5; color: #991b1b; }
         .btn-deploy-now {
             background: #16a34a !important; color: #fff !important; border: 2px solid #15803d !important;
-            box-shadow: 3px 3px 0 #166534 !important; padding: 11px 22px !important;
-            font-size: 1rem !important; font-weight: 700 !important; border-radius: 8px !important; cursor: pointer;
+            box-shadow: 2px 2px 0 rgba(0, 0, 0, .18) !important; padding: 10px 20px !important;
+            font-size: 0.96rem !important; font-weight: 700 !important; border-radius: 6px !important; cursor: pointer;
         }
         .btn-deploy-now:hover { background: #15803d !important; transform: translate(-1px,-1px); }
 
         .bulk-cat-header {
-            font-weight: 700; margin: 14px 0 4px; font-size: 0.98rem; color: var(--marron);
-            border-bottom: 1.5px solid #d6cbb8; padding-bottom: 6px;
+            font-weight: 700; margin: 14px 0 6px; font-size: 0.96rem; color: var(--marron);
+            border-bottom: 1.5px solid var(--ocre); padding-bottom: 6px;
             display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
         }
         .bulk-cat-title {
@@ -1896,7 +1982,7 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
             transition: background 0.15s ease; user-select: none;
         }
         .bulk-cat-title:hover {
-            background: #e0ecff; color: var(--azul-elec);
+            background: var(--crema); color: var(--azul-elec);
         }
         .cat-inline-edit-input {
             padding: 4px 8px !important; margin: 0 !important; width: 220px !important;
@@ -1904,26 +1990,26 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
             border: 2px solid var(--azul-elec) !important; border-radius: 5px !important;
         }
         .bulk-cat-del-btn {
-            background: #fff !important; color: #cc0000 !important;
+            background: #fff !important; color: #991b1b !important;
             border: 1.5px solid #fca5a5 !important; border-radius: 20px !important;
-            padding: 2px 10px !important; font-size: 0.82rem !important; font-weight: 700 !important;
+            padding: 2px 10px !important; font-size: 0.8rem !important; font-weight: 700 !important;
             cursor: pointer !important; box-shadow: none !important; line-height: 1.3 !important;
         }
         .bulk-cat-del-btn:hover {
-            background: #cc0000 !important; color: #fff !important; border-color: #991b1b !important;
+            background: #dc2626 !important; color: #fff !important; border-color: #991b1b !important;
         }
         .empty-cat-note {
             font-size: 0.84rem; color: #7c6f5b; font-style: italic;
-            padding: 8px 12px; background: #faf6ee; border: 1px dashed #d6cbb8;
+            padding: 8px 12px; background: var(--crema); border: 1px dashed var(--ocre-d);
             border-radius: 6px; margin-bottom: 8px;
         }
         .sub-divider {
-            border: none; border-top: 2px dashed var(--ocre-d); margin: 18px 0 12px;
+            border: none; border-top: 1.5px dashed var(--ocre); margin: 16px 0 12px;
         }
 
         .status-badge {
             display: inline-block; padding: 3px 10px; border-radius: 99px;
-            font-size: 0.76rem; font-weight: 700; text-transform: uppercase;
+            font-size: 0.74rem; font-weight: 700; text-transform: uppercase;
         }
         .status-badge.approved { background: #dcfce7; color: #166534; border: 1px solid #86efac; }
         .status-badge.pending  { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
@@ -1967,10 +2053,14 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
         }
 
         @media (max-width: 768px) {
-            .section { padding: 90px 12px 24px; }
-            .editor-container { padding: 18px 14px; }
-            .nav-menu a { font-size: 15px; padding: 5px 10px; }
+            .section { padding: 82px 12px 28px; }
+            .editor-container { padding: 18px 14px 24px; }
+            .nav-menu { top: 10px; padding: 4px 6px; }
+            .nav-menu a { font-size: 13.5px; padding: 5px 7px; }
             .editor-tab { font-size: 17px; padding: 9px 14px; flex: 1 1 auto; justify-content: center; }
+            details > summary { padding: 13px 14px; font-size: 1.12rem; }
+            .editor-form { padding: 14px; }
+            .hours-table-container { padding: 0 14px 14px; }
             .editor-form input, .editor-form select, .editor-form textarea,
             .modal-form input, .modal-form select, .modal-form textarea { max-width: 100% !important; }
         }
@@ -1979,9 +2069,9 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
 <body>
     <nav class="nav-menu">
         <ul>
-            <li><a href="index.php#home" target="_blank">Ver Home</a></li>
-            <li><a href="carta/" target="_blank">Ver Carta</a></li>
-            <li><a href="tienda/" target="_blank">Ver Tienda</a></li>
+            <li><a href="index.php#home" target="_blank">Home</a></li>
+            <li><a href="carta/" target="_blank">Carta</a></li>
+            <li><a href="tienda/" target="_blank">Tienda</a></li>
             <li><a href="panel.php">Estadísticas</a></li>
             <li><a href="logout.php">Logout</a></li>
         </ul>
@@ -2004,11 +2094,22 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
             <?php if ($active_editor_tab === 'home'): ?>
                 <?php include __DIR__ . '/_editor_home_tab.php'; ?>
             <?php else: ?>
-            <h2>Editor de Menú</h2>
+            <div class="editor-tab-header">
+                <div>
+                    <h2>Carta y Ajustes</h2>
+                    <p class="editor-tab-sub">Administrá horarios, categorías, precios, productos, envíos y cobros de <strong>carta.arrabbiata.com.ar</strong> y <strong>tienda.arrabbiata.com.ar</strong>.</p>
+                </div>
+                <div class="editor-quick-links">
+                    <a class="editor-quick-link" href="carta/" target="_blank" rel="noopener">🍕 Ver Carta ↗</a>
+                    <a class="editor-quick-link" href="tienda/" target="_blank" rel="noopener">🛍️ Ver Tienda ↗</a>
+                </div>
+            </div>
+
+            <div class="editor-group-label">Gestión de la carta</div>
 
             <!-- 1. Horarios de Atención (un solo paso con cruce de medianoche) -->
             <details>
-                <summary>Administrar Horarios de Atención</summary>
+                <summary><span class="summary-title-wrap">🕒 Horarios de atención <span class="summary-count-pill"><?php echo count($business_hours); ?> franja(s)</span></span></summary>
                 <div class="editor-form">
                     <h3>Agregar Nuevo Horario</h3>
                     <p class="note">
@@ -2083,7 +2184,7 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
 
             <!-- 2. Categorías y Actualización Masiva (Unificado) -->
             <details>
-                <summary>Categorías y Actualización Masiva</summary>
+                <summary><span class="summary-title-wrap">📂 Categorías y actualización masiva <span class="summary-count-pill"><?php echo count($categories); ?> categorías</span></span></summary>
                 <div class="editor-form">
                     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
                         <h3 style="margin:0;">Categorías, orden, visibilidad y precios</h3>
@@ -2206,7 +2307,7 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
 
             <!-- 3. Agregar Nuevo Producto -->
             <details>
-                <summary>Agregar Nuevo Producto</summary>
+                <summary><span class="summary-title-wrap">➕ Agregar nuevo producto</span></summary>
                 <div class="editor-form">
                     <form method="POST" enctype="multipart/form-data" onsubmit="return validateItemForm(this)">
                         <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
@@ -2295,7 +2396,7 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
 
             <!-- 4. Productos Existentes (acceso directo a edición individual; el orden se gestiona por categoría arriba) -->
             <details>
-                <summary>Editar productos existentes</summary>
+                <summary><span class="summary-title-wrap">✏️ Editar productos existentes <span class="summary-count-pill"><?php echo count($menu_items); ?> productos</span></span></summary>
                 <p class="note" style="padding:14px 20px 0;">Seleccioná un producto para abrir su ficha. El orden se administra exclusivamente en «Categorías y Actualización Masiva».</p>
                 <div class="item-grid" id="item-grid">
                     <?php foreach ($menu_items_by_category as $category_id => $items): ?>
@@ -2321,9 +2422,11 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                 </div>
             </details>
 
+            <div class="editor-group-label">Tienda, envíos y sitio</div>
+
             <!-- 5. Datos de Transferencia y Tienda Online (Unificado) -->
             <details>
-                <summary>Datos de Transferencia y Tienda Online</summary>
+                <summary><span class="summary-title-wrap">💳 Transferencia y Tienda Online</span></summary>
                 <div class="editor-form">
                     <form method="POST">
                         <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
@@ -2451,7 +2554,7 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
 
             <!-- 6. Envíos por Distancia (Google Maps y Tabla de Cadetes) -->
             <details>
-                <summary>Envíos por Distancia (Google Maps y Tabla de Cadetes)</summary>
+                <summary><span class="summary-title-wrap">🛵 Envíos por distancia (Google Maps y cadetes)</span></summary>
                 <div class="editor-form">
                     <h3>Cálculo automático de envío por distancia</h3>
                     <p class="note">
@@ -2583,7 +2686,7 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
 
             <!-- 7. Pixel de Meta y Google Analytics / Tag Manager -->
             <details>
-                <summary>Pixel de Meta y Google Analytics</summary>
+                <summary><span class="summary-title-wrap">📊 Pixel de Meta y Google Analytics</span></summary>
                 <div class="editor-form">
                     <h3>Trackers activos en Home, Carta y Tienda</h3>
                     <p class="note">
@@ -2612,12 +2715,14 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
             ?>
             <details>
                 <summary>
-                    🚀 Publicar desde GitHub a Producción (Sin FTP)
-                    <?php if ($pendingCount > 0): ?>
-                        <span class="deploy-summary-badge"><?php echo $pendingCount; ?> cambio(s)</span>
-                    <?php else: ?>
-                        <span class="deploy-summary-badge ok">Al día</span>
-                    <?php endif; ?>
+                    <span class="summary-title-wrap">
+                        🚀 Publicar desde GitHub a Producción (Sin FTP)
+                        <?php if ($pendingCount > 0): ?>
+                            <span class="deploy-summary-badge"><?php echo $pendingCount; ?> cambio(s)</span>
+                        <?php else: ?>
+                            <span class="deploy-summary-badge ok">Al día</span>
+                        <?php endif; ?>
+                    </span>
                 </summary>
                 <div class="deploy-box <?php echo $hasWork ? 'has-changes' : ''; ?>">
                     <div class="deploy-meta">
