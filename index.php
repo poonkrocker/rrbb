@@ -4,6 +4,10 @@ require_once __DIR__ . '/db_connect.php';
 require_once __DIR__ . '/_carta_data.php';
 require_once __DIR__ . '/_seo_helpers.php';
 
+if (!defined('CARTA_URL')) {
+    define('CARTA_URL', 'https://carta.arrabbiata.com.ar/');
+}
+
 // ===========================================================
 // Construcción del Schema.org (JSON-LD) — DINÁMICO Y COMPLETO
 // ===========================================================
@@ -102,7 +106,7 @@ $track_endpoint   = 'carta/track.php';
                      class="floating-logo"
                      fetchpriority="high">
                 <h1 class="hero-tagline">LA MEJOR PIZZA DE ALBERDI</h1>
-                <a href="#carta" class="hero-cta">🍕 Ver la Carta y Pedir</a>
+                <a href="<?php echo htmlspecialchars(CARTA_URL, ENT_QUOTES, 'UTF-8'); ?>" class="hero-cta">🍕 Ver la Carta y Pedir</a>
             </div>
         </section>
 
@@ -132,12 +136,13 @@ $track_endpoint   = 'carta/track.php';
             </div>
         </section>
 
-        <!-- Menu Section (100% unificada con /carta) -->
+        <!-- Menu Section (carta completa vive en CARTA_URL) -->
         <section id="carta" class="section">
-            <?php
-            $carta_show_brand_header = false;
-            include __DIR__ . '/_carta_menu.php';
-            ?>
+            <div class="menu-container" style="text-align:center;">
+                <h2>Nuestra Carta</h2>
+                <p style="margin:12px auto 20px;max-width:520px;">Mirá todos nuestros platos, variantes y promos y armá tu pedido online.</p>
+                <a href="<?php echo htmlspecialchars(CARTA_URL, ENT_QUOTES, 'UTF-8'); ?>" class="hero-cta">Ver la carta completa y pedir</a>
+            </div>
         </section>
 
         <!-- Tienda Section -->
@@ -151,10 +156,6 @@ $track_endpoint   = 'carta/track.php';
             </div>
         </section>
         <?php endif; ?>
-
-        <!-- Modales compartidos de Carta y Variantes -->
-        <?php include __DIR__ . '/cart_modal.php'; ?>
-        <?php include __DIR__ . '/_variant_modal.php'; ?>
 
         <!-- Floating Store Cart -->
         <?php if (!empty($store_categories)): ?>
@@ -212,9 +213,16 @@ $track_endpoint   = 'carta/track.php';
     </footer>
 </div>
 
-<?php include __DIR__ . '/_carta_scripts.php'; ?>
 <script>
 document.addEventListener('DOMContentLoaded', function() {
+    function syncStickySubmenuOffset() {
+        const navMenu = document.querySelector('.nav-menu');
+        const topPx = navMenu ? Math.max(0, Math.ceil(navMenu.getBoundingClientRect().bottom + 6)) : 0;
+        document.documentElement.style.setProperty('--sticky-submenu-top', topPx + 'px');
+    }
+    syncStickySubmenuOffset();
+    window.addEventListener('resize', syncStickySubmenuOffset);
+
     // Rotación de galería en sección Nosotros
     const slides = document.querySelectorAll('.gallery-slide');
     if (slides.length > 0) {
