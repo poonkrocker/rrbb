@@ -186,5 +186,6 @@ $__hours_html = isset($carta_hours_html) && $carta_hours_html !== ''
 </div>
 
 <?php if (!empty($has_any_secret)): ?>
-    <img id="secret-image" class="secret-image" src="https://arrabbiata.com.ar/Uploads/csgif.gif" alt="Descubrir Carta Secreta de Arrabbiata" width="120" height="120" loading="lazy" decoding="async" onclick="toggleSecretMode(event)" style="cursor:pointer;">
+    <img id="secret-image" class="secret-image" src="https://arrabbiata.com.ar/Uploads/csgif.gif" alt="Descubrir Carta Secreta de Arrabbiata" loading="lazy" decoding="async" onclick="toggleSecretMode(event)" style="cursor:pointer;">
+    <div id="secretUnlockToast" class="secret-unlock-toast" role="status" aria-live="polite">🔓 ¡Desbloqueaste la Carta Secreta!</div>
 <?php endif; ?>

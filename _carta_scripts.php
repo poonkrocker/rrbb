@@ -252,6 +252,11 @@
                 showImageInterval = null;
             }
             if (secretImage) secretImage.style.display = 'none';
+            const unlockToast = document.getElementById('secretUnlockToast');
+            if (unlockToast) {
+                unlockToast.classList.add('show');
+                setTimeout(() => unlockToast.classList.remove('show'), 3200);
+            }
             const secretSec = document.querySelector('.secret-category') || document.querySelector('.secret-item');
             if (secretSec) secretSec.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
