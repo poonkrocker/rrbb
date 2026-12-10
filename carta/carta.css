@@ -808,7 +808,7 @@ body.secret-mode .pizza-item.secret-item { display: flex; }
   right: 10px;
   bottom: 0;
   width: 104px;
-  height: 104px;
+  height: 114px;
   overflow: hidden;
   z-index: 95;
   pointer-events: none;
@@ -835,32 +835,47 @@ body.secret-mode .secret-peek-dock {
   pointer-events: auto;
   transform: translateY(108%);
   filter: drop-shadow(0 -3px 10px rgba(43, 26, 10, .24));
-  transition: transform .48s cubic-bezier(.22, 1.25, .36, 1);
+  transition: transform .45s cubic-bezier(.22, 1.22, .36, 1);
   -webkit-tap-highlight-color: transparent;
 }
 
-/* Solapado abajo: siempre asoma la parte superior espiando */
+/* Solapado abajo: muy discreto en celular, apenas espiando */
 .secret-image.is-resting {
-  transform: translateY(52%);
+  transform: translateY(68%);
 }
 
-/* Asomado (peek automático, primer tap en móvil, o hover en PC): sigue saliendo desde abajo sin despegarse */
+/* Asomado automático (parcial, sin mostrar todo el círculo) */
 .secret-image.is-peeking {
-  transform: translateY(14%);
-  animation: secretBob 2.2s ease-in-out .5s infinite;
+  transform: translateY(18%);
+  animation: secretBob 2.2s ease-in-out .45s infinite;
+}
+
+/* Al hacer 1er tap en celular: sube para mostrarse completo */
+.secret-image.is-open-peek {
+  transform: translateY(0%);
+  animation: secretBobFull 2s ease-in-out .4s infinite;
 }
 
 @media (hover: hover) and (pointer: fine) {
+  .secret-image.is-resting {
+    transform: translateY(62%);
+  }
   .secret-image.is-resting:hover,
-  .secret-image.is-peeking:hover {
-    transform: translateY(12%);
+  .secret-image.is-peeking:hover,
+  .secret-image.is-open-peek:hover {
+    transform: translateY(0%);
     animation: none;
   }
 }
 
 @keyframes secretBob {
-  0%, 100% { transform: translateY(14%) rotate(0deg); }
-  50%      { transform: translateY(10%) rotate(-2.5deg); }
+  0%, 100% { transform: translateY(18%) rotate(0deg); }
+  50%      { transform: translateY(14%) rotate(-2.5deg); }
+}
+
+@keyframes secretBobFull {
+  0%, 100% { transform: translateY(0%) rotate(0deg); }
+  50%      { transform: translateY(-3%) rotate(-2deg); }
 }
 
 .secret-unlock-toast {
