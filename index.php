@@ -98,8 +98,9 @@ if (!empty($all_hours)) {
     }
 }
 
-$analytics_source = 'home';
-$track_endpoint   = 'carta/track.php';
+$analytics_source            = 'home';
+$track_endpoint              = 'carta/track.php';
+$analytics_defer_third_party = true;
 ?>
 <!DOCTYPE html>
 <html lang="es-AR">
@@ -137,8 +138,13 @@ $track_endpoint   = 'carta/track.php';
     <?php if ($hero_poster !== ''): ?>
     <link rel="preload" href="<?php echo htmlspecialchars($hero_poster, ENT_QUOTES, 'UTF-8'); ?>" as="image" fetchpriority="high">
     <?php endif; ?>
-    <link rel="stylesheet" href="arrabbiata.css?v=<?php echo (int)(@filemtime(__DIR__ . '/arrabbiata.css') ?: 2); ?>">
     <link rel="stylesheet" href="home.css?v=<?php echo (int)(@filemtime(__DIR__ . '/home.css') ?: 1); ?>">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600;700&display=swap" media="print" onload="this.media='all'">
+    <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600;700&display=swap"></noscript>
+    <?php if ($has_store_products): ?>
+    <link rel="stylesheet" href="arrabbiata.css?v=<?php echo (int)(@filemtime(__DIR__ . '/arrabbiata.css') ?: 2); ?>" media="print" onload="this.media='all'">
+    <noscript><link rel="stylesheet" href="arrabbiata.css?v=<?php echo (int)(@filemtime(__DIR__ . '/arrabbiata.css') ?: 2); ?>"></noscript>
+    <?php endif; ?>
     <link rel="icon" type="image/png" href="/favicon.png"/>
 
     <!-- Schema JSON-LD: Restaurant + referencia a Menu -->
@@ -150,7 +156,7 @@ $track_endpoint   = 'carta/track.php';
 <?php echo json_encode($website_schema, $json_flags); ?>
     </script>
 
-    <?php include __DIR__ . '/_store_styles.php'; ?>
+    <?php if ($has_store_products) { include __DIR__ . '/_store_styles.php'; } ?>
 </head>
 <body class="home-page<?php echo $home_show_sticky_bar ? ' home-has-sticky-bar' : ''; ?>">
 <?php renderAnalyticsBodyNoscript(); ?>
@@ -185,9 +191,7 @@ $track_endpoint   = 'carta/track.php';
                  decoding="async">
             <?php endif; ?>
             <?php if (!empty($hero_cfg['show_video']) && !empty($hero_cfg['video_url'])): ?>
-            <video class="video-background home-hero-video" autoplay muted loop playsinline preload="metadata" poster="<?php echo htmlspecialchars($hero_poster, ENT_QUOTES, 'UTF-8'); ?>" aria-hidden="true">
-                <source src="<?php echo htmlspecialchars((string)$hero_cfg['video_url'], ENT_QUOTES, 'UTF-8'); ?>" type="<?php echo $hero_vid_type; ?>">
-            </video>
+            <video class="video-background home-hero-video" muted loop playsinline preload="none" poster="<?php echo htmlspecialchars($hero_poster, ENT_QUOTES, 'UTF-8'); ?>" data-src="<?php echo htmlspecialchars((string)$hero_cfg['video_url'], ENT_QUOTES, 'UTF-8'); ?>" data-type="<?php echo $hero_vid_type; ?>" aria-hidden="true"></video>
             <?php endif; ?>
             <div class="home-hero-overlay" aria-hidden="true"></div>
             <div class="home-hero-inner">
@@ -436,6 +440,31 @@ document.addEventListener('DOMContentLoaded', function() {
         window.dataLayer = window.dataLayer || [];
         window.dataLayer.push({ event: 'cta_pedir', cta_location: loc });
     });
+
+    const heroVideo = document.querySelector('.home-hero-video[data-src]');
+    if (heroVideo && !prefersReduced) {
+        const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+        const saveData = conn && (conn.saveData || conn.effectiveType === 'slow-2g' || conn.effectiveType === '2g');
+        if (!saveData) {
+            const startHeroVideo = function() {
+                if (heroVideo.dataset.loaded) return;
+                heroVideo.dataset.loaded = '1';
+                const srcEl = document.createElement('source');
+                srcEl.src = heroVideo.getAttribute('data-src');
+                srcEl.type = heroVideo.getAttribute('data-type') || 'video/mp4';
+                heroVideo.appendChild(srcEl);
+                heroVideo.addEventListener('playing', function() {
+                    heroVideo.classList.add('is-playing');
+                }, { once: true });
+                heroVideo.load();
+                const p = heroVideo.play();
+                if (p && typeof p.catch === 'function') p.catch(function() {});
+            };
+            window.addEventListener('load', function() {
+                setTimeout(startHeroVideo, 1200);
+            }, { once: true });
+        }
+    }
 });
 </script>
 </body>

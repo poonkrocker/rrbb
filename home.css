@@ -1,8 +1,140 @@
 /* ============================================================
    ARRABBIATA — home.css (exclusivo del Home / index.php)
-   Cargado después de arrabbiata.css; no modifica reglas de /carta ni Tienda.
-   Todas las reglas usan clases .home-* para aislamiento total.
+   Autocontenido para primer pintado sin bloqueo de arrabbiata.css ni @import.
+   Todas las reglas propias usan clases .home-* para aislamiento total.
    ============================================================ */
+
+@font-face {
+  font-family: 'Alberdini';
+  src: url('rrbb.woff2') format('woff2'), url('rrbb.woff') format('woff');
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --ocre:         #D4B483;
+  --ocre-d:       #B8955A;
+  --azul-elec:    #1A5FBF;
+  --azul-barra:   #2F7BD6;
+  --azul-barra-d: #1A5FAA;
+  --rojo:         #CC1414;
+  --rojo-d:       #A50E0E;
+  --rojo-f:       #D73828;
+  --blanco:       #F8F6F2;
+  --crema:        #F0E6D0;
+  --marron:       #2b1a0a;
+  --amarillo:     #FDB740;
+  --verde-wa:     #25D366;
+  --verde-wa-d:   #128C7E;
+  --font-display: 'Alberdini', Georgia, serif;
+  --font-body:    'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
+}
+
+.home-page *, .home-page *::before, .home-page *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html { scroll-behavior: smooth; overflow-x: hidden; }
+body.home-page {
+  margin: 0;
+  padding: 0;
+  overflow-x: hidden;
+  background: var(--crema);
+  color: var(--marron);
+  font-family: var(--font-body);
+  -webkit-font-smoothing: antialiased;
+}
+.home-page a { color: inherit; }
+
+/* Base de navegación, grillas azules y footer (para no depender de arrabbiata.css en el render inicial) */
+.home-page .nav-menu {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10000;
+  background: var(--ocre);
+  border: 3px solid var(--azul-elec);
+  border-radius: 4px;
+  padding: 6px 14px;
+  box-shadow: 4px 4px 0 var(--azul-elec);
+  display: inline-block;
+}
+.home-page .nav-menu ul { list-style: none; display: flex; gap: 4px; }
+.home-page .nav-menu a {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: normal;
+  color: var(--marron);
+  text-decoration: none;
+  border-radius: 2px;
+  letter-spacing: .03em;
+  transition: background-color .18s ease, color .18s ease, transform .18s ease;
+}
+.home-page .nav-menu a:hover { background: var(--rojo); color: #fff; transform: translateY(-1px); }
+
+.home-page .home-nosotros {
+  background: var(--azul-elec);
+  color: #fff;
+  position: relative;
+  overflow: hidden;
+}
+.home-page .home-nosotros::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(255,255,255,.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,255,255,.06) 1px, transparent 1px);
+  background-size: 32px 32px;
+  pointer-events: none;
+}
+
+.home-page .home-ubicacion {
+  background: var(--azul-barra);
+  position: relative;
+  overflow: hidden;
+}
+.home-page .home-ubicacion::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(255,255,255,.07) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,255,255,.07) 1px, transparent 1px);
+  background-size: 36px 36px;
+  pointer-events: none;
+}
+.home-page .home-ubicacion > .home-wrap { position: relative; z-index: 1; }
+
+.home-page .home-footer {
+  background: var(--marron);
+  color: #fff;
+  padding: 20px 0 28px;
+  text-align: center;
+  font-family: var(--font-display);
+  font-size: .95rem;
+  border-top: 4px solid var(--rojo);
+}
+.home-page .footer-content {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 0 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+}
+.home-page .footer-content p { margin: 0; letter-spacing: .05em; }
+.home-page .footer-social-icons { display: flex; gap: 15px; }
+.home-page .footer-content a { display: inline-flex; align-items: center; color: #fff; transition: transform .2s ease; }
+.home-page .footer-content a:hover { transform: scale(1.12); }
+.home-page .footer-content img,
+.home-page .footer-social-icons img { width: 24px; height: 24px; display: block; filter: brightness(0) invert(1); }
 
 /* ===== FOCO ACCESIBLE Y ACCESIBILIDAD ===== */
 .home-page a:focus-visible,
@@ -233,8 +365,13 @@
   height: 100%;
   object-fit: cover;
   z-index: 1;
-  opacity: .72;
+  opacity: 0;
+  transition: opacity .5s ease;
   mix-blend-mode: normal;
+}
+
+.home-hero-video.is-playing {
+  opacity: .72;
 }
 
 .home-hero-overlay {
@@ -682,10 +819,6 @@
 }
 
 /* ===== UBICACIÓN (#ubicacion) ===== */
-.home-ubicacion {
-  background: var(--crema);
-}
-
 .home-ubicacion .home-section-title {
   color: #fff;
   text-shadow: 0 2px 6px rgba(0, 0, 0, .2);

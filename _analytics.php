@@ -49,12 +49,49 @@ $__ga4_id   = trim((string)($__rrbb_analytics_cfg['ga4_id'] ?? ''));
 $__a_source = $analytics_source ?? 'carta';
 $__t_url    = $track_endpoint ?? 'carta/track.php';
 $__skip_vw  = !empty($analytics_skip_auto_view);
+$__defer_3p = !empty($analytics_defer_third_party);
 $__is_staging_dir = (strpos((string)($_SERVER['REQUEST_URI'] ?? ''), '/github') === 0);
 ?>
 <?php if ($__is_staging_dir): ?>
     <meta name="robots" content="noindex, nofollow">
 <?php endif; ?>
     <script>window.dataLayer = window.dataLayer || [];</script>
+<?php if ($__defer_3p): ?>
+<?php if ($__pixel_id !== '' && preg_match('/^\d{8,24}$/', $__pixel_id)): ?>
+    <script>
+    !function(f,n){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];}(window);
+    fbq('init', <?php echo json_encode($__pixel_id); ?>);
+    fbq('track', 'PageView');
+    </script>
+    <noscript><img height="1" width="1" style="display:none"
+    src="https://www.facebook.com/tr?id=<?php echo htmlspecialchars($__pixel_id, ENT_QUOTES, 'UTF-8'); ?>&ev=PageView&noscript=1"
+    /></noscript>
+<?php endif; ?>
+<?php if ($__ga4_id !== '' && preg_match('/^G-[A-Z0-9]+$/i', $__ga4_id)): ?>
+    <script>function gtag(){dataLayer.push(arguments);} gtag('js', new Date()); gtag('config', <?php echo json_encode($__ga4_id); ?>);</script>
+<?php endif; ?>
+    <script>
+    (function(){
+        var loaded = false;
+        function load3p() {
+            if (loaded) return;
+            loaded = true;
+            ['pointerdown','keydown','scroll','touchstart'].forEach(function(ev){ window.removeEventListener(ev, load3p, { passive: true }); });
+<?php if ($__gtm_id !== '' && preg_match('/^GTM-[A-Z0-9]+$/i', $__gtm_id)): ?>
+            (function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src='https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);})(window,document,'script','dataLayer',<?php echo json_encode($__gtm_id); ?>);
+<?php endif; ?>
+<?php if ($__ga4_id !== '' && preg_match('/^G-[A-Z0-9]+$/i', $__ga4_id)): ?>
+            (function(d){var s=d.createElement('script');s.async=true;s.src='https://www.googletagmanager.com/gtag/js?id=' + <?php echo json_encode($__ga4_id); ?>;d.head.appendChild(s);})(document);
+<?php endif; ?>
+<?php if ($__pixel_id !== '' && preg_match('/^\d{8,24}$/', $__pixel_id)): ?>
+            (function(d){var s=d.createElement('script');s.async=true;s.src='https://connect.facebook.net/en_US/fbevents.js';d.head.appendChild(s);})(document);
+<?php endif; ?>
+        }
+        ['pointerdown','keydown','scroll','touchstart'].forEach(function(ev){ window.addEventListener(ev, load3p, { passive: true, once: true }); });
+        window.addEventListener('load', function(){ setTimeout(load3p, 2200); }, { once: true });
+    })();
+    </script>
+<?php else: ?>
 <?php if ($__gtm_id !== '' && preg_match('/^GTM-[A-Z0-9]+$/i', $__gtm_id)): ?>
     <!-- Google Tag Manager -->
     <script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
@@ -90,6 +127,7 @@ $__is_staging_dir = (strpos((string)($_SERVER['REQUEST_URI'] ?? ''), '/github') 
     <noscript><img height="1" width="1" style="display:none"
     src="https://www.facebook.com/tr?id=<?php echo htmlspecialchars($__pixel_id, ENT_QUOTES, 'UTF-8'); ?>&ev=PageView&noscript=1"
     /></noscript>
+<?php endif; ?>
 <?php endif; ?>
     <script>
     (function() {
