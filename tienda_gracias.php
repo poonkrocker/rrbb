@@ -113,6 +113,7 @@ $track_endpoint   = $__in_tienda_dir ? 'track.php' : 'carta/track.php';
     <link rel="icon" type="image/png" href="favicon.png"/>
 <?php require __DIR__ . '/_analytics.php'; ?>
     <link rel="stylesheet" href="arrabbiata.css?v=<?php echo (int)(@filemtime(__DIR__ . '/arrabbiata.css') ?: 2); ?>">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&display=swap" media="print" onload="this.media='all'">
     <style>
         .thanks-section {
             min-height: 100vh;

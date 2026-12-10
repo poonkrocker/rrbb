@@ -33,8 +33,9 @@ $breadcrumb_schema = [
 ];
 $json_flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT;
 
-$analytics_source = 'carta';
-$track_endpoint   = 'track.php';
+$analytics_source            = 'carta';
+$track_endpoint              = 'track.php';
+$analytics_defer_third_party = true;
 ?>
 <!DOCTYPE html>
 <html lang="es-AR">
@@ -61,8 +62,13 @@ $track_endpoint   = 'track.php';
     <meta name="twitter:description" content="Pizzas estilo napolitano con ingredientes locales en 27 de Abril 798, Córdoba. Pedí online.">
     <meta name="twitter:image" content="https://arrabbiata.com.ar/Uploads/Img005.webp">
 
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="preload" href="rrbb.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="https://arrabbiata.com.ar/Uploads/logoborde.png" as="image" fetchpriority="high">
     <link rel="stylesheet" href="arrabbiata.css?v=<?php echo (int)(@filemtime(__DIR__ . '/arrabbiata.css') ?: 2); ?>">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&display=swap" media="print" onload="this.media='all'">
+    <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&display=swap"></noscript>
     <script type="application/ld+json">
 <?php echo json_encode($local_schema, $json_flags); ?>
     </script>
@@ -87,9 +93,11 @@ $track_endpoint   = 'track.php';
         }
         .menu-header img.menu-logo {
             width: clamp(200px, 75vw, 340px);
+            aspect-ratio: 340 / 108;
             height: auto;
+            object-fit: contain;
             display: block;
-            margin: 0 auto 1%;
+            margin: 0 auto 4px;
         }
         .menu-header-info {
             display: flex;

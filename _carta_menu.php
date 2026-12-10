@@ -27,7 +27,7 @@ foreach ($categories as $__c) {
 <div class="menu-container">
     <?php if ($__show_header): ?>
         <header class="menu-header">
-            <a href="https://arrabbiata.com.ar/"><img class="menu-logo" src="https://arrabbiata.com.ar/Uploads/logoborde.png" alt="Pizzería Arrabbiata — Alberdi, Córdoba" fetchpriority="high"></a>
+            <a href="https://arrabbiata.com.ar/"><img class="menu-logo" src="https://arrabbiata.com.ar/Uploads/logoborde.png" alt="Pizzería Arrabbiata — Alberdi, Córdoba" width="340" height="108" fetchpriority="high" decoding="async"></a>
             <div class="menu-header-info">
                 <a href="https://maps.app.goo.gl/8QyHubKUr5CT2bC68" target="_blank" rel="noopener">27 de Abril 798</a>
                 <span class="sep">·</span>
@@ -66,6 +66,7 @@ foreach ($categories as $__c) {
         </ul>
     </nav>
 
+    <?php $__carta_card_idx = 0; ?>
     <?php foreach ($categories as $category): ?>
         <?php
         $cid        = (int)$category['id'];
@@ -79,6 +80,7 @@ foreach ($categories as $__c) {
                 <div class="pizza-list">
                     <?php foreach ($items as $item): ?>
                         <?php include __DIR__ . '/_item_card.php'; ?>
+                        <?php if (!$is_sec_cat && empty($item['is_secret_menu'])) { $__carta_card_idx++; } ?>
                     <?php endforeach; ?>
                 </div>
             </div>
@@ -87,5 +89,5 @@ foreach ($categories as $__c) {
 </div>
 
 <?php if (!empty($has_any_secret)): ?>
-    <img id="secret-image" class="secret-image" src="https://arrabbiata.com.ar/Uploads/csgif.gif" alt="Descubrir Carta Secreta de Arrabbiata" loading="lazy" decoding="async" onclick="toggleSecretMode(event)" style="cursor:pointer;">
+    <img id="secret-image" class="secret-image" src="https://arrabbiata.com.ar/Uploads/csgif.gif" alt="Descubrir Carta Secreta de Arrabbiata" width="120" height="120" loading="lazy" decoding="async" onclick="toggleSecretMode(event)" style="cursor:pointer;">
 <?php endif; ?>

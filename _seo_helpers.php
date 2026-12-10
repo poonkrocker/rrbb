@@ -54,6 +54,7 @@ if (!function_exists('rrbbBuildImageSrcset')) {
             $candidates = [];
             if ($docRoot !== '') {
                 $candidates[] = $docRoot . $relThumb;
+                $candidates[] = dirname($docRoot) . $relThumb;
             }
             $candidates[] = __DIR__ . $relThumb;
             $candidates[] = dirname(__DIR__) . $relThumb;
@@ -62,7 +63,7 @@ if (!function_exists('rrbbBuildImageSrcset')) {
                 if (@is_file($diskPath)) {
                     $absThumb = $m[1] . $relThumb;
                     $srcset   = $absThumb . ' 400w, ' . $abs . ' 800w';
-                    $sizes    = '(max-width: 480px) 46vw, (max-width: 768px) 220px, 280px';
+                    $sizes    = '(max-width: 600px) 170px, (max-width: 900px) 220px, 260px';
                     break;
                 }
             }

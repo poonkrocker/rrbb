@@ -64,15 +64,16 @@ $itemAnchor = 'plato-' . rrbbSlugify((string)($item['name'] ?? ''), 'item') . '-
         <?php if ($badge_text !== ''): ?>
             <span class="weekly-special-label"><?php echo htmlspecialchars($badge_text, ENT_QUOTES, 'UTF-8'); ?></span>
         <?php endif; ?>
+        <?php $__is_eager = (isset($__carta_card_idx) && $__carta_card_idx < 2 && empty($item['is_secret_menu'])); ?>
         <img src="<?php echo htmlspecialchars($imgUrl, ENT_QUOTES, 'UTF-8'); ?>"
              <?php if ($__img_meta['srcset'] !== ''): ?>
              srcset="<?php echo htmlspecialchars($__img_meta['srcset'], ENT_QUOTES, 'UTF-8'); ?>"
              sizes="<?php echo htmlspecialchars($__img_meta['sizes'], ENT_QUOTES, 'UTF-8'); ?>"
              <?php endif; ?>
              alt="<?php echo htmlspecialchars($imgAlt, ENT_QUOTES, 'UTF-8'); ?>"
-             width="800"
-             height="800"
-             loading="lazy"
+             width="400"
+             height="400"
+             loading="<?php echo $__is_eager ? 'eager' : 'lazy'; ?>"
              decoding="async">
     </div>
 

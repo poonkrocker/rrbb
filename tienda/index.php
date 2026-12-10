@@ -54,7 +54,7 @@ $track_endpoint   = 'track.php';
     <meta name="description" content="Tienda oficial de Pizzería Arrabbiata en Córdoba. Comprá merch oficial, productos seleccionados y regalos con Mercado Pago, retiro en Alberdi (27 de Abril 798) o envío a domicilio.">
     <link rel="canonical" href="https://tienda.arrabbiata.com.ar/">
     <link rel="icon" type="image/png" href="favicon.png"/>
-<?php require dirname(__DIR__) . '/_analytics.php'; ?>
+<?php $analytics_defer_third_party = true; require dirname(__DIR__) . '/_analytics.php'; ?>
     <!-- Open Graph -->
     <meta property="og:type" content="website">
     <meta property="og:locale" content="es_AR">
@@ -70,8 +70,12 @@ $track_endpoint   = 'track.php';
     <meta name="twitter:description" content="Merch y productos oficiales de Pizzería Arrabbiata con retiro en local o envío a domicilio.">
     <meta name="twitter:image" content="https://arrabbiata.com.ar/Uploads/Img005.webp">
 
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="preload" href="rrbb.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="arrabbiata.css?v=<?php echo (int)(@filemtime(__DIR__ . '/arrabbiata.css') ?: 2); ?>">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&display=swap" media="print" onload="this.media='all'">
+    <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&display=swap"></noscript>
     <script type="application/ld+json">
 <?php echo json_encode($store_schema, $json_flags); ?>
     </script>
