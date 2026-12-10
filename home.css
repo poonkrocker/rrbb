@@ -371,8 +371,8 @@
 .home-cards-track {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: clamp(190px, 56%, 228px);
-  gap: 12px;
+  grid-auto-columns: clamp(174px, 50%, 206px);
+  gap: 11px;
   overflow-x: auto;
   scroll-snap-type: x mandatory;
   scroll-padding-inline: 2px;
@@ -435,14 +435,14 @@
   display: flex;
   flex-direction: column;
   flex: 1;
-  padding: 10px 12px 12px;
-  gap: 5px;
+  padding: 9px 11px 10px;
+  gap: 4px;
 }
 
 .home-card-title {
   font-family: var(--font-display);
   font-weight: normal;
-  font-size: 1.08rem;
+  font-size: 1.03rem;
   line-height: 1.18;
   color: var(--marron);
   margin: 0;
@@ -450,8 +450,8 @@
 
 .home-card-desc {
   font-family: var(--font-body);
-  font-size: .83rem;
-  line-height: 1.38;
+  font-size: .81rem;
+  line-height: 1.36;
   color: #5b4331;
   margin: 0;
   display: -webkit-box;
@@ -462,7 +462,7 @@
 
 .home-card-foot {
   margin-top: auto;
-  padding-top: 7px;
+  padding-top: 6px;
   border-top: 1px dashed rgba(204, 20, 20, .16);
   display: flex;
   align-items: center;
@@ -473,7 +473,7 @@
 
 .home-card-price {
   font-family: var(--font-display);
-  font-size: 1.16rem;
+  font-size: 1.12rem;
   color: var(--rojo);
   line-height: 1;
 }
@@ -925,6 +925,13 @@
 @media (min-width: 1024px) {
   .home-cards-track {
     grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1120px) {
+  .home-cards-track {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 14px;
   }
 }
 
