@@ -9,16 +9,10 @@ if (!defined('CARTA_URL')) {
 }
 
 // ===========================================================
-// Construcción del Schema.org (JSON-LD) — DINÁMICO Y COMPLETO
+// Construcción del Schema.org (JSON-LD) — Referencia liviana a /carta/#menu
 // ===========================================================
 $opening_hours_schema = buildOpeningHoursSchema($all_hours);
-$schema_menu_sections = rrbbBuildMenuSchemaSections(
-    $pdo,
-    $categories,
-    $secret_category_ids,
-    $variants_by_item ?? []
-);
-$restaurant_schema = rrbbBuildRestaurantSchema($opening_hours_schema, $schema_menu_sections);
+$restaurant_schema    = rrbbBuildRestaurantSchema($opening_hours_schema, [], true);
 
 $website_schema = [
     '@context'   => 'https://schema.org',
@@ -34,6 +28,68 @@ $json_flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRIN
 
 // ---- Datos de la TIENDA (compartido con tienda/index.php) ----
 require __DIR__ . '/_store_data.php';
+$has_store_products = ($store_total_items > 0);
+
+// ---- Datos de negocio derivados de la misma fuente del JSON-LD (sin hardcodear) ----
+$biz_phone_raw = (string)($restaurant_schema['telephone'] ?? '');
+$biz_wa_digits = preg_replace('/\D+/', '', $biz_phone_raw) ?? '';
+$biz_phone_fmt = $biz_phone_raw;
+if (preg_match('/^549(\d{3})(\d{3})(\d{4})$/', $biz_wa_digits, $pm)) {
+    $biz_phone_fmt = "{$pm[1]} {$pm[2]}-{$pm[3]}";
+}
+$biz_email    = (string)($restaurant_schema['email'] ?? '');
+$biz_maps_url = (string)($restaurant_schema['hasMap'] ?? '');
+$biz_ig_url   = (string)($restaurant_schema['sameAs'][0] ?? '');
+$biz_addr     = $restaurant_schema['address'] ?? [];
+$biz_addr_txt = trim(
+    (string)($biz_addr['streetAddress'] ?? '')
+    . ', barrio Alberdi, '
+    . (string)($biz_addr['addressLocality'] ?? '') . ' Capital'
+);
+$home_rating  = rrbbGetAggregateRating();
+
+// ---- Chip de estado abierto/cerrado (usa lógica y zona horaria de _carta_data.php) ----
+$hero_status_text = $is_open ? 'Abierto ahora' : 'Cerrado ahora';
+try {
+    $tzCba = new DateTimeZone('America/Argentina/Cordoba');
+    $nowCba = new DateTime('now', $tzCba);
+    $diasEs = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+    if ($is_open && !empty($shift_end_iso)) {
+        $endDt = (new DateTime($shift_end_iso))->setTimezone($tzCba);
+        $hero_status_text = 'Abierto ahora · Hasta las ' . $endDt->format('H:i');
+    } elseif (!$is_open && !empty($shift_start_iso)) {
+        $startDt  = (new DateTime($shift_start_iso))->setTimezone($tzCba);
+        $todayYmd = $nowCba->format('Y-m-d');
+        $tomYmd   = (clone $nowCba)->modify('+1 day')->format('Y-m-d');
+        $startYmd = $startDt->format('Y-m-d');
+        if ($startYmd === $todayYmd) {
+            $dayLbl = 'hoy';
+        } elseif ($startYmd === $tomYmd) {
+            $dayLbl = 'mañana';
+        } else {
+            $dayLbl = 'el ' . $diasEs[(int)$startDt->format('w')];
+        }
+        $hero_status_text = 'Cerrado ahora · Abrimos ' . $dayLbl . ' a las ' . $startDt->format('H:i') . ' (podés programar tu pedido)';
+    }
+} catch (Throwable $e) {
+    // Mantiene etiqueta base si falla parseo
+}
+
+// ---- Horarios en filas claras (rotula Mediodía / Noche solo cuando se deriva de la hora) ----
+$home_hours_rows = [];
+if (!empty($all_hours)) {
+    $horarios_raw = formatGroupedHours($all_hours);
+    foreach (explode('<br>', $horarios_raw) as $linea) {
+        $linea = trim($linea);
+        if ($linea === '') continue;
+        $turno = '';
+        if (preg_match('/:\s*(\d{2}):\d{2}\s*-/', $linea, $hm)) {
+            $hStart = (int)$hm[1];
+            $turno  = ($hStart < 16) ? 'Mediodía' : 'Noche';
+        }
+        $home_hours_rows[] = ['turno' => $turno, 'text' => $linea];
+    }
+}
 
 $analytics_source = 'home';
 $track_endpoint   = 'carta/track.php';
@@ -62,11 +118,15 @@ $track_endpoint   = 'carta/track.php';
     <meta name="twitter:description" content="Pizzas estilo napolitano con ingredientes locales en 27 de Abril 798, barrio Alberdi, Córdoba Capital.">
     <meta name="twitter:image" content="https://arrabbiata.com.ar/Uploads/Img005.webp">
 
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="preload" href="rrbb.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="https://arrabbiata.com.ar/Uploads/Img005.webp" as="image" fetchpriority="high">
     <link rel="stylesheet" href="arrabbiata.css?v=<?php echo (int)(@filemtime(__DIR__ . '/arrabbiata.css') ?: 2); ?>">
+    <link rel="stylesheet" href="home.css?v=<?php echo (int)(@filemtime(__DIR__ . '/home.css') ?: 1); ?>">
     <link rel="icon" type="image/png" href="/favicon.png"/>
 
-    <!-- Schema JSON-LD: Restaurant + Menu (dinámico desde BD) -->
+    <!-- Schema JSON-LD: Restaurant + referencia a Menu -->
     <script type="application/ld+json">
 <?php echo json_encode($restaurant_schema, $json_flags); ?>
     </script>
@@ -77,62 +137,92 @@ $track_endpoint   = 'carta/track.php';
 
     <?php include __DIR__ . '/_store_styles.php'; ?>
 </head>
-<body>
+<body class="home-page<?php echo !$has_store_products ? ' home-has-sticky-bar' : ''; ?>">
 <?php renderAnalyticsBodyNoscript(); ?>
 <div class="container">
     <div class="main-container">
         <!-- Navigation -->
-        <nav class="nav-menu">
+        <nav class="nav-menu home-nav" aria-label="Navegación principal">
             <ul>
                 <li><a href="#home">Home</a></li>
                 <li><a href="#nosotros">Nosotros</a></li>
                 <li><a href="#carta">Carta</a></li>
-                <?php if (!empty($store_categories)): ?>
+                <?php if ($has_store_products): ?>
                 <li><a href="#tienda">Tienda</a></li>
                 <?php endif; ?>
                 <li><a href="#ubicacion">Ubicación</a></li>
+                <li><a href="<?php echo htmlspecialchars(CARTA_URL, ENT_QUOTES, 'UTF-8'); ?>" class="home-nav-cta">Pedir</a></li>
             </ul>
         </nav>
 
-        <!-- Home Section -->
-        <section id="home" class="section active">
-            <video class="video-background" autoplay muted loop playsinline preload="metadata" poster="https://arrabbiata.com.ar/Uploads/Img005.webp">
+        <!-- Hero Section -->
+        <section id="home" class="section active home-hero">
+            <img src="https://arrabbiata.com.ar/Uploads/Img005.webp"
+                 alt=""
+                 aria-hidden="true"
+                 class="home-hero-poster"
+                 width="1200"
+                 height="800"
+                 fetchpriority="high"
+                 decoding="async">
+            <video class="video-background home-hero-video" autoplay muted loop playsinline preload="metadata" poster="https://arrabbiata.com.ar/Uploads/Img005.webp" aria-hidden="true">
                 <source src="https://arrabbiata.com.ar/Uploads/pizzitaloop.mp4" type="video/mp4">
-                Tu navegador no soporta videos HTML5.
             </video>
-            <div class="home-content">
+            <div class="home-hero-overlay" aria-hidden="true"></div>
+            <div class="home-hero-inner">
                 <img src="https://arrabbiata.com.ar/Uploads/logolindo.png"
                      alt="Pizzería Arrabbiata — Pizza estilo napolitano en Alberdi, Córdoba"
-                     class="floating-logo"
+                     class="floating-logo home-hero-logo"
+                     width="560"
+                     height="373"
                      fetchpriority="high">
-                <h1 class="hero-tagline">LA MEJOR PIZZA DE ALBERDI</h1>
-                <a href="<?php echo htmlspecialchars(CARTA_URL, ENT_QUOTES, 'UTF-8'); ?>" class="hero-cta">🍕 Ver la Carta y Pedir</a>
+                <h1 class="home-hero-h1">LA MEJOR PIZZA DE ALBERDI</h1>
+                <p class="home-hero-sub">Pizzas estilo napolitano con ingredientes de Córdoba · 27 de Abril 798, Alberdi</p>
+                <div class="home-status-chip <?php echo $is_open ? 'home-status-chip--open' : 'home-status-chip--closed'; ?>" role="status">
+                    <span class="home-status-dot" aria-hidden="true"></span>
+                    <span><?php echo htmlspecialchars($hero_status_text, ENT_QUOTES, 'UTF-8'); ?></span>
+                </div>
+                <div class="home-hero-actions">
+                    <a href="<?php echo htmlspecialchars(CARTA_URL, ENT_QUOTES, 'UTF-8'); ?>" class="home-btn home-btn-primary home-btn-lg">Pedir ahora</a>
+                    <a href="#ubicacion" class="home-btn home-btn-secondary home-btn-lg">Cómo llegar</a>
+                </div>
             </div>
         </section>
 
         <!-- About Section -->
-        <section id="nosotros" class="section" aria-label="Sobre Pizzería Arrabbiata en barrio Alberdi, Córdoba">
-            <div class="gallery-container">
-                <div class="gallery-slide active">
-                    <img src="https://arrabbiata.com.ar/Uploads/Img005.webp" alt="Pizza artesanal estilo napolitano recién horneada en Pizzería Arrabbiata, Alberdi, Córdoba" width="1200" height="800" loading="lazy" decoding="async">
+        <section id="nosotros" class="section home-section home-nosotros" aria-label="Sobre Pizzería Arrabbiata en barrio Alberdi, Córdoba">
+            <div class="home-wrap">
+                <div class="home-about-grid">
+                    <div class="home-about-copy">
+                        <h2 class="home-about-title">¿Qué hacemos?</h2>
+                        <p>Hacemos pizzas estilo napolitano en un sentido muy amplio del término. Nuestros castigadísimos hornitos eléctricos tuneados nos permiten hacer un estilo propio de inspiración napolitana pero de pizzas auténticas y originales.</p>
+                        <p>Somos obsesivos en la búsqueda de los mejores ingredientes y tratamos siempre de usar materias primas locales de la provincia de Córdoba, porque realmente creemos que es importante darle valor a las maravillas que crecen en nuestra tierra.</p>
+                        <p>Cada semana proponemos una nueva pizza y estamos constantemente en la búsqueda de mejorar nuestra propuesta con una profunda atención al detalle.</p>
+                    </div>
+                    <div class="home-about-photos">
+                        <div class="home-photo-frame">
+                            <img src="https://arrabbiata.com.ar/Uploads/Img005.webp" alt="Pizza artesanal estilo napolitano recién horneada en Pizzería Arrabbiata, Alberdi, Córdoba" width="1200" height="800" loading="lazy" decoding="async">
+                        </div>
+                        <div class="home-photo-frame">
+                            <img src="https://arrabbiata.com.ar/Uploads/Img002.webp" alt="Interior y mostrador de Pizzería Arrabbiata en 27 de Abril 798, barrio Alberdi" width="1200" height="800" loading="lazy" decoding="async">
+                        </div>
+                    </div>
                 </div>
-                <div class="gallery-slide">
-                    <img src="https://arrabbiata.com.ar/Uploads/Img003.webp" alt="Pizzas con ingredientes locales de la provincia de Córdoba en Arrabbiata" width="1200" height="800" loading="lazy" decoding="async">
-                </div>
-                <div class="gallery-slide">
-                    <img src="https://arrabbiata.com.ar/Uploads/Img002.webp" alt="Interior y mostrador de Pizzería Arrabbiata en 27 de Abril 798, barrio Alberdi" width="1200" height="800" loading="lazy" decoding="async">
-                </div>
-                <div class="gallery-slide">
-                    <img src="https://arrabbiata.com.ar/Uploads/Img001.webp" alt="Masa de fermentación lenta y borde aireado estilo napolitano en Arrabbiata Córdoba" width="1200" height="800" loading="lazy" decoding="async">
-                </div>
-                <div class="gallery-slide">
-                    <img src="https://arrabbiata.com.ar/Uploads/Img004.webp" alt="Especialidad semanal de pizza en Pizzería Arrabbiata, Córdoba Capital" width="1200" height="800" loading="lazy" decoding="async">
-                </div>
-            </div>
 
-            <div class="nosotros-text">
-                <h2>¿Qué hacemos?</h2>
-                <p>Hacemos pizzas estilo napolitano en un sentido muy amplio del término. Nuestros castigadísimos hornitos eléctricos tuneados nos permiten hacer un estilo propio de inspiración napolitana pero de pizzas auténticas y originales. Somos obsesivos en la búsqueda de los mejores ingredientes y tratamos siempre de usar materias primas locales de la provincia de Córdoba, porque realmente creemos que es importante darle valor a las maravillas que crecen en nuestra tierra. Cada semana proponemos una nueva pizza y estamos constantemente en la búsqueda de mejorar nuestra propuesta con una profunda atención al detalle.<br /><br /></p>
+                <div class="home-gallery-block">
+                    <h3 class="home-gallery-title">Nuestro local y nuestras pizzas</h3>
+                    <div class="home-gallery-track" role="region" aria-label="Galería de fotos de Pizzería Arrabbiata">
+                        <div class="home-photo-frame">
+                            <img src="https://arrabbiata.com.ar/Uploads/Img003.webp" alt="Pizzas con ingredientes locales de la provincia de Córdoba en Arrabbiata" width="1200" height="800" loading="lazy" decoding="async">
+                        </div>
+                        <div class="home-photo-frame">
+                            <img src="https://arrabbiata.com.ar/Uploads/Img001.webp" alt="Masa de fermentación lenta y borde aireado estilo napolitano en Arrabbiata Córdoba" width="1200" height="800" loading="lazy" decoding="async">
+                        </div>
+                        <div class="home-photo-frame">
+                            <img src="https://arrabbiata.com.ar/Uploads/Img004.webp" alt="Especialidad semanal de pizza en Pizzería Arrabbiata, Córdoba Capital" width="1200" height="800" loading="lazy" decoding="async">
+                        </div>
+                    </div>
+                </div>
             </div>
         </section>
 
@@ -141,8 +231,23 @@ $track_endpoint   = 'carta/track.php';
             <?php include __DIR__ . '/_home_carta_resumen.php'; ?>
         </section>
 
-        <!-- Tienda Section -->
-        <?php if (!empty($store_categories)): ?>
+        <!-- Social Proof (misma fuente que JSON-LD; se omite si no existe) -->
+        <?php if ($home_rating !== null): ?>
+        <section class="home-section home-social-proof" aria-label="Reseñas de clientes en Google">
+            <div class="home-social-card">
+                <div class="home-social-meta">
+                    <span class="home-social-stars" aria-hidden="true">★</span>
+                    <span><strong><?php echo htmlspecialchars(str_replace('.', ',', (string)$home_rating['ratingValue']), ENT_QUOTES, 'UTF-8'); ?> en Google</strong> · <?php echo number_format((int)$home_rating['reviewCount'], 0, ',', '.'); ?> reseñas</span>
+                </div>
+                <?php if ($biz_maps_url !== ''): ?>
+                    <a class="home-social-link" href="<?php echo htmlspecialchars($biz_maps_url, ENT_QUOTES, 'UTF-8'); ?>" target="_blank" rel="noopener">Ver reseñas en Google</a>
+                <?php endif; ?>
+            </div>
+        </section>
+        <?php endif; ?>
+
+        <!-- Tienda Section (solo cuando hay productos visibles) -->
+        <?php if ($has_store_products): ?>
         <section id="tienda" class="section">
             <div class="menu-container">
                 <?php
@@ -153,61 +258,106 @@ $track_endpoint   = 'carta/track.php';
         </section>
         <?php endif; ?>
 
-        <!-- Floating Store Cart -->
-        <?php if (!empty($store_categories)): ?>
+        <!-- Floating Store Cart (solo cuando hay productos visibles) -->
+        <?php if ($has_store_products): ?>
             <?php include __DIR__ . '/_store_cart.php'; ?>
         <?php endif; ?>
 
         <!-- Location Section -->
-        <section id="ubicacion" class="section">
-            <div class="contact-info">
-                <h2>Ubicación</h2>
-                <div class="map-container">
-                    <iframe title="Ubicación de Pizzería Arrabbiata en Google Maps (27 de Abril 798, Alberdi, Córdoba)" src="https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3405.0074799324966!2d-64.197666125057!3d-31.413919996130915!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x943299025f8e592f%3A0xa204fab89226789c!2sArrabbiata%20Pizza%20C%C3%B3rdoba!5e0!3m2!1ses!2sar!4v1747767861650!5m2!1ses!2sar" width="600" height="450" style="border:0;" allowfullscreen="" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
+        <section id="ubicacion" class="section home-section home-ubicacion">
+            <div class="home-wrap">
+                <div class="home-section-head">
+                    <h2 class="home-section-title">Ubicación y horarios</h2>
                 </div>
-                <h3>Dirección</h3>
-                <p>27 de Abril 798, barrio Alberdi, Córdoba Capital</p>
 
-                <h3>Horarios</h3>
-                <?php
-                if (!empty($all_hours)) {
-                    $horarios_formateados = formatGroupedHours($all_hours);
-                    foreach (explode('<br>', $horarios_formateados) as $linea) {
-                        $linea = trim($linea);
-                        if ($linea !== '') {
-                            echo '<p>' . htmlspecialchars($linea, ENT_QUOTES, 'UTF-8') . '</p>';
-                        }
-                    }
-                } else {
-                    echo '<p>Horarios no configurados, contacta al administrador.</p>';
-                }
-                ?>
+                <div class="home-loc-grid">
+                    <div class="home-loc-map">
+                        <iframe title="Ubicación de Pizzería Arrabbiata en Google Maps (27 de Abril 798, Alberdi, Córdoba)" src="https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3405.0074799324966!2d-64.197666125057!3d-31.413919996130915!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x943299025f8e592f%3A0xa204fab89226789c!2sArrabbiata%20Pizza%20C%C3%B3rdoba!5e0!3m2!1ses!2sar!4v1747767861650!5m2!1ses!2sar" width="600" height="450" allowfullscreen="" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
+                    </div>
 
-                <h3>Contacto</h3>
-                <a href="https://www.instagram.com/arrabbiata.pizza" target="_blank" rel="noopener">@arrabbiata.pizza</a>
-                <a href="mailto:prontoarrabbiata@gmail.com">prontoarrabbiata@gmail.com</a>
-                <br><br>
+                    <div class="home-loc-card">
+                        <div class="home-loc-group">
+                            <h3>Dirección</h3>
+                            <p><?php echo htmlspecialchars($biz_addr_txt, ENT_QUOTES, 'UTF-8'); ?></p>
+                        </div>
+
+                        <div class="home-loc-group">
+                            <h3>Horarios</h3>
+                            <?php if (!empty($home_hours_rows)): ?>
+                                <ul class="home-hours-list">
+                                    <?php foreach ($home_hours_rows as $hr): ?>
+                                        <li class="home-hours-row">
+                                            <?php if ($hr['turno'] !== ''): ?>
+                                                <span class="home-hours-badge"><?php echo htmlspecialchars($hr['turno'], ENT_QUOTES, 'UTF-8'); ?></span>
+                                            <?php endif; ?>
+                                            <span><?php echo htmlspecialchars($hr['text'], ENT_QUOTES, 'UTF-8'); ?></span>
+                                        </li>
+                                    <?php endforeach; ?>
+                                </ul>
+                            <?php else: ?>
+                                <p>Horarios no configurados, contacta al administrador.</p>
+                            <?php endif; ?>
+                        </div>
+
+                        <div class="home-loc-actions">
+                            <?php if ($biz_maps_url !== ''): ?>
+                                <a class="home-btn home-btn-secondary" href="<?php echo htmlspecialchars($biz_maps_url, ENT_QUOTES, 'UTF-8'); ?>" target="_blank" rel="noopener">Cómo llegar</a>
+                            <?php endif; ?>
+                            <?php if ($biz_wa_digits !== ''): ?>
+                                <a class="home-btn home-btn-wa" href="https://wa.me/<?php echo htmlspecialchars($biz_wa_digits, ENT_QUOTES, 'UTF-8'); ?>?text=Hola%20Arrabbiata%2C%20me%20comunico%20desde%20su%20web%20para%20" target="_blank" rel="noopener">Escribir por WhatsApp</a>
+                            <?php endif; ?>
+                        </div>
+
+                        <div class="home-loc-group">
+                            <h3>Contacto</h3>
+                            <div class="home-contact-links">
+                                <?php if ($biz_phone_raw !== ''): ?>
+                                    <a href="tel:<?php echo htmlspecialchars($biz_phone_raw, ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($biz_phone_fmt, ENT_QUOTES, 'UTF-8'); ?></a>
+                                <?php endif; ?>
+                                <?php if ($biz_ig_url !== ''): ?>
+                                    <a href="<?php echo htmlspecialchars($biz_ig_url, ENT_QUOTES, 'UTF-8'); ?>" target="_blank" rel="noopener">@arrabbiata.pizza</a>
+                                <?php endif; ?>
+                                <?php if ($biz_email !== ''): ?>
+                                    <a href="mailto:<?php echo htmlspecialchars($biz_email, ENT_QUOTES, 'UTF-8'); ?>"><?php echo htmlspecialchars($biz_email, ENT_QUOTES, 'UTF-8'); ?></a>
+                                <?php endif; ?>
+                            </div>
+                        </div>
+                    </div>
+                </div>
             </div>
         </section>
     </div>
 
-    <footer>
+    <footer class="home-footer">
         <div class="footer-content">
-            <p>Arrabbiata - La mejor pizza de Alberdi, Córdoba</p>
+            <p>Pizzería Arrabbiata · 27 de Abril 798, Alberdi, Córdoba</p>
             <div class="footer-social-icons">
-                <a href="https://www.instagram.com/arrabbiata.pizza" target="_blank" rel="noopener" aria-label="Instagram de Pizzería Arrabbiata">
+                <?php if ($biz_ig_url !== ''): ?>
+                <a href="<?php echo htmlspecialchars($biz_ig_url, ENT_QUOTES, 'UTF-8'); ?>" target="_blank" rel="noopener" aria-label="Instagram de Pizzería Arrabbiata">
                     <img src="https://arrabbiata.com.ar/ig50.png" alt="Instagram Arrabbiata" width="50" height="50" loading="lazy">
                 </a>
-                <a href="https://maps.app.goo.gl/8QyHubKUr5CT2bC68" target="_blank" rel="noopener" aria-label="Ubicación en Google Maps">
+                <?php endif; ?>
+                <?php if ($biz_maps_url !== ''): ?>
+                <a href="<?php echo htmlspecialchars($biz_maps_url, ENT_QUOTES, 'UTF-8'); ?>" target="_blank" rel="noopener" aria-label="Ubicación en Google Maps">
                     <img src="https://arrabbiata.com.ar/gmaps50.png" alt="Google Maps Arrabbiata" width="50" height="50" loading="lazy">
                 </a>
-                <a href="https://wa.me/5493517548030?text=Hola%20Arrabbiata%2C%20me%20comunico%20desde%20su%20web%20para%20" target="_blank" rel="noopener" aria-label="WhatsApp de Pizzería Arrabbiata">
+                <?php endif; ?>
+                <?php if ($biz_wa_digits !== ''): ?>
+                <a href="https://wa.me/<?php echo htmlspecialchars($biz_wa_digits, ENT_QUOTES, 'UTF-8'); ?>?text=Hola%20Arrabbiata%2C%20me%20comunico%20desde%20su%20web%20para%20" target="_blank" rel="noopener" aria-label="WhatsApp de Pizzería Arrabbiata">
                     <img src="https://arrabbiata.com.ar/wp50.png" alt="WhatsApp Arrabbiata" width="50" height="50" loading="lazy">
                 </a>
+                <?php endif; ?>
             </div>
         </div>
     </footer>
 </div>
+
+<?php if (!$has_store_products): ?>
+<div class="home-mobile-cta" id="homeMobileCta" aria-label="Acceso rápido a la carta">
+    <span class="home-mobile-cta-label">Pizzería Arrabbiata</span>
+    <a class="home-btn home-btn-primary" href="<?php echo htmlspecialchars(CARTA_URL, ENT_QUOTES, 'UTF-8'); ?>">Pedir ahora</a>
+</div>
+<?php endif; ?>
 
 <script>
 document.addEventListener('DOMContentLoaded', function() {
@@ -219,46 +369,27 @@ document.addEventListener('DOMContentLoaded', function() {
     syncStickySubmenuOffset();
     window.addEventListener('resize', syncStickySubmenuOffset);
 
-    // Rotación de galería en sección Nosotros
-    const slides = document.querySelectorAll('.gallery-slide');
-    if (slides.length > 0) {
-        let currentSlide = 0;
-        function showSlide(n) {
-            slides.forEach(s => s.classList.remove('active'));
-            slides[n].classList.add('active');
-        }
-        showSlide(0);
-        setInterval(function() {
-            currentSlide = (currentSlide + 1) % slides.length;
-            showSlide(currentSlide);
-        }, 5000);
-    }
-
-    // Smooth scroll de la barra superior y botón principal
-    document.querySelectorAll('.nav-menu a[href^="#"], .hero-cta[href^="#"]').forEach(anchor => {
+    const prefersReduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    document.querySelectorAll('.nav-menu a[href^="#"], .home-hero-actions a[href^="#"]').forEach(function(anchor) {
         anchor.addEventListener('click', function(e) {
             const target = document.querySelector(this.getAttribute('href'));
             if (target) {
                 e.preventDefault();
-                target.scrollIntoView({ behavior: 'smooth' });
+                target.scrollIntoView({ behavior: prefersReduced ? 'auto' : 'smooth' });
             }
         });
     });
 
-    // Animación de secciones al scrollear
-    const sections = document.querySelectorAll('.section');
-    function checkScroll() {
-        sections.forEach(section => {
-            const rect = section.getBoundingClientRect();
-            if (rect.top < window.innerHeight * 0.7 && rect.top > -section.offsetHeight * 0.7) {
-                section.classList.add('active');
-            } else {
-                section.classList.remove('active');
-            }
-        });
+    const heroEl = document.getElementById('home');
+    const mobileBar = document.getElementById('homeMobileCta');
+    if (heroEl && mobileBar && 'IntersectionObserver' in window) {
+        const io = new IntersectionObserver(function(entries) {
+            entries.forEach(function(entry) {
+                mobileBar.classList.toggle('is-visible', !entry.isIntersecting);
+            });
+        }, { threshold: 0.1 });
+        io.observe(heroEl);
     }
-    window.addEventListener('load', checkScroll);
-    window.addEventListener('scroll', checkScroll, { passive: true });
 });
 </script>
 </body>
