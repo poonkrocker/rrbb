@@ -1,13 +1,9 @@
 <?php
 /**
- * _store_item_card.php — Tarjeta de producto de la TIENDA (con soporte de variantes / talles y stock).
+ * _store_item_card.php — Tarjeta mobile-first de producto de la TIENDA
+ *                        (soporte de talles/variantes, stock, badge ×N y stepper vivo).
  *
- * Partial compartido por tienda.php e index.php.
- *
- * Nota sobre stock:
- *   secondary_price NULL  => sin límite de stock (siempre comprable)
- *   secondary_price <= 0  => agotado
- *   secondary_price > 0   => unidades disponibles (se descuenta al aprobarse el pago)
+ * Partial compartido por tienda/index.php e index.php.
  */
 
 if (!function_exists('fmtArs')) {
@@ -38,41 +34,55 @@ $__img_meta = rrbbBuildImageSrcset((string)($item['image_url'] ?? ''));
 $imgUrl     = $__img_meta['src'];
 $imgAlt     = rrbbBuildItemAlt($item, (string)($category['name'] ?? 'Tienda'));
 $prodAnchor = 'producto-' . rrbbSlugify((string)($item['name'] ?? ''), 'item') . '-' . (int)$item['id'];
+$__is_eager = (!empty($store_is_standalone) && isset($__store_card_idx) && $__store_card_idx < 2);
 ?>
 <article id="<?php echo htmlspecialchars($prodAnchor, ENT_QUOTES, 'UTF-8'); ?>"
          class="pizza-item store-card <?php echo $soldout ? 'store-soldout' : ''; ?> <?php echo $has_variants ? 'has-variants' : ''; ?>"
          data-item-id="<?php echo (int)$item['id']; ?>"
          data-item-name="<?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?>"
          data-item-price="<?php echo (float)$item['price']; ?>"
-         data-item-image="<?php echo htmlspecialchars($imgUrl, ENT_QUOTES, 'UTF-8'); ?>">
+         data-item-image="<?php echo htmlspecialchars($imgUrl, ENT_QUOTES, 'UTF-8'); ?>"
+         data-has-variants="<?php echo $has_variants ? 'true' : 'false'; ?>">
 
-    <div class="img-wrapper">
-        <?php if ($soldout): ?>
-            <span class="store-soldout-label">Agotado</span>
-        <?php elseif (!empty($item['is_weekly_special'])): ?>
-            <span class="weekly-special-label"><?php echo htmlspecialchars(trim((string)($item['weekly_special_text'] ?? '')) ?: '¡Destacado!', ENT_QUOTES, 'UTF-8'); ?></span>
-        <?php elseif ($stock_left !== null && $stock_left <= 5): ?>
-            <span class="weekly-special-label">¡Últimas <?php echo $stock_left; ?>!</span>
-        <?php endif; ?>
-        <img src="<?php echo htmlspecialchars($imgUrl, ENT_QUOTES, 'UTF-8'); ?>"
-             <?php if ($__img_meta['srcset'] !== ''): ?>
-             srcset="<?php echo htmlspecialchars($__img_meta['srcset'], ENT_QUOTES, 'UTF-8'); ?>"
-             sizes="<?php echo htmlspecialchars($__img_meta['sizes'], ENT_QUOTES, 'UTF-8'); ?>"
-             <?php endif; ?>
-             alt="<?php echo htmlspecialchars($imgAlt, ENT_QUOTES, 'UTF-8'); ?>"
-             width="800"
-             height="800"
-             loading="lazy"
-             decoding="async">
+    <div class="added-toast" aria-live="polite">✓ Agregado</div>
+
+    <div class="card-main-row">
+        <div class="img-wrapper">
+            <?php if ($soldout): ?>
+                <span class="store-soldout-label">Agotado</span>
+            <?php elseif (!empty($item['is_weekly_special'])): ?>
+                <span class="weekly-special-label"><?php echo htmlspecialchars(trim((string)($item['weekly_special_text'] ?? '')) ?: '¡Destacado!', ENT_QUOTES, 'UTF-8'); ?></span>
+            <?php elseif ($stock_left !== null && $stock_left <= 5): ?>
+                <span class="weekly-special-label">¡Últimas <?php echo $stock_left; ?>!</span>
+            <?php endif; ?>
+            <img src="<?php echo htmlspecialchars($imgUrl, ENT_QUOTES, 'UTF-8'); ?>"
+                 <?php if ($__img_meta['srcset'] !== ''): ?>
+                 srcset="<?php echo htmlspecialchars($__img_meta['srcset'], ENT_QUOTES, 'UTF-8'); ?>"
+                 sizes="<?php echo htmlspecialchars($__img_meta['sizes'], ENT_QUOTES, 'UTF-8'); ?>"
+                 <?php endif; ?>
+                 alt="<?php echo htmlspecialchars($imgAlt, ENT_QUOTES, 'UTF-8'); ?>"
+                 width="400"
+                 height="400"
+                 loading="<?php echo $__is_eager ? 'eager' : 'lazy'; ?>"
+                 decoding="async">
+            <span class="card-qty-pill" aria-hidden="true"></span>
+        </div>
+
+        <div class="card-info-col">
+            <<?php echo $__store_htag; ?>><?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?></<?php echo $__store_htag; ?>>
+            <?php if (trim((string)($item['description'] ?? '')) !== ''): ?>
+                <p class="item-desc"><?php echo nl2br(htmlspecialchars((string)$item['description'], ENT_QUOTES, 'UTF-8')); ?></p>
+            <?php endif; ?>
+            <?php if ($stock_left !== null && $stock_left <= 5): ?>
+                <span class="store-stock-note">Quedan <?php echo $stock_left; ?> en stock</span>
+            <?php endif; ?>
+        </div>
     </div>
-
-    <<?php echo $__store_htag; ?>><?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?></<?php echo $__store_htag; ?>>
-    <p class="item-desc"><?php echo nl2br(htmlspecialchars((string)($item['description'] ?? ''), ENT_QUOTES, 'UTF-8')); ?></p>
 
     <?php if ($has_variants):
         $__default = $item_variants[0];
     ?>
-        <div class="variant-picker store-variant-picker">
+        <div class="card-body-extras variant-picker store-variant-picker" onclick="event.stopPropagation()">
             <div class="variant-pills">
                 <?php foreach ($item_variants as $vi => $v): ?>
                     <button type="button"
@@ -88,20 +98,27 @@ $prodAnchor = 'producto-' . rrbbSlugify((string)($item['name'] ?? ''), 'item') .
             </div>
             <p class="variant-desc"><?php echo htmlspecialchars((string)($__default['description'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></p>
         </div>
-        <div class="added-toast">✓ Agregado</div>
         <div class="price-container">
-            <p>$<span class="item-price variant-current-price" data-price="<?php echo (float)$__default['price']; ?>"><?php echo fmtArs($__default['price']); ?></span></p>
-            <?php if (!$soldout): ?>
-                <button type="button" class="vegan-button store-add-btn">🛒 Agregar</button>
-            <?php endif; ?>
+            <p class="price-main">$<span class="item-price variant-current-price" data-price="<?php echo (float)$__default['price']; ?>"><?php echo fmtArs($__default['price']); ?></span></p>
+            <div class="card-cta-group">
+                <?php if (!$soldout): ?>
+                    <button type="button" class="store-add-btn">+ Agregar</button>
+                <?php endif; ?>
+            </div>
         </div>
     <?php else: ?>
-        <div class="added-toast">✓ Agregado</div>
         <div class="price-container">
-            <p>$<span class="item-price" data-price="<?php echo (float)$item['price']; ?>"><?php echo fmtArs($item['price']); ?></span></p>
-            <?php if (!$soldout): ?>
-                <button type="button" class="vegan-button store-add-btn">🛒 Agregar</button>
-            <?php endif; ?>
+            <p class="price-main">$<span class="item-price" data-price="<?php echo (float)$item['price']; ?>"><?php echo fmtArs($item['price']); ?></span></p>
+            <div class="card-cta-group">
+                <?php if (!$soldout): ?>
+                    <div class="card-stepper" data-store-stepper-for="<?php echo (int)$item['id']; ?>" onclick="event.stopPropagation()">
+                        <button type="button" class="card-step-btn" onclick="event.stopPropagation(); decrementStoreCardItem(this.closest('.store-card'))" aria-label="Quitar una unidad">−</button>
+                        <span class="card-step-qty">0</span>
+                        <button type="button" class="card-step-btn" onclick="event.stopPropagation(); incrementStoreCardItem(this.closest('.store-card'))" aria-label="Agregar otra unidad">+</button>
+                    </div>
+                    <button type="button" class="store-add-btn">+ Agregar</button>
+                <?php endif; ?>
+            </div>
         </div>
     <?php endif; ?>
 </article>

@@ -85,6 +85,27 @@ function getSetting(PDO $pdo, string $key, string $default = ''): string {
         return $default;
     }
 }
+function getArchivedItemIds(PDO $pdo): array {
+    $raw = getSetting($pdo, 'archived_item_ids', '[]');
+    $arr = json_decode($raw, true);
+    if (!is_array($arr)) return [];
+    $map = [];
+    foreach ($arr as $v) {
+        $id = (int)$v;
+        if ($id > 0) $map[$id] = true;
+    }
+    return $map;
+}
+function saveArchivedItemIds(PDO $pdo, array $idMap): void {
+    $ids = array_values(array_unique(array_filter(array_map('intval', array_keys($idMap)), static fn($x) => $x > 0)));
+    sort($ids);
+    $st = $pdo->prepare("
+        INSERT INTO site_settings (setting_key, setting_value)
+        VALUES ('archived_item_ids', ?)
+        ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)
+    ");
+    $st->execute([json_encode($ids)]);
+}
 try { ensureSiteSettings($pdo); } catch (Throwable $e) { error_log('site_settings bootstrap: ' . $e->getMessage()); }
 $has_image_alt_col = ensureMenuSeoColumns($pdo);
 
@@ -842,8 +863,50 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $pdo->prepare("DELETE FROM menu_item_subproducts WHERE parent_item_id = ? OR sub_item_id = ?")->execute([$id, $id]);
                 $pdo->prepare("DELETE FROM menu_item_variants WHERE item_id = ?")->execute([$id]);
                 $pdo->prepare("DELETE FROM menu_items WHERE id = ?")->execute([$id]);
+                $arch = getArchivedItemIds($pdo);
+                if (isset($arch[$id])) {
+                    unset($arch[$id]);
+                    saveArchivedItemIds($pdo, $arch);
+                }
                 touchSeoLastmod($pdo);
                 $success[] = "Producto eliminado correctamente.";
+            }
+
+        } elseif ($action === 'archive_item') {
+            $id = (int)($_POST['id'] ?? 0);
+            $isAjax = !empty($_POST['ajax']);
+            if ($id > 0) {
+                $arch = getArchivedItemIds($pdo);
+                $arch[$id] = true;
+                saveArchivedItemIds($pdo, $arch);
+                $pdo->prepare("UPDATE menu_items SET is_visible = 0, is_weekly_special = 0 WHERE id = ?")->execute([$id]);
+                touchSeoLastmod($pdo);
+                if ($isAjax) {
+                    header('Content-Type: application/json; charset=utf-8');
+                    echo json_encode(['ok' => true, 'archived' => true, 'archived_count' => count($arch)]);
+                    exit;
+                }
+                $success[] = "Producto archivado correctamente. Lo encontrás en «📦 Archivo de productos» cuando quieras volver a usarlo.";
+            } elseif ($isAjax) {
+                header('Content-Type: application/json; charset=utf-8');
+                echo json_encode(['ok' => false, 'error' => 'ID inválido']);
+                exit;
+            }
+
+        } elseif ($action === 'unarchive_item') {
+            $id = (int)($_POST['id'] ?? 0);
+            $makeVisible = !empty($_POST['make_visible']) ? 1 : 0;
+            if ($id > 0) {
+                $arch = getArchivedItemIds($pdo);
+                unset($arch[$id]);
+                saveArchivedItemIds($pdo, $arch);
+                if ($makeVisible) {
+                    $pdo->prepare("UPDATE menu_items SET is_visible = 1 WHERE id = ?")->execute([$id]);
+                }
+                touchSeoLastmod($pdo);
+                $success[] = $makeVisible
+                    ? "Producto restaurado y visible nuevamente en la carta."
+                    : "Producto restaurado a tu lista activa (oculto al público por ahora).";
             }
 
         } elseif ($action === 'update_item') {
@@ -944,6 +1007,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     $vdesc  = trim((string)($_POST['variant_descriptions'][$vi] ?? ''));
                     if ($vname === '' || $vprice <= 0) continue;
                     $vstmt->execute([$id, $vname, ($vdesc !== '' ? $vdesc : null), $vprice, (int)$vi]);
+                }
+            }
+
+            if ($is_visible) {
+                $arch = getArchivedItemIds($pdo);
+                if (isset($arch[$id])) {
+                    unset($arch[$id]);
+                    saveArchivedItemIds($pdo, $arch);
                 }
             }
 
@@ -1476,16 +1547,29 @@ try {
 // ── Consultas de lectura para renderizar el editor ──────────────────────────
 $categories = $pdo->query("SELECT * FROM categories ORDER BY display_order")->fetchAll(PDO::FETCH_ASSOC);
 
-$menu_items_by_category = [];
+$archived_item_ids = getArchivedItemIds($pdo);
+
+$menu_items_by_category     = [];
+$archived_items_by_category = [];
+$archived_items_count       = 0;
 $menu_items = $pdo->query("
     SELECT mi.*, c.name AS category_name
     FROM menu_items mi
     JOIN categories c ON mi.category_id = c.id
     ORDER BY c.display_order, mi.display_order
 ")->fetchAll(PDO::FETCH_ASSOC);
-foreach ($menu_items as $item) {
-    $menu_items_by_category[$item['category_id']][] = $item;
+foreach ($menu_items as &$itemRef) {
+    $iid = (int)$itemRef['id'];
+    $isArch = !empty($archived_item_ids[$iid]);
+    $itemRef['is_archived'] = $isArch ? 1 : 0;
+    if ($isArch) {
+        $archived_items_by_category[$itemRef['category_id']][] = $itemRef;
+        $archived_items_count++;
+    } else {
+        $menu_items_by_category[$itemRef['category_id']][] = $itemRef;
+    }
 }
+unset($itemRef);
 
 $variants = [];
 if (!empty($menu_items)) {
@@ -1743,6 +1827,59 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
             display: block; margin: auto 8px 9px; padding: 6px 8px;
             border-radius: 5px; background: #eef4ff; color: var(--azul-elec);
             font-size: .76rem; font-weight: 700; text-align: center;
+        }
+        .edit-cat-toolbar {
+            display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+            padding: 12px 20px 4px;
+        }
+        .edit-cat-pills {
+            display: flex; flex-wrap: wrap; gap: 6px; align-items: center; flex: 1 1 280px;
+        }
+        .edit-cat-pill {
+            padding: 5px 12px; border-radius: 999px; border: 1.5px solid var(--azul-elec);
+            background: #fff; color: var(--azul-elec); font-size: .82rem; font-weight: 700;
+            cursor: pointer; transition: all .14s ease; box-shadow: none; margin: 0;
+        }
+        .edit-cat-pill:hover { background: #eef4ff; }
+        .edit-cat-pill.active { background: var(--azul-elec); color: #fff; }
+        .edit-cat-search {
+            flex: 0 1 230px; min-width: 170px; padding: 7px 11px;
+            border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: .88rem;
+            background: #fff; color: var(--marron);
+        }
+        .edit-cat-group {
+            border-top: 1px dashed #d6c8b0; padding-top: 12px; margin-top: 6px;
+        }
+        .edit-cat-group:first-of-type { border-top: none; margin-top: 0; }
+        .edit-cat-heading {
+            display: flex; align-items: center; justify-content: space-between; gap: 10px;
+            margin: 0 20px; padding: 8px 14px; border-radius: 8px;
+            background: #eef4ff; border-left: 4px solid var(--azul-elec);
+            color: var(--azul-elec); font-weight: 700; font-size: 1rem;
+        }
+        .edit-cat-heading .cat-count {
+            font-size: .78rem; font-weight: 700; background: #fff; color: var(--azul-elec);
+            padding: 2px 9px; border-radius: 999px; border: 1px solid #bfdbfe;
+        }
+        .edit-cat-group .item-grid { padding-top: 14px; }
+        .archive-card-actions {
+            display: flex; flex-direction: column; gap: 5px; padding: 0 8px 9px; margin-top: auto;
+        }
+        .archive-card-actions form { margin: 0; }
+        .archive-btn {
+            width: 100%; padding: 6px 8px; border-radius: 6px; border: none;
+            font-size: .76rem; font-weight: 700; cursor: pointer; text-align: center;
+        }
+        .archive-btn.restore-vis { background: #16a34a; color: #fff; }
+        .archive-btn.restore-vis:hover { background: #15803d; }
+        .archive-btn.restore-hid { background: #e2e8f0; color: #1e293b; }
+        .archive-btn.restore-hid:hover { background: #cbd5e1; }
+        .archive-btn-row { display: flex; gap: 5px; }
+        .archive-btn.edit-mini { flex: 1; background: #eef4ff; color: var(--azul-elec); }
+        .archive-btn.del-mini { background: #fee2e2; color: #b91c1c; padding: 6px 9px; }
+        @media (max-width: 640px) {
+            .edit-cat-toolbar { padding: 10px 12px 4px; }
+            .edit-cat-heading { margin: 0 12px; }
         }
         .modal { padding: max(10px, env(safe-area-inset-top)) 10px max(10px, env(safe-area-inset-bottom)); }
         .modal-content {
@@ -2107,6 +2244,7 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                         <strong>⠿</strong> = arrastrar categorías o productos &nbsp;|&nbsp;
                         <strong>Doble clic en categoría</strong> = renombrar &nbsp;|&nbsp;
                         <strong>👁 / 🚫</strong> = mostrar / ocultar al instante &nbsp;|&nbsp;
+                        <strong>📦</strong> = archivar sin borrar &nbsp;|&nbsp;
                         <strong>✕</strong> = eliminar
                     </p>
 
@@ -2116,13 +2254,9 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                         <div style="overflow-x:auto;">
                         <div id="bulk-cat-sortable">
                         <?php
-                        $items_by_cat = [];
-                        foreach ($menu_items as $it) {
-                            $items_by_cat[$it['category_id']][] = $it;
-                        }
                         foreach ($categories as $cat):
                             $cid         = (int)$cat['id'];
-                            $catItems    = $items_by_cat[$cid] ?? [];
+                            $catItems    = $menu_items_by_category[$cid] ?? [];
                             $hasCatItems = !empty($catItems);
                         ?>
                         <div class="bulk-cat-block" data-cat-id="<?php echo $cid; ?>" style="margin-bottom:6px;">
@@ -2149,14 +2283,15 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                                 </span>
                             </div>
                             <?php if ($hasCatItems): ?>
-                            <table class="hours-table" style="width:100%;min-width:440px;margin-bottom:8px;">
+                            <table class="hours-table" style="width:100%;min-width:470px;margin-bottom:8px;">
                                 <thead>
                                     <tr>
                                         <th style="width:28px;"></th>
                                         <th style="text-align:left;">Producto</th>
                                         <th style="width:130px;">Precio ($)</th>
-                                        <th style="width:42px;text-align:center;">👁</th>
-                                        <th style="width:42px;text-align:center;">✕</th>
+                                        <th style="width:40px;text-align:center;">👁</th>
+                                        <th style="width:40px;text-align:center;" title="Archivar sin borrar">📦</th>
+                                        <th style="width:40px;text-align:center;">✕</th>
                                     </tr>
                                 </thead>
                                 <tbody class="bulk-sortable" data-category="<?php echo $cid; ?>">
@@ -2186,6 +2321,15 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                                         </td>
                                         <td style="text-align:center;">
                                             <button type="button"
+                                                class="bulk-archive-btn"
+                                                data-id="<?php echo (int)$item['id']; ?>"
+                                                data-name="<?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?>"
+                                                data-csrf="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>"
+                                                title="Archivar (ocultar y mover al archivo sin borrar)"
+                                                style="background:none;border:none;box-shadow:none;cursor:pointer;font-size:1.1rem;padding:2px 6px;">📦</button>
+                                        </td>
+                                        <td style="text-align:center;">
+                                            <button type="button"
                                                 data-name="<?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?>"
                                                 class="bulk-delete-btn"
                                                 style="background:none;border:none;box-shadow:none;cursor:pointer;font-size:1.2rem;color:#cc0000;padding:2px 6px;" title="Eliminar producto">✕</button>
@@ -2196,7 +2340,7 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                                 </tbody>
                             </table>
                             <?php else: ?>
-                            <div class="empty-cat-note">Categoría sin productos todavía — podés cargarle ítems desde «Agregar Nuevo Producto».</div>
+                            <div class="empty-cat-note">Categoría sin productos activos — podés cargar ítems nuevos o restaurar desde «📦 Archivo de productos».</div>
                             <?php endif; ?>
                         </div>
                         <?php endforeach; ?>
@@ -2296,32 +2440,128 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                 </div>
             </details>
 
-            <!-- 4. Productos Existentes (acceso directo a edición individual; el orden se gestiona por categoría arriba) -->
+            <!-- 4. Productos Existentes (agrupados por categoría, solo activos; los archivados pasan al Archivo) -->
             <details>
                 <summary>Editar productos existentes</summary>
-                <p class="note" style="padding:14px 20px 0;">Seleccioná un producto para abrir su ficha. El orden se administra exclusivamente en «Categorías y Actualización Masiva».</p>
-                <div class="item-grid" id="item-grid">
-                    <?php foreach ($menu_items_by_category as $category_id => $items): ?>
-                        <?php foreach ($items as $item): ?>
-                            <div class="item-card <?php echo !$item['is_visible'] ? 'is-hidden-item' : ''; ?>"
-                                 data-id="<?php echo (int)$item['id']; ?>"
-                                 data-cat-id="<?php echo (int)$item['category_id']; ?>"
-                                 role="button" tabindex="0"
-                                 aria-label="<?php echo htmlspecialchars('Editar ' . (string)$item['name'], ENT_QUOTES, 'UTF-8'); ?>">
-                                <img src="<?php echo htmlspecialchars($item['image_url'] ?: 'https://via.placeholder.com/150?text=Sin+Imagen', ENT_QUOTES, 'UTF-8'); ?>" alt="<?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?>" loading="lazy">
-                                <h3><?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?></h3>
-                                <div class="item-card-badges">
-                                    <span class="mini-badge cat"><?php echo htmlspecialchars((string)$item['category_name'], ENT_QUOTES, 'UTF-8'); ?></span>
-                                    <?php if (!$item['is_visible']): ?><span class="mini-badge hid">🚫 Oculto</span><?php endif; ?>
-                                    <?php if (!empty($item['is_weekly_special'])): ?><span class="mini-badge dest">⭐ <?php echo htmlspecialchars((string)($item['weekly_special_text'] ?: 'Destacado'), ENT_QUOTES, 'UTF-8'); ?></span><?php endif; ?>
-                                    <?php if (!empty($item['is_secret_menu'])): ?><span class="mini-badge sec">🕵️ Secreta</span><?php endif; ?>
-                                    <?php if (!empty($item['has_vegan_option'])): ?><span class="mini-badge veg">🌿 Vegana</span><?php endif; ?>
-                                </div>
-                                <span class="item-card-edit-hint">✎ Tocar para editar</span>
-                            </div>
+                <p class="note" style="padding:14px 20px 0;">Seleccioná un producto para abrir su ficha. Los productos archivados no aparecen acá: los encontrás abajo en «📦 Archivo de productos».</p>
+                <div class="edit-cat-toolbar">
+                    <div class="edit-cat-pills" id="edit-cat-pills">
+                        <button type="button" class="edit-cat-pill active" data-cat-filter="all">Todas</button>
+                        <?php foreach ($categories as $__ec):
+                            $__ecid = (int)$__ec['id'];
+                            $__ecnt = count($menu_items_by_category[$__ecid] ?? []);
+                            if ($__ecnt === 0) continue;
+                        ?>
+                            <button type="button" class="edit-cat-pill" data-cat-filter="<?php echo $__ecid; ?>">
+                                <?php echo htmlspecialchars((string)$__ec['name'], ENT_QUOTES, 'UTF-8'); ?> (<?php echo $__ecnt; ?>)
+                            </button>
                         <?php endforeach; ?>
-                    <?php endforeach; ?>
+                    </div>
+                    <input type="search" id="edit-items-search" class="edit-cat-search" placeholder="🔎 Buscar producto...">
                 </div>
+
+                <div id="edit-items-by-cat">
+                    <?php $hasActiveAny = false; ?>
+                    <?php foreach ($categories as $__ec):
+                        $__ecid = (int)$__ec['id'];
+                        $items  = $menu_items_by_category[$__ecid] ?? [];
+                        if (empty($items)) continue;
+                        $hasActiveAny = true;
+                    ?>
+                        <div class="edit-cat-group" data-cat-group="<?php echo $__ecid; ?>">
+                            <div class="edit-cat-heading">
+                                <span><?php echo htmlspecialchars((string)$__ec['name'], ENT_QUOTES, 'UTF-8'); ?></span>
+                                <span class="cat-count"><?php echo count($items); ?> <?php echo count($items) === 1 ? 'producto' : 'productos'; ?></span>
+                            </div>
+                            <div class="item-grid">
+                                <?php foreach ($items as $item): ?>
+                                    <div class="item-card <?php echo !$item['is_visible'] ? 'is-hidden-item' : ''; ?>"
+                                         data-id="<?php echo (int)$item['id']; ?>"
+                                         data-cat-id="<?php echo (int)$item['category_id']; ?>"
+                                         data-name-lower="<?php echo htmlspecialchars(mb_strtolower((string)$item['name'], 'UTF-8'), ENT_QUOTES, 'UTF-8'); ?>"
+                                         role="button" tabindex="0"
+                                         aria-label="<?php echo htmlspecialchars('Editar ' . (string)$item['name'], ENT_QUOTES, 'UTF-8'); ?>">
+                                        <img src="<?php echo htmlspecialchars($item['image_url'] ?: 'https://via.placeholder.com/150?text=Sin+Imagen', ENT_QUOTES, 'UTF-8'); ?>" alt="<?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?>" loading="lazy">
+                                        <h3><?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?></h3>
+                                        <div class="item-card-badges">
+                                            <?php if (!$item['is_visible']): ?><span class="mini-badge hid">🚫 Oculto</span><?php endif; ?>
+                                            <?php if (!empty($item['is_weekly_special'])): ?><span class="mini-badge dest">⭐ <?php echo htmlspecialchars((string)($item['weekly_special_text'] ?: 'Destacado'), ENT_QUOTES, 'UTF-8'); ?></span><?php endif; ?>
+                                            <?php if (!empty($item['is_secret_menu'])): ?><span class="mini-badge sec">🕵️ Secreta</span><?php endif; ?>
+                                            <?php if (!empty($item['has_vegan_option'])): ?><span class="mini-badge veg">🌿 Vegana</span><?php endif; ?>
+                                        </div>
+                                        <span class="item-card-edit-hint">✎ Tocar para editar</span>
+                                    </div>
+                                <?php endforeach; ?>
+                            </div>
+                        </div>
+                    <?php endforeach; ?>
+                    <?php if (!$hasActiveAny): ?>
+                        <p class="note" style="padding:18px 20px;">No hay productos activos en este momento.</p>
+                    <?php endif; ?>
+                </div>
+            </details>
+
+            <!-- 5. Archivo de Productos (pizzas de la semana pasadas o productos discontinuados sin borrar) -->
+            <details id="archived-items-details">
+                <summary>📦 Archivo de productos (<?php echo (int)$archived_items_count; ?>)</summary>
+                <p class="note" style="padding:14px 20px 6px;">
+                    Acá se guardan las pizzas de la semana que ya pasaron o productos que no estás trabajando.
+                    Quedan ocultos al público y fuera de tu lista activa, pero conservan su foto, descripción, precio y variantes para volver a usarlos cuando quieras.
+                </p>
+                <?php if ($archived_items_count > 0): ?>
+                    <?php foreach ($categories as $__ac):
+                        $__acid  = (int)$__ac['id'];
+                        $aItems  = $archived_items_by_category[$__acid] ?? [];
+                        if (empty($aItems)) continue;
+                    ?>
+                        <div class="edit-cat-group">
+                            <div class="edit-cat-heading" style="background:#f1f5f9;border-left-color:#64748b;color:#334155;">
+                                <span><?php echo htmlspecialchars((string)$__ac['name'], ENT_QUOTES, 'UTF-8'); ?></span>
+                                <span class="cat-count" style="color:#475569;border-color:#cbd5e1;"><?php echo count($aItems); ?></span>
+                            </div>
+                            <div class="item-grid">
+                                <?php foreach ($aItems as $ait): ?>
+                                    <div class="item-card is-hidden-item archived-card" data-id="<?php echo (int)$ait['id']; ?>" style="cursor:default;">
+                                        <img src="<?php echo htmlspecialchars($ait['image_url'] ?: 'https://via.placeholder.com/150?text=Sin+Imagen', ENT_QUOTES, 'UTF-8'); ?>" alt="<?php echo htmlspecialchars((string)$ait['name'], ENT_QUOTES, 'UTF-8'); ?>" loading="lazy">
+                                        <h3><?php echo htmlspecialchars((string)$ait['name'], ENT_QUOTES, 'UTF-8'); ?></h3>
+                                        <div class="item-card-badges">
+                                            <span class="mini-badge cat">$<?php echo number_format((float)$ait['price'], 0, ',', '.'); ?></span>
+                                            <span class="mini-badge hid">📦 Archivado</span>
+                                            <?php if (!empty($ait['has_vegan_option'])): ?><span class="mini-badge veg">🌿 Vegana</span><?php endif; ?>
+                                        </div>
+                                        <div class="archive-card-actions">
+                                            <form method="POST">
+                                                <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
+                                                <input type="hidden" name="action" value="unarchive_item">
+                                                <input type="hidden" name="id" value="<?php echo (int)$ait['id']; ?>">
+                                                <input type="hidden" name="make_visible" value="1">
+                                                <button type="submit" class="archive-btn restore-vis">♻️ Restaurar (visible)</button>
+                                            </form>
+                                            <form method="POST">
+                                                <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
+                                                <input type="hidden" name="action" value="unarchive_item">
+                                                <input type="hidden" name="id" value="<?php echo (int)$ait['id']; ?>">
+                                                <input type="hidden" name="make_visible" value="0">
+                                                <button type="submit" class="archive-btn restore-hid">↩️ Restaurar (oculto)</button>
+                                            </form>
+                                            <div class="archive-btn-row">
+                                                <button type="button" class="archive-btn edit-mini" onclick="openModal(<?php echo (int)$ait['id']; ?>)">✎ Editar</button>
+                                                <form method="POST" onsubmit="return confirm('¿Eliminar definitivamente «<?php echo htmlspecialchars((string)$ait['name'], ENT_QUOTES, 'UTF-8'); ?>»? Esta acción no se puede deshacer.');">
+                                                    <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
+                                                    <input type="hidden" name="action" value="delete_item">
+                                                    <input type="hidden" name="id" value="<?php echo (int)$ait['id']; ?>">
+                                                    <button type="submit" class="archive-btn del-mini" title="Eliminar definitivamente">🗑</button>
+                                                </form>
+                                            </div>
+                                        </div>
+                                    </div>
+                                <?php endforeach; ?>
+                            </div>
+                        </div>
+                    <?php endforeach; ?>
+                <?php else: ?>
+                    <p class="note" style="padding:10px 20px 20px;">Todavía no hay productos archivados. Podés archivar cualquier producto con el ícono <strong>📦</strong> en la tabla de categorías o desde el botón <strong>📦 Archivar</strong> dentro de su ficha.</p>
+                <?php endif; ?>
             </details>
 
             <!-- Modal de Edición -->
@@ -2447,6 +2687,10 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
 
         // ── Validaciones ──
         function validateItemForm(form) {
+            if (form.dataset.skipValidate === '1') {
+                delete form.dataset.skipValidate;
+                return true;
+            }
             const name     = form.querySelector('input[name="name"]').value.trim();
             const price    = parseFloat(form.querySelector('input[name="price"]').value);
             const category = form.querySelector('select[name="category_id"]').value;
@@ -2970,9 +3214,13 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                     <label>Orden de visualización:</label>
                     <input type="number" name="display_order" value="${Number(item.display_order || 0)}" required style="max-width:140px;">
 
-                    <div style="display:flex;gap:10px;margin-top:14px;">
+                    <div style="display:flex;gap:10px;margin-top:14px;flex-wrap:wrap;">
                         <button type="submit">Guardar cambios</button>
-                        <button type="submit" name="action" value="delete_item" onclick="return confirm('¿Seguro que querés eliminar este producto?');" style="background:#6b7280;border-color:#4b5563;box-shadow:2px 2px 0 #4b5563;">Eliminar producto</button>
+                        ${Number(item.is_archived) === 1
+                            ? `<button type="submit" name="action" value="unarchive_item" formnovalidate onclick="this.form.dataset.skipValidate='1';this.form.insertAdjacentHTML('beforeend','<input type=hidden name=make_visible value=1>');" style="background:#16a34a;border-color:#15803d;box-shadow:2px 2px 0 #15803d;">♻️ Restaurar a la carta</button>`
+                            : `<button type="submit" name="action" value="archive_item" formnovalidate onclick="if(!confirm('¿Archivar este producto? Se ocultará de la carta y quedará guardado en «📦 Archivo de productos» sin perder sus datos.'))return false;this.form.dataset.skipValidate='1';" style="background:#d97706;border-color:#b45309;box-shadow:2px 2px 0 #b45309;">📦 Archivar</button>`
+                        }
+                        <button type="submit" name="action" value="delete_item" formnovalidate onclick="if(!confirm('¿Seguro que querés eliminar definitivamente este producto?'))return false;this.form.dataset.skipValidate='1';" style="background:#6b7280;border-color:#4b5563;box-shadow:2px 2px 0 #4b5563;">Eliminar producto</button>
                     </div>
                 </form>
             `;
@@ -3010,7 +3258,7 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
             document.getElementById('modal-form-content').innerHTML = '';
         }
 
-        document.querySelectorAll('.item-card').forEach(card => {
+        document.querySelectorAll('#edit-items-by-cat .item-card').forEach(card => {
             card.addEventListener('click', (event) => {
                 // Evita activar la ficha cuando el usuario selecciona/copía texto.
                 if (window.getSelection && String(window.getSelection())) return;
@@ -3020,6 +3268,75 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                 if (event.key === 'Enter' || event.key === ' ') {
                     event.preventDefault();
                     openModal(card.dataset.id);
+                }
+            });
+        });
+
+        // ── Filtro por categoría y búsqueda en «Editar productos existentes» ──
+        (function() {
+            const pillsWrap = document.getElementById('edit-cat-pills');
+            const searchEl  = document.getElementById('edit-items-search');
+            const container = document.getElementById('edit-items-by-cat');
+            if (!container) return;
+            let activeCat = 'all';
+
+            function applyEditFilter() {
+                const q = (searchEl ? searchEl.value : '').trim().toLowerCase();
+                container.querySelectorAll('.edit-cat-group').forEach(grp => {
+                    const catId = grp.dataset.catGroup || '';
+                    const catMatch = (activeCat === 'all' || activeCat === catId);
+                    let visibleCards = 0;
+                    grp.querySelectorAll('.item-card').forEach(card => {
+                        const name = card.dataset.nameLower || '';
+                        const show = catMatch && (!q || name.indexOf(q) !== -1);
+                        card.style.display = show ? '' : 'none';
+                        if (show) visibleCards++;
+                    });
+                    grp.style.display = visibleCards > 0 ? '' : 'none';
+                });
+            }
+
+            if (pillsWrap) {
+                pillsWrap.addEventListener('click', (e) => {
+                    const btn = e.target.closest('.edit-cat-pill');
+                    if (!btn) return;
+                    activeCat = btn.dataset.catFilter || 'all';
+                    pillsWrap.querySelectorAll('.edit-cat-pill').forEach(b => b.classList.toggle('active', b === btn));
+                    applyEditFilter();
+                });
+            }
+            if (searchEl) {
+                searchEl.addEventListener('input', applyEditFilter);
+            }
+        })();
+
+        // ── Botón rápido 📦 Archivar en «Categorías y Actualización Masiva» ──
+        document.querySelectorAll('.bulk-archive-btn').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const id   = btn.dataset.id;
+                const name = btn.dataset.name || 'este producto';
+                const csrf = btn.dataset.csrf || CSRF_TOKEN;
+                if (!confirm(`¿Archivar «${name}»? Se ocultará de la carta y quedará guardado en «📦 Archivo de productos» sin perder sus datos.`)) {
+                    return;
+                }
+                btn.disabled = true;
+                try {
+                    const fd = new FormData();
+                    fd.append('csrf_token', csrf);
+                    fd.append('action', 'archive_item');
+                    fd.append('id', id);
+                    fd.append('ajax', '1');
+                    const res = await fetch('editor.php', { method: 'POST', body: fd });
+                    const data = await res.json();
+                    if (data && data.ok) {
+                        window.location.reload();
+                    } else {
+                        alert((data && data.error) || 'No se pudo archivar el producto.');
+                        btn.disabled = false;
+                    }
+                } catch (err) {
+                    alert('Error de conexión al archivar el producto.');
+                    btn.disabled = false;
                 }
             });
         });

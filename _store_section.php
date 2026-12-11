@@ -1,9 +1,9 @@
 <?php
 /**
- * _store_section.php — Marcado de la sección TIENDA (grid de productos).
+ * _store_section.php — Marcado mobile-first de la TIENDA (header compacto cuando es
+ *                      standalone, barra sticky de categorías y grilla de productos).
  *
- * Compartido por tienda.php (página propia) e index.php (sección integrada).
- * Editá una vez, cambia en los dos lados.
+ * Compartido por tienda/index.php (standalone) e index.php (sección integrada).
  *
  * Requiere en el scope:
  *   - $store_categories, $store_items_by_cat, $store_total_items (de _store_data.php)
@@ -29,28 +29,62 @@ foreach ($store_categories as $__sc) {
     $__store_cat_anchors[$__scid] = $__base;
 }
 ?>
-<<?php echo $__store_main_htag; ?>>Tienda</<?php echo $__store_main_htag; ?>>
+<?php if ($__store_standalone): ?>
+    <header class="store-header">
+        <div class="store-header-top">
+            <div class="store-top-links">
+                <a class="store-pill-link" href="https://arrabbiata.com.ar/">← Inicio</a>
+                <a class="store-pill-link" href="https://carta.arrabbiata.com.ar/">🍕 Carta</a>
+            </div>
+            <a class="store-pill-link is-wa" href="https://wa.me/5493517548030?text=Hola%20Arrabbiata%2C%20te%20consulto%20por%20la%20tienda%20" target="_blank" rel="noopener">WhatsApp</a>
+        </div>
+        <a class="store-logo-link" href="https://arrabbiata.com.ar/" aria-label="Volver al inicio de Pizzería Arrabbiata">
+            <img class="store-logo" src="https://arrabbiata.com.ar/Uploads/logoborde.png" alt="Pizzería Arrabbiata — Tienda Online" width="340" height="108" fetchpriority="high" decoding="async">
+        </a>
+        <<?php echo $__store_main_htag; ?> class="store-title-h1">Tienda Online</<?php echo $__store_main_htag; ?>>
+        <div class="store-header-info">
+            <a href="https://maps.app.goo.gl/8QyHubKUr5CT2bC68" target="_blank" rel="noopener">27 de Abril 798</a>
+            <span class="sep">·</span>
+            <a href="tel:+5493517548030">+549 351 754-8030</a>
+            <span class="sep">·</span>
+            <a href="https://www.instagram.com/arrabbiata.pizza" target="_blank" rel="noopener">@arrabbiata.pizza</a>
+        </div>
+        <div class="store-trust-chip">💳 Pagás con Mercado Pago · Retiro en Alberdi o envío a domicilio</div>
+    </header>
+<?php else: ?>
+    <div class="home-section-head">
+        <<?php echo $__store_main_htag; ?> class="home-section-title">Tienda</<?php echo $__store_main_htag; ?>>
+        <p class="home-section-sub">Merch y productos oficiales con pago online por Mercado Pago.</p>
+    </div>
+<?php endif; ?>
 
 <?php if ($__has_multi_cats): ?>
-<nav class="category-submenu" aria-label="Categorías de la tienda">
-    <ul>
-        <?php foreach ($store_categories as $category): ?>
-            <?php
-            $__scid = (int)$category['id'];
-            $__sAnchor = $__store_cat_anchors[$__scid];
-            if (count($store_items_by_cat[$__scid] ?? []) > 0):
-            ?>
-                <li>
-                    <a href="#<?php echo htmlspecialchars($__sAnchor, ENT_QUOTES, 'UTF-8'); ?>"
-                       onclick="scrollToCategory('<?php echo htmlspecialchars($__sAnchor, ENT_QUOTES, 'UTF-8'); ?>', event)"
-                       aria-label="Navegar a la categoría <?php echo htmlspecialchars((string)$category['name'], ENT_QUOTES, 'UTF-8'); ?>">
-                       <?php echo htmlspecialchars((string)$category['name'], ENT_QUOTES, 'UTF-8'); ?>
-                    </a>
-                </li>
-            <?php endif; ?>
-        <?php endforeach; ?>
-    </ul>
-</nav>
+<div class="store-nav-sticky">
+    <nav class="category-submenu" aria-label="Categorías de la tienda">
+        <ul>
+            <?php $__first_scat = true; ?>
+            <?php foreach ($store_categories as $category): ?>
+                <?php
+                $__scid = (int)$category['id'];
+                $__sAnchor = $__store_cat_anchors[$__scid];
+                if (count($store_items_by_cat[$__scid] ?? []) > 0):
+                    $__act = $__first_scat;
+                    $__first_scat = false;
+                ?>
+                    <li>
+                        <a href="#<?php echo htmlspecialchars($__sAnchor, ENT_QUOTES, 'UTF-8'); ?>"
+                           class="<?php echo $__act ? 'is-active' : ''; ?>"
+                           data-store-cat-target="<?php echo htmlspecialchars($__sAnchor, ENT_QUOTES, 'UTF-8'); ?>"
+                           onclick="scrollToCategory('<?php echo htmlspecialchars($__sAnchor, ENT_QUOTES, 'UTF-8'); ?>', event, this)"
+                           aria-label="Navegar a la categoría <?php echo htmlspecialchars((string)$category['name'], ENT_QUOTES, 'UTF-8'); ?>">
+                           <?php echo htmlspecialchars((string)$category['name'], ENT_QUOTES, 'UTF-8'); ?>
+                        </a>
+                    </li>
+                <?php endif; ?>
+            <?php endforeach; ?>
+        </ul>
+    </nav>
+</div>
 <?php endif; ?>
 
 <?php if ($store_total_items === 0): ?>
@@ -60,22 +94,30 @@ foreach ($store_categories as $__sc) {
     </div>
 <?php endif; ?>
 
+<?php $__store_card_idx = 0; ?>
 <?php foreach ($store_categories as $category): ?>
     <?php
     $__scid    = (int)$category['id'];
     $items     = $store_items_by_cat[$__scid] ?? [];
     $__sAnchor = $__store_cat_anchors[$__scid];
-    if (count($items) > 0):
+    $__cnt     = count($items);
+    if ($__cnt > 0):
     ?>
-        <div id="<?php echo htmlspecialchars($__sAnchor, ENT_QUOTES, 'UTF-8'); ?>" class="category-section">
+        <section id="<?php echo htmlspecialchars($__sAnchor, ENT_QUOTES, 'UTF-8'); ?>"
+                 class="category-section"
+                 data-store-cat-anchor="<?php echo htmlspecialchars($__sAnchor, ENT_QUOTES, 'UTF-8'); ?>">
             <?php if ($__has_multi_cats): ?>
-                <<?php echo $__store_cat_htag; ?> class="menu-category"><?php echo htmlspecialchars((string)$category['name'], ENT_QUOTES, 'UTF-8'); ?></<?php echo $__store_cat_htag; ?>>
+                <div class="menu-category-head">
+                    <<?php echo $__store_cat_htag; ?> class="menu-category"><?php echo htmlspecialchars((string)$category['name'], ENT_QUOTES, 'UTF-8'); ?></<?php echo $__store_cat_htag; ?>>
+                    <span class="menu-category-count"><?php echo $__cnt; ?> <?php echo $__cnt === 1 ? 'producto' : 'productos'; ?></span>
+                </div>
             <?php endif; ?>
             <div class="pizza-list">
                 <?php foreach ($items as $item): ?>
                     <?php include __DIR__ . '/_store_item_card.php'; ?>
+                    <?php $__store_card_idx++; ?>
                 <?php endforeach; ?>
             </div>
-        </div>
+        </section>
     <?php endif; ?>
 <?php endforeach; ?>

@@ -1,11 +1,10 @@
 <?php
 /**
- * _store_cart.php — Carrito de TIENDA (modal + JS), separado del carrito de pizzas.
+ * _store_cart.php — Barra sticky inferior y Bottom-Sheet de TIENDA (separado del carrito de Carta).
  *
  * Flujo en 2 pasos optimizado para abrir la app de Mercado Pago en iPhone / Android:
- *   Paso 1: Carrito + datos del comprador -> genera la orden y la preferencia Wallet.
- *   Paso 2: Resumen + botón `<a href="init_point">` directo (gesto de usuario real que
- *           dispara Universal Links en iOS Safari para abrir la app de Mercado Pago).
+ *   Paso 1: Resumen + entrega (Retiro / Envío Google Maps) + datos del comprador -> genera orden y preferencia Wallet.
+ *   Paso 2: Resumen + enlace `<a href="init_point">` directo (Universal Link iOS/Android).
  *
  * El carrito NO se borra antes de pagar; se limpia en `tienda_gracias.php` al confirmarse.
  */
@@ -14,41 +13,43 @@ $__store_dyn_ship  = !empty($store_dynamic_shipping);
 $__mp_cfg          = (isset($mp_store_cfg) && is_array($mp_store_cfg)) ? $mp_store_cfg : [];
 $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
 ?>
-<!-- Botón flotante carrito de tienda -->
+<!-- Barra inferior sticky carrito de tienda -->
 <div class="cart-container" id="storeCartContainer" style="display:none;">
-    <div class="cart-button" onclick="toggleStoreCart()">
-        🛍️
-        <div class="cart-badge" id="storeCartCount">0</div>
-    </div>
+    <button type="button" class="cart-button" onclick="toggleStoreCart()" aria-label="Abrir tu compra">
+        <span class="cart-bar-left">
+            <span class="cart-badge" id="storeCartCount">0</span>
+            <span class="cart-bar-label">Ver tu compra</span>
+        </span>
+        <span class="cart-bar-right">
+            <span>$<span id="storeCartBarTotal">0</span></span>
+            <span aria-hidden="true">→</span>
+        </span>
+    </button>
 </div>
 
 <div class="overlay" id="storeOverlay" onclick="closeStoreCart()"></div>
 
-<div class="cart-modal store-cart-modal" id="storeCartModal">
+<div class="cart-modal store-cart-modal" id="storeCartModal" role="dialog" aria-modal="true" aria-labelledby="storeModalTitle">
     <div class="cart-modal-header">
         <h3 id="storeModalTitle">Tu Compra</h3>
         <button type="button" class="cart-modal-close" onclick="closeStoreCart()" aria-label="Cerrar ventana">✕</button>
     </div>
 
-    <!-- PASO 1: Carrito + Datos del comprador -->
-    <div id="storeStepCart">
-        <div class="cart-items" id="storeCartItems"></div>
+    <!-- PASO 1: Carrito + Entrega + Datos del comprador -->
+    <div id="storeStepCart" class="store-step-wrap">
+        <div class="cart-modal-body">
+            <!-- 1. Resumen -->
+            <div class="cart-section-card">
+                <div class="cart-section-label">
+                    <span>Resumen</span>
+                    <span id="storeItemCountLabel"></span>
+                </div>
+                <div class="cart-items" id="storeCartItems"></div>
+            </div>
 
-        <div class="cart-total">
-            Total: $<span id="storeCartTotal">0</span>
-        </div>
-
-        <div class="checkout-section">
-            <div class="input-group">
-                <input type="text" id="storeName" placeholder="Nombre y apellido" required autocomplete="name">
-            </div>
-            <div class="input-group">
-                <input type="email" id="storeEmail" placeholder="Email (para el comprobante)" required autocomplete="email">
-            </div>
-            <div class="input-group">
-                <input type="tel" id="storePhone" placeholder="Teléfono / WhatsApp" required autocomplete="tel">
-            </div>
-            <div class="input-group">
+            <!-- 2. Modo de entrega -->
+            <div class="cart-section-card">
+                <div class="cart-section-label"><span>¿Cómo lo recibís?</span></div>
                 <div class="delivery-toggle">
                     <button type="button" class="delivery-btn active" id="storeBtnRetiro" onclick="setStoreDelivery('retiro')">🏪 Retiro en local</button>
                     <button type="button" class="delivery-btn" id="storeBtnEnvio" onclick="setStoreDelivery('envio')">🛵 Envío a domicilio</button>
@@ -59,11 +60,11 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
                             <input type="text" id="storeAddress" placeholder="Calle y altura (ej. Av. Colón 2500)" autocomplete="street-address">
                             <button type="button" class="btn-calc-ship" id="storeCalcShipBtn" onclick="quoteStoreShipping()">📍 Calcular</button>
                         </div>
-                        <input type="text" id="storeFloor" placeholder="Piso / Depto" maxlength="80" style="margin-top:6px;">
+                        <input type="text" id="storeFloor" placeholder="Piso / Depto" maxlength="80" style="margin-top:8px;">
                         <div id="storeShippingQuoteBox" class="shipping-quote-box"></div>
                     <?php else: ?>
                         <input type="text" id="storeAddress" placeholder="Dirección completa de entrega" autocomplete="street-address">
-                        <input type="text" id="storeFloor" placeholder="Piso / Depto" maxlength="80" style="margin-top:6px;">
+                        <input type="text" id="storeFloor" placeholder="Piso / Depto" maxlength="80" style="margin-top:8px;">
                     <?php endif; ?>
                 </div>
                 <div id="storeShippingNotice" class="store-shipping-note">
@@ -76,38 +77,65 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
                     <?php endif; ?>
                 </div>
             </div>
+
+            <!-- 3. Datos del comprador -->
+            <div class="cart-section-card">
+                <div class="cart-section-label"><span>Tus datos</span></div>
+                <div class="input-group">
+                    <input type="text" id="storeName" placeholder="Nombre y apellido" required autocomplete="name">
+                </div>
+                <div class="input-row-2">
+                    <div class="input-group">
+                        <input type="email" id="storeEmail" placeholder="Email (comprobante)" required autocomplete="email">
+                    </div>
+                    <div class="input-group">
+                        <input type="tel" id="storePhone" placeholder="Teléfono / WhatsApp" required autocomplete="tel">
+                    </div>
+                </div>
+            </div>
+
+            <div id="storeInlineError" class="cart-inline-error" role="alert"></div>
         </div>
 
-        <div class="cart-actions">
-            <button type="button" class="clear-cart" onclick="clearStoreCart()">Vaciar</button>
-            <button type="button" class="send-order" id="storeContinueBtn" onclick="checkoutStore()">Continuar al pago</button>
+        <div class="cart-modal-footer">
+            <div class="cart-total-row">
+                <span>Total</span>
+                <span class="cart-total-amount">$<span id="storeCartTotal">0</span></span>
+            </div>
+            <div class="cart-actions">
+                <button type="button" class="clear-cart" onclick="clearStoreCart()">Vaciar</button>
+                <button type="button" class="send-order" id="storeContinueBtn" onclick="checkoutStore()">Continuar al pago →</button>
+            </div>
         </div>
     </div>
 
     <!-- PASO 2: Confirmación + Enlace <a> directo hacia Mercado Pago (Universal Link iOS/Android) -->
-    <div id="storeStepPay" style="display:none;">
-        <?php if ($__mp_sandbox): ?>
-            <div class="store-sandbox-pill">🧪 Modo Prueba (Sandbox) — No se realizan cobros reales</div>
-        <?php endif; ?>
-        <div class="store-pay-summary">
-            <div>
-                <div style="font-size:.82rem;color:#6b5a45;">Pedido <strong id="storePayRef" style="color:var(--azul-elec);font-size:.9rem;"></strong></div>
-                <div id="storePaySummaryMeta" style="font-size:.82rem;color:#6b5a45;margin-top:2px;"></div>
-                <div style="margin-top:6px;">Total a pagar: <strong>$<span id="storePayTotal">0</span></strong></div>
+    <div id="storeStepPay" class="store-step-wrap" style="display:none;">
+        <div class="cart-modal-body">
+            <?php if ($__mp_sandbox): ?>
+                <div class="store-sandbox-pill">🧪 Modo Prueba (Sandbox) — No se realizan cobros reales</div>
+            <?php endif; ?>
+            <div class="store-pay-summary">
+                <div style="font-size:.82rem;color:#654F38;">Pedido <strong id="storePayRef" style="color:var(--azul-elec);font-size:.94rem;"></strong></div>
+                <div id="storePaySummaryMeta" style="font-size:.86rem;color:#654F38;margin-top:4px;"></div>
+                <div style="margin-top:8px;padding-top:8px;border-top:1px dashed #E2D6BE;display:flex;justify-content:space-between;align-items:baseline;">
+                    <span>Total a pagar</span>
+                    <strong>$<span id="storePayTotal">0</span></strong>
+                </div>
             </div>
-        </div>
 
-        <div class="store-mp-app-wrap">
-            <a id="storeMpAppLink" class="store-mp-app-btn" href="#">
-                💳 Pagar con Mercado Pago
-            </a>
-            <p class="store-mp-hint">
-                Tocá el botón para abrir Mercado Pago y confirmar tu compra de forma segura.
-            </p>
-        </div>
+            <div class="store-mp-app-wrap">
+                <a id="storeMpAppLink" class="store-mp-app-btn" href="#">
+                    💳 Pagar con Mercado Pago
+                </a>
+                <p class="store-mp-hint">
+                    Tocá el botón para abrir Mercado Pago y confirmar tu compra de forma segura.
+                </p>
+            </div>
 
-        <div style="text-align:center;margin-top:10px;">
-            <button type="button" class="store-back-link" onclick="backToStoreCartStep()">← Editar datos o productos</button>
+            <div style="text-align:center;">
+                <button type="button" class="store-back-link" onclick="backToStoreCartStep()">← Editar datos o productos</button>
+            </div>
         </div>
     </div>
 </div>
@@ -118,12 +146,51 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
     const STORE_DYNAMIC_SHIPPING = <?php echo json_encode($__store_dyn_ship); ?>;
     let storeDeliveryType        = 'retiro';
     let storeShippingQuote       = null;
+    let lastStoreTotal           = 0;
 
     function fmtStoreArs(amount) {
         if (typeof window.fmtArs === 'function') return window.fmtArs(amount);
         const n = Math.round((Number(amount) || 0) * 100) / 100;
         const digits = Number.isInteger(n) ? 0 : 2;
         return n.toLocaleString('es-AR', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+    }
+
+    function rrbbTrackStoreEvent(step, label, value) {
+        try {
+            window.dataLayer = window.dataLayer || [];
+            const ev = { event: 'tienda_' + step, tienda_step: step };
+            if (label) ev.event_label = String(label);
+            if (typeof value === 'number' && !isNaN(value)) ev.value = Number(value.toFixed(2));
+            window.dataLayer.push(ev);
+            if (typeof window.rrbbTrackBeacon === 'function') {
+                const payload = { type: 'funnel', step: step };
+                if (label) payload.item_name = String(label).slice(0, 160);
+                if (typeof value === 'number' && !isNaN(value)) payload.value = Number(value.toFixed(2));
+                window.rrbbTrackBeacon(payload);
+            }
+        } catch (e) {}
+    }
+
+    function showStoreError(msg, focusEl) {
+        const box = document.getElementById('storeInlineError');
+        if (box) {
+            box.textContent = msg;
+            box.classList.add('show');
+            box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        } else {
+            alert(msg);
+        }
+        if (focusEl && typeof focusEl.focus === 'function') {
+            setTimeout(() => focusEl.focus(), 120);
+        }
+    }
+
+    function clearStoreError() {
+        const box = document.getElementById('storeInlineError');
+        if (box) {
+            box.textContent = '';
+            box.classList.remove('show');
+        }
     }
 
     function storeCartLineKey(item) {
@@ -143,16 +210,18 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
     }
 
     if (typeof window.scrollToCategory !== 'function') {
-        window.scrollToCategory = function (id, event) {
+        window.scrollToCategory = function (id, event, linkEl) {
             if (event) event.preventDefault();
             const el = document.getElementById(id);
             if (el) {
-                const navMenu = document.querySelector('.nav-menu');
-                const section = el.closest('.menu-container') || document;
-                const submenu = section.querySelector('.category-submenu');
-                const offset  = (submenu ? submenu.offsetHeight : 0) + (navMenu ? navMenu.offsetHeight + 16 : 8);
+                const sticky = document.querySelector('.store-nav-sticky') || document.querySelector('.category-submenu');
+                const offset = (sticky ? sticky.offsetHeight : 0) + 12;
                 const y = el.getBoundingClientRect().top + window.pageYOffset - offset;
                 window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
+            }
+            if (linkEl) {
+                document.querySelectorAll('.category-submenu a').forEach(a => a.classList.remove('is-active'));
+                linkEl.classList.add('is-active');
             }
         };
     }
@@ -206,32 +275,43 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
         }
     }
 
-    document.addEventListener('click', function (e) {
-        const pill = e.target.closest('.store-variant-pill');
-        if (pill) return;
-
-        const card = e.target.closest('.store-card');
+    function incrementStoreCardItem(card) {
         if (!card || card.classList.contains('store-soldout')) return;
-
         const activeVar = card.querySelector('.store-variant-pill.active') || card.querySelector('.store-variant-pill');
         let itemName  = card.dataset.itemName || '';
         let itemPrice = parseFloat(card.dataset.itemPrice) || 0;
         let variantId = '';
-
         if (activeVar) {
             itemPrice = parseFloat(activeVar.dataset.variantPrice) || 0;
             const vName = activeVar.dataset.variantName || '';
             variantId = activeVar.dataset.variantId ? ('v' + activeVar.dataset.variantId) : '';
             if (vName) itemName = `${itemName} — ${vName}`;
         }
-
         addStoreItem(card.dataset.itemId, itemName, itemPrice, card.dataset.itemImage || '', variantId);
-
         const toast = card.querySelector('.added-toast');
         if (toast) {
             toast.classList.add('show');
             setTimeout(() => toast.classList.remove('show'), 1200);
         }
+    }
+
+    function decrementStoreCardItem(card) {
+        if (!card) return;
+        const id = String(card.dataset.itemId || '');
+        const cart = getStoreCart();
+        for (let i = cart.length - 1; i >= 0; i--) {
+            if (String(cart[i].id) === id) {
+                changeStoreQty(storeCartLineKey(cart[i]), -1);
+                return;
+            }
+        }
+    }
+
+    document.addEventListener('click', function (e) {
+        if (e.target.closest('.store-variant-pill') || e.target.closest('.card-stepper')) return;
+        const card = e.target.closest('.store-card');
+        if (!card || card.classList.contains('store-soldout')) return;
+        incrementStoreCardItem(card);
     });
 
     function changeStoreQty(lineKey, delta) {
@@ -239,6 +319,9 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
         const item = cart.find(i => storeCartLineKey(i) === lineKey);
         if (!item) return;
         item.quantity = (Number(item.quantity) || 1) + delta;
+        if (delta < 0) {
+            rrbbTrackStoreEvent('remove_from_cart', item.name, Number(item.price) || 0);
+        }
         if (item.quantity <= 0) {
             cart = cart.filter(i => storeCartLineKey(i) !== lineKey);
         }
@@ -247,19 +330,47 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
         if (cart.length === 0) closeStoreCart();
     }
 
+    function syncStoreCardBadges(cart) {
+        const qtyById = {};
+        cart.forEach(it => {
+            const k = String(it.id || '');
+            qtyById[k] = (qtyById[k] || 0) + (Number(it.quantity) || 1);
+        });
+        document.querySelectorAll('.store-card[data-item-id]').forEach(card => {
+            const id = String(card.dataset.itemId || '');
+            const q = qtyById[id] || 0;
+            card.classList.toggle('in-cart', q > 0);
+            const pill = card.querySelector('.card-qty-pill');
+            if (pill) pill.textContent = q > 0 ? ('×' + q) : '';
+            const stepper = card.querySelector('.card-stepper');
+            const addBtn  = card.querySelector('.store-add-btn');
+            if (stepper && addBtn) {
+                stepper.classList.toggle('is-visible', q > 0);
+                addBtn.style.display = q > 0 ? 'none' : 'inline-flex';
+                const numEl = stepper.querySelector('.card-step-qty');
+                if (numEl) numEl.textContent = String(q);
+            }
+        });
+    }
+
     function updateStoreCartUI() {
-        const cart      = getStoreCart();
-        const count     = document.getElementById('storeCartCount');
-        const totalEl   = document.getElementById('storeCartTotal');
-        const itemsEl   = document.getElementById('storeCartItems');
-        const container = document.getElementById('storeCartContainer');
+        const cart        = getStoreCart();
+        const count       = document.getElementById('storeCartCount');
+        const barTotal    = document.getElementById('storeCartBarTotal');
+        const totalEl     = document.getElementById('storeCartTotal');
+        const itemsEl     = document.getElementById('storeCartItems');
+        const container   = document.getElementById('storeCartContainer');
+        const countLabel  = document.getElementById('storeItemCountLabel');
+        const continueBtn = document.getElementById('storeContinueBtn');
         if (!count || !totalEl || !itemsEl || !container) return;
+
+        syncStoreCardBadges(cart);
 
         let total = 0, itemCount = 0;
         itemsEl.innerHTML = '';
 
         if (cart.length === 0) {
-            itemsEl.innerHTML = '<p style="text-align:center; padding:14px 0;">Tu carrito está vacío.</p>';
+            itemsEl.innerHTML = '<p style="text-align:center; padding:12px 0; color:#654F38;">Tu carrito está vacío.</p>';
         }
 
         cart.forEach(item => {
@@ -272,29 +383,32 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
             const row = document.createElement('div');
             row.className = 'store-cart-item';
 
-            const sciName = document.createElement('span');
-            sciName.className = 'sci-name';
-            sciName.textContent = item.name;
-
             const qtyWrap = document.createElement('span');
             qtyWrap.className = 'qty-controls';
             const btnMinus = document.createElement('button');
             btnMinus.type = 'button';
             btnMinus.textContent = '−';
+            btnMinus.setAttribute('aria-label', 'Quitar uno');
             btnMinus.onclick = () => changeStoreQty(lineKey, -1);
             const qtySpan = document.createElement('span');
             qtySpan.textContent = String(qty);
             const btnPlus = document.createElement('button');
             btnPlus.type = 'button';
             btnPlus.textContent = '+';
+            btnPlus.setAttribute('aria-label', 'Sumar uno');
             btnPlus.onclick = () => changeStoreQty(lineKey, 1);
             qtyWrap.append(btnMinus, qtySpan, btnPlus);
 
+            const sciName = document.createElement('span');
+            sciName.className = 'sci-name';
+            sciName.textContent = item.name;
+
             const priceSpan = document.createElement('span');
             priceSpan.style.fontWeight = '700';
+            priceSpan.style.whiteSpace = 'nowrap';
             priceSpan.textContent = '$' + fmtStoreArs(lineTotal);
 
-            row.append(sciName, qtyWrap, priceSpan);
+            row.append(qtyWrap, sciName, priceSpan);
             itemsEl.appendChild(row);
         });
 
@@ -308,15 +422,26 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
                     : '';
                 const shipRow = document.createElement('div');
                 shipRow.className = 'store-cart-item store-shipping-row';
-                shipRow.innerHTML = '<span class="sci-name">🛵 Envío a domicilio' + kmTxt + '</span><span>$' + fmtStoreArs(effShip) + '</span>';
+                shipRow.innerHTML = '<span class="sci-name">🛵 Envío a domicilio' + kmTxt + '</span><span style="font-weight:700;white-space:nowrap;">$' + fmtStoreArs(effShip) + '</span>';
                 itemsEl.appendChild(shipRow);
                 total += effShip;
             }
         }
 
+        lastStoreTotal = Number(total.toFixed(2));
+        const fmtTot = fmtStoreArs(lastStoreTotal);
+
         count.textContent = itemCount;
-        totalEl.textContent = fmtStoreArs(total);
-        container.style.display = itemCount > 0 ? 'block' : 'none';
+        if (barTotal) barTotal.textContent = fmtTot;
+        totalEl.textContent = fmtTot;
+        if (countLabel) countLabel.textContent = itemCount === 1 ? '1 producto' : `${itemCount} productos`;
+        if (continueBtn && !continueBtn.disabled) {
+            continueBtn.textContent = `Continuar al pago · $${fmtTot} →`;
+        }
+
+        const hasItems = itemCount > 0;
+        container.style.display = hasItems ? 'block' : 'none';
+        document.body.classList.toggle('has-store-cart-bar', hasItems);
     }
 
     function showStoreCartButton() {
@@ -330,8 +455,8 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
         const titleEl  = document.getElementById('storeModalTitle');
         const stepCart = document.getElementById('storeStepCart');
         const stepPay  = document.getElementById('storeStepPay');
-        if (stepCart) stepCart.style.display = (step === 'cart') ? 'block' : 'none';
-        if (stepPay)  stepPay.style.display  = (step === 'pay')  ? 'block' : 'none';
+        if (stepCart) stepCart.style.display = (step === 'cart') ? 'flex' : 'none';
+        if (stepPay)  stepPay.style.display  = (step === 'pay')  ? 'flex' : 'none';
         if (titleEl)  titleEl.textContent    = (step === 'pay')  ? 'Confirmar y Pagar' : 'Tu Compra';
     }
 
@@ -343,16 +468,18 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
         const modal   = document.getElementById('storeCartModal');
         const overlay = document.getElementById('storeOverlay');
         if (!modal || !overlay) return;
-        const isVisible = modal.classList.contains('active') || modal.style.display === 'block';
+        const isVisible = modal.classList.contains('active');
         if (isVisible) {
             closeStoreCart();
             return;
         }
+        clearStoreError();
         showStoreStep('cart');
-        modal.style.display   = 'block';
+        modal.style.display   = 'flex';
         overlay.style.display = 'block';
         modal.classList.add('active');
         overlay.classList.add('active');
+        document.body.classList.add('modal-open');
         updateStoreCartUI();
 
         if (typeof window.rrbbTrack === 'function') {
@@ -377,17 +504,23 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
         const overlay = document.getElementById('storeOverlay');
         if (modal)   { modal.style.display = 'none'; modal.classList.remove('active'); }
         if (overlay) { overlay.style.display = 'none'; overlay.classList.remove('active'); }
+        document.body.classList.remove('modal-open');
         showStoreStep('cart');
     }
 
     function clearStoreCart() {
+        const prev = getStoreCart();
+        if (prev.length > 0) rrbbTrackStoreEvent('clear_cart', prev.length + ' items', lastStoreTotal);
         localStorage.removeItem(STORE_CART_KEY);
+        storeShippingQuote = null;
         updateStoreCartUI();
         closeStoreCart();
     }
 
     function setStoreDelivery(type) {
-        storeDeliveryType = (type === 'envio') ? 'envio' : 'retiro';
+        const nextType = (type === 'envio') ? 'envio' : 'retiro';
+        const changed = (nextType !== storeDeliveryType);
+        storeDeliveryType = nextType;
         const btnR = document.getElementById('storeBtnRetiro');
         const btnE = document.getElementById('storeBtnEnvio');
         const addr = document.getElementById('storeAddressGroup');
@@ -396,6 +529,8 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
         if (btnE) btnE.classList.toggle('active', storeDeliveryType === 'envio');
         if (addr) addr.style.display = storeDeliveryType === 'envio' ? 'block' : 'none';
         if (note) note.style.display = storeDeliveryType === 'envio' ? 'block' : 'none';
+        if (changed) rrbbTrackStoreEvent('delivery_mode', storeDeliveryType);
+        clearStoreError();
         updateStoreCartUI();
     }
 
@@ -412,6 +547,7 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
                 box.className = 'shipping-quote-box err';
                 box.textContent = 'Ingresá calle y altura (ej. Av. Colón 2500) para calcular el envío.';
             }
+            rrbbTrackStoreEvent('shipping_quote_fail', 'short_address');
             updateStoreCartUI();
             return null;
         }
@@ -436,12 +572,16 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
                     box.className = 'shipping-quote-box ok';
                     box.textContent = `📍 ${data.formatted_address} (${kmTxt} km) — Envío: $${fmtStoreArs(data.cost)}`;
                 }
+                const note = document.getElementById('storeShippingNotice');
+                if (note) note.style.display = 'none';
+                rrbbTrackStoreEvent('shipping_quote_ok', Number(data.distance_km || 0).toFixed(1) + ' km', Number(data.cost) || 0);
             } else {
                 storeShippingQuote = null;
                 if (box) {
                     box.className = 'shipping-quote-box err';
                     box.textContent = (data && data.error) ? data.error : 'No pudimos calcular el envío para esa dirección.';
                 }
+                rrbbTrackStoreEvent('shipping_quote_fail', address.slice(0, 80));
             }
         } catch (err) {
             storeShippingQuote = null;
@@ -449,6 +589,7 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
                 box.className = 'shipping-quote-box err';
                 box.textContent = 'Error de conexión al calcular el envío. Intentá nuevamente.';
             }
+            rrbbTrackStoreEvent('shipping_quote_fail', 'network_error');
         }
         if (btn) { btn.disabled = false; btn.textContent = '📍 Calcular'; }
         updateStoreCartUI();
@@ -456,25 +597,53 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
     }
 
     async function checkoutStore() {
+        clearStoreError();
         const cart = getStoreCart();
-        if (cart.length === 0) { alert('Tu carrito está vacío.'); return; }
+        if (cart.length === 0) {
+            rrbbTrackStoreEvent('checkout_error', 'empty_cart');
+            showStoreError('Tu carrito está vacío.');
+            return;
+        }
 
-        const name    = document.getElementById('storeName').value.trim();
-        const email   = document.getElementById('storeEmail').value.trim();
-        const phone   = document.getElementById('storePhone').value.trim();
-        const address = document.getElementById('storeAddress')?.value.trim() || '';
-        const floor   = document.getElementById('storeFloor')?.value.trim() || '';
+        const nameEl  = document.getElementById('storeName');
+        const emailEl = document.getElementById('storeEmail');
+        const phoneEl = document.getElementById('storePhone');
+        const addrEl  = document.getElementById('storeAddress');
+        const floorEl = document.getElementById('storeFloor');
 
-        if (!name)  { alert('Ingresá tu nombre y apellido.'); return; }
-        if (!email) { alert('Ingresá tu email.'); return; }
-        if (!phone) { alert('Ingresá tu teléfono o WhatsApp.'); return; }
-        if (storeDeliveryType === 'envio' && !address) { alert('Ingresá la dirección completa de entrega.'); return; }
+        const name    = nameEl ? nameEl.value.trim() : '';
+        const email   = emailEl ? emailEl.value.trim() : '';
+        const phone   = phoneEl ? phoneEl.value.trim() : '';
+        const address = addrEl ? addrEl.value.trim() : '';
+        const floor   = floorEl ? floorEl.value.trim() : '';
+
+        if (storeDeliveryType === 'envio' && !address) {
+            rrbbTrackStoreEvent('checkout_error', 'missing_address');
+            showStoreError('Ingresá la dirección completa de entrega.', addrEl);
+            return;
+        }
+        if (!name) {
+            rrbbTrackStoreEvent('checkout_error', 'missing_name');
+            showStoreError('Ingresá tu nombre y apellido.', nameEl);
+            return;
+        }
+        if (!email) {
+            rrbbTrackStoreEvent('checkout_error', 'missing_email');
+            showStoreError('Ingresá tu email para enviarte el comprobante.', emailEl);
+            return;
+        }
+        if (!phone) {
+            rrbbTrackStoreEvent('checkout_error', 'missing_phone');
+            showStoreError('Ingresá tu teléfono o WhatsApp.', phoneEl);
+            return;
+        }
 
         if (storeDeliveryType === 'envio' && STORE_DYNAMIC_SHIPPING) {
             if (!storeShippingQuote || !storeShippingQuote.ok || storeShippingQuote.address !== address) {
                 const q = await quoteStoreShipping();
                 if (!q || !q.ok) {
-                    alert('Verificá tu dirección de envío antes de continuar.');
+                    rrbbTrackStoreEvent('checkout_error', 'shipping_not_quoted');
+                    showStoreError('Calculá tu dirección de envío antes de continuar.', addrEl);
                     return;
                 }
             }
@@ -537,12 +706,14 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
                 if (btn) { btn.disabled = false; btn.textContent = prevText; }
                 showStoreStep('pay');
             } else {
-                alert(data.error || 'No se pudo iniciar el pago. Intentá de nuevo.');
+                rrbbTrackStoreEvent('checkout_error', 'mp_pref_error');
+                showStoreError(data.error || 'No se pudo iniciar el pago. Intentá de nuevo.');
                 if (btn) { btn.disabled = false; btn.textContent = prevText; }
             }
         } catch (err) {
             console.error(err);
-            alert('Error de conexión al iniciar el pago.');
+            rrbbTrackStoreEvent('checkout_error', 'network_error');
+            showStoreError('Error de conexión al iniciar el pago.');
             if (btn) { btn.disabled = false; btn.textContent = prevText; }
         }
     }
@@ -575,6 +746,13 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
                 if (ev.key === 'Enter') { ev.preventDefault(); quoteStoreShipping(); }
             });
         }
+
+        document.addEventListener('keydown', function(ev) {
+            if (ev.key === 'Escape') {
+                const modal = document.getElementById('storeCartModal');
+                if (modal && modal.classList.contains('active')) closeStoreCart();
+            }
+        });
 
         updateStoreCartUI();
     });
