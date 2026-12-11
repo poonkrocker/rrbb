@@ -508,6 +508,37 @@ body.secret-mode .pizza-item.secret-item { display: flex; }
   max-width: calc(100% - 10px);
 }
 
+.pizza-item.is-pizza-semana {
+  border-color: #E2A39C;
+  background: #FFFDFB;
+}
+
+.pizza-semana-ribbon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 10px;
+  margin-bottom: 3px;
+  border-radius: 8px;
+  background: linear-gradient(90deg, var(--rojo-d) 0%, var(--rojo) 50%, #D92B20 100%);
+  color: #fff;
+  font-family: var(--font-body);
+  font-size: .76rem;
+  font-weight: 800;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  line-height: 1.2;
+  text-align: center;
+  box-shadow: 0 2px 8px rgba(204, 20, 20, .22);
+}
+.pizza-semana-ribbon .psr-star {
+  color: var(--amarillo);
+  font-size: .82rem;
+  line-height: 1;
+}
+
 .card-qty-pill {
   position: absolute;
   bottom: 6px;
