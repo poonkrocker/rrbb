@@ -33,6 +33,8 @@ if (!empty($item['is_weekly_special'])) {
 } elseif (!empty($item['is_secret_menu'])) {
     $badge_text = '¡Carta Secreta!';
 }
+$__badge_norm = mb_strtolower($badge_text, 'UTF-8');
+$is_pizza_semana_ribbon = ($badge_text !== '' && strpos($__badge_norm, 'pizza de la semana') !== false);
 
 require_once __DIR__ . '/_seo_helpers.php';
 
@@ -49,7 +51,7 @@ $__has_vegan = !empty($item['has_vegan_option']);
 $__is_featured = !empty($item['is_weekly_special']);
 ?>
 <article id="<?php echo htmlspecialchars($itemAnchor, ENT_QUOTES, 'UTF-8'); ?>"
-         class="pizza-item <?php echo !empty($item['is_secret_menu']) ? 'secret-item' : ''; ?> <?php echo $has_variants ? 'has-variants' : ''; ?>"
+         class="pizza-item <?php echo !empty($item['is_secret_menu']) ? 'secret-item' : ''; ?> <?php echo $has_variants ? 'has-variants' : ''; ?> <?php echo $is_pizza_semana_ribbon ? 'is-pizza-semana' : ''; ?>"
          data-item-id="<?php echo (int)$item['id']; ?>"
          data-item-name="<?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?>"
          data-item-price="<?php echo (float)$item['price']; ?>"
@@ -67,7 +69,7 @@ $__is_featured = !empty($item['is_weekly_special']);
 
     <div class="card-main-row">
         <div class="img-wrapper">
-            <?php if ($badge_text !== ''): ?>
+            <?php if ($badge_text !== '' && !$is_pizza_semana_ribbon): ?>
                 <span class="weekly-special-label"><?php echo htmlspecialchars($badge_text, ENT_QUOTES, 'UTF-8'); ?></span>
             <?php endif; ?>
             <img src="<?php echo htmlspecialchars($imgUrl, ENT_QUOTES, 'UTF-8'); ?>"
@@ -84,6 +86,13 @@ $__is_featured = !empty($item['is_weekly_special']);
         </div>
 
         <div class="card-info-col">
+            <?php if ($is_pizza_semana_ribbon): ?>
+                <div class="pizza-semana-ribbon">
+                    <span class="psr-star" aria-hidden="true">★</span>
+                    <span><?php echo htmlspecialchars($badge_text, ENT_QUOTES, 'UTF-8'); ?></span>
+                    <span class="psr-star" aria-hidden="true">★</span>
+                </div>
+            <?php endif; ?>
             <div class="item-title-row">
                 <<?php echo $__item_htag; ?>><?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?></<?php echo $__item_htag; ?>>
                 <?php if ($__has_vegan): ?>
