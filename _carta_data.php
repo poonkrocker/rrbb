@@ -398,14 +398,40 @@ try {
     $available_extras = [];
 }
 
-// ── 5. Datos de transferencia editables (site_settings) ──
-$transfer_alias  = 'RRBBPIZZA';
-$transfer_holder = 'Ezequiel Urquidi';
+// ── 5. Datos de transferencia editables + exclusiones de extras por producto (site_settings) ──
+$transfer_alias          = 'RRBBPIZZA';
+$transfer_holder         = 'Ezequiel Urquidi';
+$excluded_extras_by_item = [];
 try {
-    $ts = $pdo->query("SELECT setting_key, setting_value FROM site_settings WHERE setting_key IN ('transfer_alias','transfer_holder')");
+    $ts = $pdo->query("SELECT setting_key, setting_value FROM site_settings WHERE setting_key IN ('transfer_alias','transfer_holder','item_excluded_extras')");
     foreach ($ts->fetchAll(PDO::FETCH_ASSOC) as $row) {
         if ($row['setting_key'] === 'transfer_alias'  && trim((string)$row['setting_value']) !== '') $transfer_alias  = trim((string)$row['setting_value']);
         if ($row['setting_key'] === 'transfer_holder' && trim((string)$row['setting_value']) !== '') $transfer_holder = trim((string)$row['setting_value']);
+        if ($row['setting_key'] === 'item_excluded_extras') {
+            $parsedEx = json_decode((string)$row['setting_value'], true);
+            if (is_array($parsedEx)) {
+                foreach ($parsedEx as $kItemId => $exList) {
+                    $iid = (int)$kItemId;
+                    if ($iid <= 0 || !is_array($exList) || empty($exList)) continue;
+                    $ruleAll = false;
+                    $ruleIds = [];
+                    foreach ($exList as $exVal) {
+                        if ($exVal === '*' || $exVal === 'all') {
+                            $ruleAll = true;
+                            break;
+                        }
+                        $eid = (int)$exVal;
+                        if ($eid > 0) $ruleIds[$eid] = true;
+                    }
+                    if ($ruleAll || !empty($ruleIds)) {
+                        $excluded_extras_by_item[$iid] = [
+                            'all' => $ruleAll,
+                            'ids' => $ruleIds,
+                        ];
+                    }
+                }
+            }
+        }
     }
 } catch (Throwable $e) {
     // Valores por defecto
