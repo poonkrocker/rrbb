@@ -12,29 +12,34 @@ if (!function_exists('rrbbGetDeepSeekConfig')) {
         $cfg = is_array($config) ? $config : [];
         $ds  = (isset($cfg['deepseek']) && is_array($cfg['deepseek'])) ? $cfg['deepseek'] : [];
 
-        $apiKey = trim((string)(
-            $ds['api_key']
-            ?? $ds['key']
-            ?? $cfg['deepseek_api_key']
-            ?? $cfg['deepseek_key']
-            ?? $cfg['DEEPSEEK_API_KEY']
-            ?? getenv('DEEPSEEK_API_KEY')
-            ?: ''
-        ));
+        $pickFirst = static function (array $candidates, string $default = ''): string {
+            foreach ($candidates as $c) {
+                if (is_string($c) || is_numeric($c)) {
+                    $v = trim((string)$c);
+                    if ($v !== '') return $v;
+                }
+            }
+            return $default;
+        };
 
-        $model = trim((string)(
-            ($ds['model']
-            ?? $cfg['deepseek_model']
-            ?? '')
-            ?: 'deepseek-chat'
-        ));
+        $apiKey = $pickFirst([
+            $ds['api_key'] ?? null,
+            $ds['key'] ?? null,
+            $cfg['deepseek_api_key'] ?? null,
+            $cfg['deepseek_key'] ?? null,
+            $cfg['DEEPSEEK_API_KEY'] ?? null,
+            getenv('DEEPSEEK_API_KEY') ?: null,
+        ], '');
 
-        $apiUrl = trim((string)(
-            ($ds['api_url']
-            ?? $cfg['deepseek_api_url']
-            ?? '')
-            ?: 'https://api.deepseek.com/chat/completions'
-        ));
+        $model = $pickFirst([
+            $ds['model'] ?? null,
+            $cfg['deepseek_model'] ?? null,
+        ], 'deepseek-chat');
+
+        $apiUrl = $pickFirst([
+            $ds['api_url'] ?? null,
+            $cfg['deepseek_api_url'] ?? null,
+        ], 'https://api.deepseek.com/chat/completions');
 
         return [
             'api_key'  => $apiKey,
@@ -254,6 +259,99 @@ if (!function_exists('rrbbExtractIngredientsFallback')) {
     }
 }
 
+if (!function_exists('rrbbNormalizeIngredientList')) {
+    function rrbbNormalizeIngredientList($raw): array {
+        $items = [];
+        if (is_array($raw)) {
+            $items = $raw;
+        } elseif (is_string($raw)) {
+            $s = preg_replace('/^ingredientes\s*:\s*/iu', '', trim($raw));
+            $s = preg_replace('/\r?\n+/', ', ', (string)$s);
+            $items = explode(',', (string)$s);
+        }
+        $out  = [];
+        $seen = [];
+        foreach ($items as $x) {
+            if (!is_string($x) && !is_numeric($x)) continue;
+            $clean = mb_strtolower(trim((string)$x, " \t\n\r\0\x0B.,;•-*\"'"), 'UTF-8');
+            $clean = preg_replace('/\s+/', ' ', $clean);
+            if ($clean === '' || mb_strlen($clean, 'UTF-8') < 2) continue;
+            if (!isset($seen[$clean])) {
+                $seen[$clean] = true;
+                $out[] = $clean;
+            }
+        }
+        return $out;
+    }
+
+    function rrbbDeepSeekChatPost(array $dsCfg, array $payload, int $timeout = 18): array {
+        $body = json_encode($payload, JSON_UNESCAPED_UNICODE);
+        if ($body === false) {
+            return ['ok' => false, 'code' => 0, 'error' => 'json_encode_error', 'content' => ''];
+        }
+
+        $raw     = false;
+        $code    = 0;
+        $curlErr = '';
+
+        if (function_exists('curl_init')) {
+            $ch = curl_init($dsCfg['api_url']);
+            curl_setopt_array($ch, [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_POST           => true,
+                CURLOPT_HTTPHEADER     => [
+                    'Content-Type: application/json',
+                    'Authorization: Bearer ' . $dsCfg['api_key'],
+                ],
+                CURLOPT_POSTFIELDS     => $body,
+                CURLOPT_TIMEOUT        => $timeout,
+                CURLOPT_CONNECTTIMEOUT => 5,
+            ]);
+            $raw     = curl_exec($ch);
+            $code    = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $curlErr = curl_error($ch);
+            curl_close($ch);
+        } else {
+            $ctx = stream_context_create([
+                'http' => [
+                    'method'        => 'POST',
+                    'header'        => "Content-Type: application/json\r\nAuthorization: Bearer " . $dsCfg['api_key'] . "\r\n",
+                    'content'       => $body,
+                    'timeout'       => $timeout,
+                    'ignore_errors' => true,
+                ],
+            ]);
+            $raw = @file_get_contents($dsCfg['api_url'], false, $ctx);
+            if (isset($http_response_header[0]) && preg_match('/\s(\d{3})\s/', $http_response_header[0], $m)) {
+                $code = (int)$m[1];
+            }
+            if ($raw === false) {
+                $curlErr = 'stream_request_failed';
+            }
+        }
+
+        if ($raw === false) {
+            return ['ok' => false, 'code' => $code, 'error' => ($curlErr !== '' ? $curlErr : 'network_error'), 'content' => ''];
+        }
+        if ($code < 200 || $code >= 300) {
+            $errMsg = 'HTTP ' . $code;
+            $jErr   = json_decode((string)$raw, true);
+            if (is_array($jErr) && !empty($jErr['error']['message'])) {
+                $errMsg .= ': ' . substr((string)$jErr['error']['message'], 0, 120);
+            }
+            return ['ok' => false, 'code' => $code, 'error' => $errMsg, 'content' => ''];
+        }
+
+        $json    = json_decode((string)$raw, true);
+        $content = trim((string)($json['choices'][0]['message']['content'] ?? ''));
+        if ($content === '') {
+            return ['ok' => false, 'code' => $code, 'error' => 'empty_response', 'content' => ''];
+        }
+
+        return ['ok' => true, 'code' => $code, 'error' => '', 'content' => $content];
+    }
+}
+
 if (!function_exists('rrbbExtractIngredientsWithDeepSeek')) {
     /**
      * Extrae ingredientes limpios y separados por coma usando DeepSeek (con caché en site_settings).
@@ -282,7 +380,7 @@ if (!function_exists('rrbbExtractIngredientsWithDeepSeek')) {
             . "Pizza: {$name}\n"
             . "Descripción: {$desc}";
 
-        $body = json_encode([
+        $res = rrbbDeepSeekChatPost($dsCfg, [
             'model'       => $dsCfg['model'],
             'temperature' => 0,
             'max_tokens'  => 180,
@@ -290,60 +388,158 @@ if (!function_exists('rrbbExtractIngredientsWithDeepSeek')) {
                 ['role' => 'system', 'content' => 'Sos un asistente preciso que extrae listas limpias de ingredientes gastronómicos en español rioplatense.'],
                 ['role' => 'user',   'content' => $prompt],
             ],
-        ], JSON_UNESCAPED_UNICODE);
+        ], 8);
 
-        $raw = false;
-        $code = 0;
-        if (function_exists('curl_init')) {
-            $ch = curl_init($dsCfg['api_url']);
-            curl_setopt_array($ch, [
-                CURLOPT_RETURNTRANSFER => true,
-                CURLOPT_POST           => true,
-                CURLOPT_HTTPHEADER     => [
-                    'Content-Type: application/json',
-                    'Authorization: Bearer ' . $dsCfg['api_key'],
-                ],
-                CURLOPT_POSTFIELDS     => $body,
-                CURLOPT_TIMEOUT        => 15,
-                CURLOPT_CONNECTTIMEOUT => 5,
-            ]);
-            $raw  = curl_exec($ch);
-            $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-            curl_close($ch);
-        } else {
-            $ctx = stream_context_create([
-                'http' => [
-                    'method'        => 'POST',
-                    'header'        => "Content-Type: application/json\r\nAuthorization: Bearer " . $dsCfg['api_key'] . "\r\n",
-                    'content'       => $body,
-                    'timeout'       => 15,
-                    'ignore_errors' => true,
-                ],
-            ]);
-            $raw = @file_get_contents($dsCfg['api_url'], false, $ctx);
-            if (isset($http_response_header[0]) && preg_match('/\s(\d{3})\s/', $http_response_header[0], $m)) {
-                $code = (int)$m[1];
-            }
-        }
-
-        if ($raw !== false && $code >= 200 && $code < 300) {
-            $json = json_decode((string)$raw, true);
-            $content = trim((string)($json['choices'][0]['message']['content'] ?? ''));
-            if ($content !== '') {
-                $content = preg_replace('/^ingredientes\s*:\s*/iu', '', $content);
-                $content = preg_replace('/\r?\n+/', ', ', $content);
-                $parts = array_filter(array_map(static function ($x) {
-                    return mb_strtolower(trim((string)$x, " \t\n\r\0\x0B.,;•-*\"'"), 'UTF-8');
-                }, explode(',', $content)));
-                $parts = array_values(array_unique($parts));
-                if (!empty($parts)) {
-                    $cache[$hash] = $parts;
-                    return $parts;
-                }
+        if ($res['ok']) {
+            $parts = rrbbNormalizeIngredientList($res['content']);
+            if (!empty($parts)) {
+                $cache[$hash] = $parts;
+                return $parts;
             }
         }
 
         return rrbbExtractIngredientsFallback($desc);
+    }
+}
+
+if (!function_exists('rrbbExtractIngredientsBatchWithDeepSeek')) {
+    /**
+     * Extrae ingredientes para múltiples productos en lotes (1 sola llamada HTTP cada 20 pizzas)
+     * con presupuesto de tiempo máximo para evitar timeouts de PHP en hosting compartido.
+     *
+     * @param array<int,array<string,mixed>> $items
+     * @return array<int,string[]> Mapa [ item_id => [ing1, ing2, ...] ]
+     */
+    function rrbbExtractIngredientsBatchWithDeepSeek(PDO $pdo, ?array $config, array $items, array &$cache, array &$stats = []): array {
+        $stats = [
+            'total'          => count($items),
+            'cached'         => 0,
+            'deepseek_ok'    => 0,
+            'fallback'       => 0,
+            'deepseek_error' => '',
+        ];
+
+        $resultById    = [];
+        $uncachedByHash = []; // hash => ['key' => 'k0', 'name' => ..., 'desc' => ..., 'ids' => [...]]
+        $kIdx = 0;
+
+        foreach ($items as $row) {
+            $id   = (int)($row['id'] ?? 0);
+            $name = trim((string)($row['name'] ?? ''));
+            $desc = trim((string)($row['description'] ?? ''));
+            if ($desc === '') {
+                $resultById[$id] = [];
+                continue;
+            }
+            $hash = sha1(mb_strtolower($desc, 'UTF-8'));
+            if (isset($cache[$hash]) && is_array($cache[$hash]) && !empty($cache[$hash])) {
+                $resultById[$id] = $cache[$hash];
+                $stats['cached']++;
+                continue;
+            }
+            if (!isset($uncachedByHash[$hash])) {
+                $uncachedByHash[$hash] = [
+                    'key'  => 'k' . ($kIdx++),
+                    'hash' => $hash,
+                    'name' => $name,
+                    'desc' => $desc,
+                    'ids'  => [$id],
+                ];
+            } else {
+                $uncachedByHash[$hash]['ids'][] = $id;
+            }
+        }
+
+        if (empty($uncachedByHash)) {
+            return $resultById;
+        }
+
+        $dsCfg       = rrbbGetDeepSeekConfig($config);
+        $canCallAi   = $dsCfg['is_ready'];
+        $startedAt   = microtime(true);
+        $maxBudgetS  = 18.0; // Margen amplio respecto al límite de 30s de Ferozo
+        $chunks      = array_chunk(array_values($uncachedByHash), 20);
+
+        foreach ($chunks as $chunk) {
+            $batchResolved = false;
+
+            if ($canCallAi && (microtime(true) - $startedAt) < $maxBudgetS) {
+                $inputMap = [];
+                foreach ($chunk as $entry) {
+                    $inputMap[$entry['key']] = ($entry['name'] !== '' ? ($entry['name'] . ': ') : '') . $entry['desc'];
+                }
+
+                $prompt = "Extraé únicamente la lista de ingredientes culinarios de cada pizza artesanal argentina.\n"
+                    . "Reglas estrictas:\n"
+                    . "- Devolvé un ÚNICO objeto JSON donde cada clave coincide exactamente con la clave de entrada (ej. \"k0\", \"k1\"...)\n"
+                    . "  y su valor es un array de strings con los ingredientes en minúsculas.\n"
+                    . "- Quitá frases comerciales o conectores ('terminada con', 'base de', 'súper crocante').\n"
+                    . "- Mantené el detalle relevante de cada ingrediente (ej: 'mozzarella fior di latte', 'cebolla caramelizada').\n\n"
+                    . "Entrada JSON:\n" . json_encode($inputMap, JSON_UNESCAPED_UNICODE);
+
+                $res = rrbbDeepSeekChatPost($dsCfg, [
+                    'model'           => $dsCfg['model'],
+                    'temperature'     => 0,
+                    'max_tokens'      => 2000,
+                    'response_format' => ['type' => 'json_object'],
+                    'messages'        => [
+                        ['role' => 'system', 'content' => 'Sos un asistente preciso que responde únicamente con JSON válido extrayendo ingredientes gastronómicos en español rioplatense.'],
+                        ['role' => 'user',   'content' => $prompt],
+                    ],
+                ], 18);
+
+                if ($res['ok']) {
+                    $content = $res['content'];
+                    // Limpiar eventuales bloques ```json ... ``` si el modelo los incluyera
+                    $content = preg_replace('/^\s*```(?:json)?\s*|\s*```\s*$/i', '', $content);
+                    $parsed  = json_decode((string)$content, true);
+                    if (is_array($parsed)) {
+                        $batchResolved = true;
+                        $dirty = false;
+                        foreach ($chunk as $entry) {
+                            $k = $entry['key'];
+                            $parts = isset($parsed[$k]) ? rrbbNormalizeIngredientList($parsed[$k]) : [];
+                            if (!empty($parts)) {
+                                $cache[$entry['hash']] = $parts;
+                                $dirty = true;
+                                foreach ($entry['ids'] as $iid) {
+                                    $resultById[$iid] = $parts;
+                                    $stats['deepseek_ok']++;
+                                }
+                            } else {
+                                $fb = rrbbExtractIngredientsFallback($entry['desc']);
+                                foreach ($entry['ids'] as $iid) {
+                                    $resultById[$iid] = $fb;
+                                    $stats['fallback']++;
+                                }
+                            }
+                        }
+                        if ($dirty) {
+                            rrbbSaveIngredientCache($pdo, $cache);
+                        }
+                    } else {
+                        $stats['deepseek_error'] = 'invalid_json';
+                        $canCallAi = false;
+                    }
+                } else {
+                    $stats['deepseek_error'] = (string)$res['error'];
+                    error_log('DeepSeek batch extract failed: ' . $res['error']);
+                    $canCallAi = false; // No reintentar más lotes si falló la API
+                }
+            }
+
+            if (!$batchResolved) {
+                foreach ($chunk as $entry) {
+                    $fb = rrbbExtractIngredientsFallback($entry['desc']);
+                    foreach ($entry['ids'] as $iid) {
+                        $resultById[$iid] = $fb;
+                        $stats['fallback']++;
+                    }
+                }
+            }
+        }
+
+        return $resultById;
     }
 }
 
@@ -386,7 +582,13 @@ if (!function_exists('rrbbIsWeeklyPizzaCandidate')) {
         $wtxt = mb_strtolower(trim((string)($item['weekly_special_text'] ?? '')), 'UTF-8');
         if ($wtxt !== '' && strpos($wtxt, 'semana') !== false) return true;
         $catName = mb_strtolower(trim((string)($item['category_name'] ?? '')), 'UTF-8');
-        if ($isArchived && strpos($catName, 'pizza') !== false) return true;
+        if ($isArchived && (
+            strpos($catName, 'pizza') !== false
+            || strpos($catName, 'secreta') !== false
+            || strpos($catName, 'especial') !== false
+        )) {
+            return true;
+        }
         return false;
     }
 }

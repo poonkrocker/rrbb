@@ -25,7 +25,23 @@ $variants_use_modal = $variant_count > 3;
 $enable_extras     = $enable_extras ?? true;
 $cat_name_lower    = mb_strtolower((string)($category['name'] ?? ''), 'UTF-8');
 $is_pizza_category = (strpos($cat_name_lower, 'pizza') !== false || strpos($cat_name_lower, 'secreta') !== false);
-$show_extras       = $enable_extras && $is_pizza_category && !$variants_use_modal && !empty($available_extras);
+
+$item_extras = [];
+if ($enable_extras && $is_pizza_category && !$variants_use_modal && !empty($available_extras)) {
+    $__exMap  = (isset($excluded_extras_by_item) && is_array($excluded_extras_by_item)) ? $excluded_extras_by_item : [];
+    $__exRule = $__exMap[(int)$item['id']] ?? null;
+    if ($__exRule === null) {
+        $item_extras = $available_extras;
+    } elseif (empty($__exRule['all'])) {
+        $__exIds = is_array($__exRule['ids'] ?? null) ? $__exRule['ids'] : [];
+        foreach ($available_extras as $__ext) {
+            if (empty($__exIds[(int)$__ext['id']])) {
+                $item_extras[] = $__ext;
+            }
+        }
+    }
+}
+$show_extras = !empty($item_extras);
 
 $badge_text = '';
 if (!empty($item['is_weekly_special'])) {
@@ -133,7 +149,7 @@ $__is_featured = !empty($item['is_weekly_special']);
                 <div class="pizza-extras-container" onclick="event.stopPropagation()">
                     <span class="extras-label">Sumale a tu pizza:</span>
                     <div class="extras-pills">
-                        <?php foreach ($available_extras as $extra): ?>
+                        <?php foreach ($item_extras as $extra): ?>
                             <button type="button"
                                     class="extra-pill"
                                     data-extra-id="<?php echo (int)$extra['id']; ?>"
@@ -174,7 +190,7 @@ $__is_featured = !empty($item['is_weekly_special']);
                 <div class="pizza-extras-container">
                     <span class="extras-label">Sumale a tu pizza:</span>
                     <div class="extras-pills">
-                        <?php foreach ($available_extras as $extra): ?>
+                        <?php foreach ($item_extras as $extra): ?>
                             <button type="button"
                                     class="extra-pill"
                                     data-extra-id="<?php echo (int)$extra['id']; ?>"

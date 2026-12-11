@@ -149,13 +149,22 @@ try {
             $displayName .= ' (Vegana)';
         }
 
-        // Extras validados contra BD
+        // Extras validados contra BD (respetando exclusiones por producto)
+        $itemExRule         = (isset($excluded_extras_by_item) && is_array($excluded_extras_by_item))
+            ? ($excluded_extras_by_item[$id] ?? null)
+            : null;
+        $isExtraAllowed = static function (int $exId) use ($itemExRule): bool {
+            if ($itemExRule === null) return true;
+            if (!empty($itemExRule['all'])) return false;
+            return empty($itemExRule['ids'][$exId]);
+        };
+
         $resolvedExtraNames = [];
         $extrasUnitTotal    = 0.0;
         if (!empty($line['extraIds']) && is_array($line['extraIds'])) {
             foreach ($line['extraIds'] as $exIdRaw) {
                 $exId = (int)$exIdRaw;
-                if (isset($extrasById[$exId])) {
+                if (isset($extrasById[$exId]) && $isExtraAllowed($exId)) {
                     $resolvedExtraNames[] = $extrasById[$exId]['name'];
                     $extrasUnitTotal     += $extrasById[$exId]['price'];
                 }
@@ -164,7 +173,7 @@ try {
             $parts = preg_split('/,\s*\+?\s*/u', $mEx[1]);
             foreach ($parts as $pName) {
                 $k = mb_strtolower(trim((string)$pName), 'UTF-8');
-                if ($k !== '' && isset($extrasByName[$k])) {
+                if ($k !== '' && isset($extrasByName[$k]) && $isExtraAllowed((int)$extrasByName[$k]['id'])) {
                     $resolvedExtraNames[] = $extrasByName[$k]['name'];
                     $extrasUnitTotal     += $extrasByName[$k]['price'];
                 }

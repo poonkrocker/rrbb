@@ -108,6 +108,94 @@ function saveArchivedItemIds(PDO $pdo, array $idMap): void {
     ");
     $st->execute([json_encode($ids)]);
 }
+function getItemExcludedExtrasMap(PDO $pdo): array {
+    $raw = getSetting($pdo, 'item_excluded_extras', '{}');
+    $arr = json_decode($raw, true);
+    if (!is_array($arr)) return [];
+    $clean = [];
+    foreach ($arr as $k => $vals) {
+        $iid = (int)$k;
+        if ($iid <= 0 || !is_array($vals) || empty($vals)) continue;
+        if (in_array('*', $vals, true) || in_array('all', $vals, true)) {
+            $clean[(string)$iid] = ['*'];
+            continue;
+        }
+        $ids = array_values(array_unique(array_filter(array_map('intval', $vals), static fn($x) => $x > 0)));
+        if (!empty($ids)) {
+            sort($ids);
+            $clean[(string)$iid] = $ids;
+        }
+    }
+    return $clean;
+}
+function saveItemExcludedExtrasMap(PDO $pdo, array $map): void {
+    $st = $pdo->prepare("
+        INSERT INTO site_settings (setting_key, setting_value)
+        VALUES ('item_excluded_extras', ?)
+        ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)
+    ");
+    $st->execute([json_encode($map, JSON_UNESCAPED_UNICODE)]);
+}
+function getAvailableExtrasForEditor(PDO $pdo): array {
+    try {
+        $st = $pdo->query("
+            SELECT mi.id, mi.name, mi.price
+            FROM menu_items mi
+            JOIN categories c ON mi.category_id = c.id
+            WHERE LOWER(TRIM(c.name)) = 'extras'
+              AND mi.is_visible = 1
+            ORDER BY mi.display_order ASC, mi.price ASC
+        ");
+        return $st->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Throwable $e) {
+        return [];
+    }
+}
+function applyItemExcludedExtrasFromPost(PDO $pdo, int $itemId): void {
+    if ($itemId <= 0 || empty($_POST['extras_config_present'])) return;
+    $allExtras = getAvailableExtrasForEditor($pdo);
+    $allIds    = array_values(array_filter(array_map(static fn($e) => (int)$e['id'], $allExtras), static fn($x) => $x > 0));
+    $map       = getItemExcludedExtrasMap($pdo);
+    $key       = (string)$itemId;
+
+    if (!empty($_POST['disable_all_extras'])) {
+        $map[$key] = ['*'];
+        saveItemExcludedExtrasMap($pdo, $map);
+        return;
+    }
+
+    $allowedRaw = isset($_POST['allowed_extra_ids']) && is_array($_POST['allowed_extra_ids'])
+        ? $_POST['allowed_extra_ids']
+        : [];
+    $allowedIds = array_values(array_unique(array_filter(array_map('intval', $allowedRaw), static fn($x) => $x > 0)));
+    $excluded   = array_values(array_diff($allIds, $allowedIds));
+    sort($excluded);
+
+    if (empty($excluded)) {
+        if (isset($map[$key])) {
+            unset($map[$key]);
+            saveItemExcludedExtrasMap($pdo, $map);
+        }
+    } else {
+        $map[$key] = $excluded;
+        saveItemExcludedExtrasMap($pdo, $map);
+    }
+}
+function cleanupItemExcludedExtras(PDO $pdo, array $deletedIds): void {
+    if (empty($deletedIds)) return;
+    $map     = getItemExcludedExtrasMap($pdo);
+    $changed = false;
+    foreach ($deletedIds as $did) {
+        $k = (string)(int)$did;
+        if (isset($map[$k])) {
+            unset($map[$k]);
+            $changed = true;
+        }
+    }
+    if ($changed) {
+        saveItemExcludedExtrasMap($pdo, $map);
+    }
+}
 try { ensureSiteSettings($pdo); } catch (Throwable $e) { error_log('site_settings bootstrap: ' . $e->getMessage()); }
 $has_image_alt_col = ensureMenuSeoColumns($pdo);
 
@@ -856,6 +944,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 }
             }
 
+            // Guardar exclusiones de extras para este producto (ej. sin anchoas o sin ningún extra)
+            applyItemExcludedExtrasFromPost($pdo, $item_id);
+
             // Si es Pizza de la semana, registrar su ventana Jue-Dom automáticamente
             if ($is_weekly_special && stripos(mb_strtolower($weekly_special_text, 'UTF-8'), 'semana') !== false) {
                 rrbbRecordWeeklyPizzaWeek($pdo, $item_id, null, false);
@@ -907,6 +998,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     unset($arch[$id]);
                     saveArchivedItemIds($pdo, $arch);
                 }
+                cleanupItemExcludedExtras($pdo, [$id]);
                 touchSeoLastmod($pdo);
                 $success[] = "Producto eliminado correctamente.";
             }
@@ -974,10 +1066,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             }
 
         } elseif ($action === 'export_weekly_pizzas_csv') {
-            $includeActive = !empty($_POST['include_active']);
-            $archMap       = getArchivedItemIds($pdo);
-            $weeklyMeta    = rrbbGetWeeklyPizzaMeta($pdo);
-            $allRows       = $pdo->query("
+            @set_time_limit(90);
+            $isAjaxCsv          = !empty($_POST['ajax_csv']);
+            $includeActive      = !empty($_POST['include_active']);
+            $includeAllArchived = !empty($_POST['include_all_archived']);
+
+            // Liberar lock de sesión antes de llamar a DeepSeek
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                session_write_close();
+            }
+
+            $archMap    = getArchivedItemIds($pdo);
+            $weeklyMeta = rrbbGetWeeklyPizzaMeta($pdo);
+            $allRows    = $pdo->query("
                 SELECT mi.*, c.name AS category_name
                 FROM menu_items mi
                 JOIN categories c ON mi.category_id = c.id
@@ -990,57 +1091,86 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $isArch = !empty($archMap[$rid]);
                 $wtxt   = mb_strtolower(trim((string)($row['weekly_special_text'] ?? '')), 'UTF-8');
                 $isActWeekly = !$isArch && !empty($row['is_weekly_special']) && strpos($wtxt, 'semana') !== false;
-                if (($isArch && rrbbIsWeeklyPizzaCandidate($row, $weeklyMeta, true)) || ($includeActive && $isActWeekly)) {
+                if (
+                    ($isArch && ($includeAllArchived || rrbbIsWeeklyPizzaCandidate($row, $weeklyMeta, true)))
+                    || ($includeActive && $isActWeekly)
+                ) {
                     $selected[] = $row;
                 }
             }
 
-            $inferredWeeks = rrbbInferWeeklyPizzaWeeksFromOrders($pdo, $selected);
-            $ingCache      = rrbbLoadIngredientCache($pdo);
-            $cacheBefore   = count($ingCache);
-
-            $exportRows = [];
-            foreach ($selected as $row) {
-                $rid   = (int)$row['id'];
-                $thu   = (string)($weeklyMeta[(string)$rid]['week_start'] ?? ($inferredWeeks[$rid] ?? ''));
-                $wkLbl = $thu !== '' ? rrbbFormatWeekFromThursday($thu) : 'Sin fecha asignada';
-                $img   = trim((string)($row['image_url'] ?? ''));
-                if ($img !== '' && !preg_match('#^https?://#i', $img)) {
-                    $img = 'https://arrabbiata.com.ar/' . ltrim($img, '/');
+            if (empty($selected)) {
+                $msgEmpty = 'No se encontraron pizzas de la semana para exportar. Archivá al menos una pizza o marcá «Incluir Pizza de la semana activa» / «Incluir todos los archivados».';
+                if ($isAjaxCsv) {
+                    while (ob_get_level() > 0) { @ob_end_clean(); }
+                    header('Content-Type: application/json; charset=utf-8');
+                    echo json_encode(['ok' => false, 'error' => $msgEmpty], JSON_UNESCAPED_UNICODE);
+                    exit;
                 }
-                $desc = trim((string)($row['description'] ?? ''));
-                $ings = rrbbExtractIngredientsWithDeepSeek($pdo, $config ?? null, (string)$row['name'], $desc, $ingCache);
-                $exportRows[] = [
-                    'sort_key' => $thu !== '' ? $thu : '0000-00-00',
-                    'csv'      => [
-                        $wkLbl,
-                        (string)$row['name'],
-                        $img,
-                        number_format((float)$row['price'], 2, '.', ''),
-                        $desc,
-                        implode(', ', $ings),
-                        '', // Unidades vendidas (vacío para completar desde otro origen)
-                    ],
-                ];
-            }
-            if (count($ingCache) !== $cacheBefore) {
-                rrbbSaveIngredientCache($pdo, $ingCache);
-            }
+                $errors[] = $msgEmpty;
+            } else {
+                $inferredWeeks = rrbbInferWeeklyPizzaWeeksFromOrders($pdo, $selected);
+                $ingCache      = rrbbLoadIngredientCache($pdo);
+                $dsStats       = [];
+                $ingsById      = rrbbExtractIngredientsBatchWithDeepSeek($pdo, $config ?? null, $selected, $ingCache, $dsStats);
 
-            usort($exportRows, static fn($a, $b) => strcmp($b['sort_key'], $a['sort_key']));
+                $exportRows = [];
+                foreach ($selected as $row) {
+                    $rid   = (int)$row['id'];
+                    $thu   = (string)($weeklyMeta[(string)$rid]['week_start'] ?? ($inferredWeeks[$rid] ?? ''));
+                    $wkLbl = $thu !== '' ? rrbbFormatWeekFromThursday($thu) : 'Sin fecha asignada';
+                    $img   = trim((string)($row['image_url'] ?? ''));
+                    if ($img !== '' && !preg_match('#^https?://#i', $img)) {
+                        $img = 'https://arrabbiata.com.ar/' . ltrim($img, '/');
+                    }
+                    $desc = trim((string)($row['description'] ?? ''));
+                    $ings = $ingsById[$rid] ?? [];
+                    $exportRows[] = [
+                        'sort_key' => $thu !== '' ? $thu : '0000-00-00',
+                        'csv'      => [
+                            $wkLbl,
+                            (string)$row['name'],
+                            $img,
+                            number_format((float)$row['price'], 2, '.', ''),
+                            $desc,
+                            implode(', ', $ings),
+                            '', // Unidades vendidas (vacío para completar desde otro origen)
+                        ],
+                    ];
+                }
 
-            $filename = 'pizzas-de-la-semana-' . date('Y-m-d') . '.csv';
-            header('Content-Type: text/csv; charset=utf-8');
-            header('Content-Disposition: attachment; filename="' . $filename . '"');
-            header('Cache-Control: no-store, no-cache');
-            echo "\xEF\xBB\xBF";
-            $out = fopen('php://output', 'w');
-            fputcsv($out, ['Semana (Jue-Dom)', 'Nombre', 'Enlace a la foto', 'Precio', 'Descripción', 'Ingredientes', 'Unidades vendidas']);
-            foreach ($exportRows as $er) {
-                fputcsv($out, $er['csv']);
+                usort($exportRows, static fn($a, $b) => strcmp($b['sort_key'], $a['sort_key']));
+
+                $tmp = fopen('php://temp', 'r+');
+                fwrite($tmp, "\xEF\xBB\xBF");
+                fputcsv($tmp, ['Semana (Jue-Dom)', 'Nombre', 'Enlace a la foto', 'Precio', 'Descripción', 'Ingredientes', 'Unidades vendidas'], ',', '"', '');
+                foreach ($exportRows as $er) {
+                    fputcsv($tmp, $er['csv'], ',', '"', '');
+                }
+                rewind($tmp);
+                $csvBytes = (string)stream_get_contents($tmp);
+                fclose($tmp);
+
+                $filename = 'pizzas-de-la-semana-' . date('Y-m-d') . '.csv';
+                while (ob_get_level() > 0) { @ob_end_clean(); }
+                header('Content-Type: text/csv; charset=utf-8');
+                header('Content-Disposition: attachment; filename="' . $filename . '"');
+                header('Content-Length: ' . strlen($csvBytes));
+                header('X-Content-Type-Options: nosniff');
+                header('X-RRBB-Export-Count: ' . count($exportRows));
+                header('X-RRBB-Export-Filename: ' . $filename);
+                header('X-RRBB-DeepSeek-Stats: ' . json_encode([
+                    'deepseek_ok'    => (int)($dsStats['deepseek_ok'] ?? 0),
+                    'cached'         => (int)($dsStats['cached'] ?? 0),
+                    'fallback'       => (int)($dsStats['fallback'] ?? 0),
+                    'deepseek_error' => (string)($dsStats['deepseek_error'] ?? ''),
+                ], JSON_UNESCAPED_UNICODE));
+                header('Cache-Control: no-store, no-cache, must-revalidate');
+                header('Pragma: no-cache');
+                header('Expires: 0');
+                echo $csvBytes;
+                exit;
             }
-            fclose($out);
-            exit;
 
         } elseif ($action === 'test_pizzalog_connection') {
             $plCfg = rrbbGetPizzalogConfig($config ?? null);
@@ -1058,13 +1188,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             }
 
         } elseif ($action === 'sync_all_to_pizzalog') {
+            @set_time_limit(90);
             $plCfg = rrbbGetPizzalogConfig($config ?? null);
             if (!$plCfg['is_ready']) {
                 $errors[] = "Faltan las credenciales de Pizzalog en config.php.";
             } else {
-                $archMap   = getArchivedItemIds($pdo);
-                $ingCache  = rrbbLoadIngredientCache($pdo);
-                $cacheInit = count($ingCache);
+                $archMap     = getArchivedItemIds($pdo);
+                $ingCache    = rrbbLoadIngredientCache($pdo);
                 $cachedCats  = null;
                 $cachedProds = null;
                 $created = 0; $updated = 0; $failed = 0;
@@ -1074,14 +1204,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     JOIN categories c ON mi.category_id = c.id
                     ORDER BY c.display_order, mi.display_order
                 ")->fetchAll(PDO::FETCH_ASSOC);
+                $toSync = [];
                 foreach ($rows as $row) {
                     $rid = (int)$row['id'];
                     if (!empty($archMap[$rid])) continue;
+                    if (stripos((string)$row['category_name'], 'tienda') !== false) continue;
+                    $toSync[] = $row;
+                }
+                $dsStats  = [];
+                $ingsById = !empty($toSync)
+                    ? rrbbExtractIngredientsBatchWithDeepSeek($pdo, $config ?? null, $toSync, $ingCache, $dsStats)
+                    : [];
+                foreach ($toSync as $row) {
+                    $rid     = (int)$row['id'];
                     $catName = (string)$row['category_name'];
-                    if (stripos($catName, 'tienda') !== false) continue;
-                    $desc = trim((string)($row['description'] ?? ''));
-                    $ings = ($desc !== '') ? rrbbExtractIngredientsWithDeepSeek($pdo, $config ?? null, (string)$row['name'], $desc, $ingCache) : [];
-                    $res  = rrbbSyncItemToPizzalog($pdo, $config ?? null, $row, $catName, $ings, false, $cachedCats, $cachedProds);
+                    $ings    = $ingsById[$rid] ?? [];
+                    $res     = rrbbSyncItemToPizzalog($pdo, $config ?? null, $row, $catName, $ings, false, $cachedCats, $cachedProds);
                     if (!empty($res['skipped'])) continue;
                     if (!empty($res['ok'])) {
                         if (($res['action'] ?? '') === 'created') $created++; else $updated++;
@@ -1089,7 +1227,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                         $failed++;
                     }
                 }
-                if (count($ingCache) !== $cacheInit) rrbbSaveIngredientCache($pdo, $ingCache);
                 $success[] = "Sincronización con Pizzalog finalizada: {$created} creados, {$updated} actualizados" . ($failed > 0 ? ", {$failed} con error." : ".");
             }
 
@@ -1193,6 +1330,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     $vstmt->execute([$id, $vname, ($vdesc !== '' ? $vdesc : null), $vprice, (int)$vi]);
                 }
             }
+
+            // Guardar exclusiones de extras para este producto
+            applyItemExcludedExtrasFromPost($pdo, $id);
 
             if ($is_visible) {
                 $arch = getArchivedItemIds($pdo);
@@ -1311,6 +1451,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 }
                 $pdo->prepare("DELETE FROM categories WHERE id = ?")->execute([$id]);
                 $pdo->commit();
+                if ($count > 0) {
+                    cleanupItemExcludedExtras($pdo, $itemIds);
+                }
                 echo json_encode([
                     'ok'               => true,
                     'deleted_items'    => $count,
@@ -1737,9 +1880,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             touchSeoLastmod($pdo);
             $success[] = 'Se restauraron todos los textos, fotos, video y orden del Home a los valores originales.';
         }
-    } catch (Exception $e) {
-        $errors[] = $e->getMessage();
+    } catch (Throwable $e) {
         error_log('editor.php error: ' . $e->getMessage());
+        if (!empty($_POST['ajax_csv'])) {
+            while (ob_get_level() > 0) { @ob_end_clean(); }
+            header('Content-Type: application/json; charset=utf-8');
+            echo json_encode(['ok' => false, 'error' => 'Error al generar el CSV: ' . $e->getMessage()], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+        $errors[] = $e->getMessage();
     }
 }
 
@@ -1766,7 +1915,13 @@ try {
 // ── Consultas de lectura para renderizar el editor ──────────────────────────
 $categories = $pdo->query("SELECT * FROM categories ORDER BY display_order")->fetchAll(PDO::FETCH_ASSOC);
 
-$archived_item_ids = getArchivedItemIds($pdo);
+$archived_item_ids        = getArchivedItemIds($pdo);
+$editor_available_extras  = getAvailableExtrasForEditor($pdo);
+$item_excluded_extras_map = getItemExcludedExtrasMap($pdo);
+$editor_extras_by_id      = [];
+foreach ($editor_available_extras as $__exRow) {
+    $editor_extras_by_id[(int)$__exRow['id']] = (string)$__exRow['name'];
+}
 
 $menu_items_by_category     = [];
 $archived_items_by_category = [];
@@ -1836,7 +1991,23 @@ $archived_flat     = [];
 foreach ($archived_items_by_category as $__arr) {
     foreach ($__arr as $__row) $archived_flat[] = $__row;
 }
-$inferred_weekly_weeks = !empty($archived_flat) ? rrbbInferWeeklyPizzaWeeksFromOrders($pdo, $archived_flat) : [];
+$inferred_weekly_weeks      = !empty($archived_flat) ? rrbbInferWeeklyPizzaWeeksFromOrders($pdo, $archived_flat) : [];
+$weekly_export_archived_cnt = 0;
+$weekly_export_active_cnt   = 0;
+foreach ($menu_items as $__miRow) {
+    $__miId   = (int)$__miRow['id'];
+    $__miArch = !empty($archived_item_ids[$__miId]);
+    if ($__miArch) {
+        if (rrbbIsWeeklyPizzaCandidate($__miRow, $weekly_pizza_meta, true)) {
+            $weekly_export_archived_cnt++;
+        }
+    } else {
+        $__wtxt = mb_strtolower(trim((string)($__miRow['weekly_special_text'] ?? '')), 'UTF-8');
+        if (!empty($__miRow['is_weekly_special']) && strpos($__wtxt, 'semana') !== false) {
+            $weekly_export_active_cnt++;
+        }
+    }
+}
 
 $gmaps_api_key        = rrbbGetGoogleMapsApiKey(isset($config) && is_array($config) ? $config : null);
 $gmaps_key_configured = ($gmaps_api_key !== '');
@@ -2664,6 +2835,27 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                             <button type="button" class="btn-add-schedule" onclick="addVariantRow('variants-add')">+ Agregar variante</button>
                         </div>
 
+                        <?php if (!empty($editor_available_extras)): ?>
+                        <div class="extras-config-box" id="extras-config-add" style="margin:12px 0;padding:12px;border:1px dashed #93c5fd;border-radius:8px;background:#f8fbff;">
+                            <input type="hidden" name="extras_config_present" value="1">
+                            <label style="margin-top:0;display:block;">Extras permitidos en esta pizza:</label>
+                            <p class="note" style="margin:2px 0 8px;">Destildá un extra para ocultarlo en este producto (ej: Anchoas en la Marinara) o marcá «Sin ningún extra» para pizzas dulces / de postre.</p>
+                            <label style="display:inline-flex;align-items:center;gap:7px;font-size:0.86rem;font-weight:700;color:#991b1b;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:6px 10px;cursor:pointer;margin:0 0 10px;">
+                                <input type="checkbox" name="disable_all_extras" value="1" class="extras-disable-all" style="width:auto;min-height:auto;margin:0;">
+                                🚫 Sin ningún extra (ej. pizza dulce / postre)
+                            </label>
+                            <div class="extras-check-grid" style="display:flex;flex-wrap:wrap;gap:8px;">
+                                <?php foreach ($editor_available_extras as $__ex): ?>
+                                    <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.84rem;font-weight:600;color:#1e293b;background:#fff;border:1px solid #cbd5e1;border-radius:999px;padding:5px 11px;cursor:pointer;margin:0;">
+                                        <input type="checkbox" name="allowed_extra_ids[]" value="<?php echo (int)$__ex['id']; ?>" class="extras-single-chk" checked style="width:auto;min-height:auto;margin:0;">
+                                        <?php echo htmlspecialchars((string)$__ex['name'], ENT_QUOTES, 'UTF-8'); ?>
+                                        <span style="color:#64748b;font-weight:500;">(+$<?php echo number_format((float)$__ex['price'], 0, ',', '.'); ?>)</span>
+                                    </label>
+                                <?php endforeach; ?>
+                            </div>
+                        </div>
+                        <?php endif; ?>
+
                         <label>Orden de visualización:</label>
                         <input type="number" name="display_order" placeholder="Orden" value="0" required style="max-width:140px;">
                         <div style="margin-top:10px;"><button type="submit">Agregar Producto</button></div>
@@ -2705,7 +2897,25 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                                 <span class="cat-count"><?php echo count($items); ?> <?php echo count($items) === 1 ? 'producto' : 'productos'; ?></span>
                             </div>
                             <div class="item-grid">
-                                <?php foreach ($items as $item): ?>
+                                <?php foreach ($items as $item):
+                                    $__exListForCard = $item_excluded_extras_map[(string)(int)$item['id']] ?? [];
+                                    $__exBadgeTxt = '';
+                                    if (!empty($__exListForCard)) {
+                                        if (in_array('*', $__exListForCard, true)) {
+                                            $__exBadgeTxt = 'Sin extras';
+                                        } else {
+                                            $__exNames = [];
+                                            foreach ($__exListForCard as $__exId) {
+                                                if (isset($editor_extras_by_id[(int)$__exId])) {
+                                                    $__exNames[] = $editor_extras_by_id[(int)$__exId];
+                                                }
+                                            }
+                                            if (!empty($__exNames)) {
+                                                $__exBadgeTxt = 'Sin: ' . implode(', ', $__exNames);
+                                            }
+                                        }
+                                    }
+                                ?>
                                     <div class="item-card <?php echo !$item['is_visible'] ? 'is-hidden-item' : ''; ?>"
                                          data-id="<?php echo (int)$item['id']; ?>"
                                          data-cat-id="<?php echo (int)$item['category_id']; ?>"
@@ -2719,6 +2929,7 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                                             <?php if (!empty($item['is_weekly_special'])): ?><span class="mini-badge dest">⭐ <?php echo htmlspecialchars((string)($item['weekly_special_text'] ?: 'Destacado'), ENT_QUOTES, 'UTF-8'); ?></span><?php endif; ?>
                                             <?php if (!empty($item['is_secret_menu'])): ?><span class="mini-badge sec">🕵️ Secreta</span><?php endif; ?>
                                             <?php if (!empty($item['has_vegan_option'])): ?><span class="mini-badge veg">🌿 Vegana</span><?php endif; ?>
+                                            <?php if ($__exBadgeTxt !== ''): ?><span class="mini-badge hid" title="Extras desactivados en esta pizza">🚫 <?php echo htmlspecialchars($__exBadgeTxt, ENT_QUOTES, 'UTF-8'); ?></span><?php endif; ?>
                                         </div>
                                         <span class="item-card-edit-hint">✎ Tocar para editar</span>
                                     </div>
@@ -2741,28 +2952,38 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                 </p>
 
                 <!-- Barra de exportación CSV de Pizzas de la semana con DeepSeek IA -->
-                <div style="margin:8px 20px 14px;padding:12px 14px;background:#fff7ed;border:1.5px solid #fdba74;border-radius:10px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;">
-                    <div style="font-size:0.86rem;color:#7c2d12;line-height:1.45;flex:1 1 260px;">
-                        <strong>📥 Exportar historial de Pizzas de la semana (CSV)</strong><br>
-                        Incluye semana <em>(Jue–Dom)</em>, nombre, foto, precio, descripción, ingredientes extraídos
-                        <?php if ($deepseek_cfg['is_ready']): ?>
-                            <span style="display:inline-block;background:#dcfce7;color:#166534;padding:1px 7px;border-radius:999px;font-weight:700;font-size:0.75rem;">🤖 DeepSeek IA activo</span>
-                        <?php else: ?>
-                            <span style="display:inline-block;background:#fef3c7;color:#92400e;padding:1px 7px;border-radius:999px;font-weight:700;font-size:0.75rem;">Parser local (sin key DeepSeek)</span>
-                        <?php endif; ?>
-                        y columna vacía <em>Unidades vendidas</em>.
+                <div style="margin:8px 20px 14px;padding:12px 14px;background:#fff7ed;border:1.5px solid #fdba74;border-radius:10px;display:flex;flex-direction:column;gap:10px;">
+                    <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;">
+                        <div style="font-size:0.86rem;color:#7c2d12;line-height:1.45;flex:1 1 260px;">
+                            <strong>📥 Exportar historial de Pizzas de la semana (CSV)</strong>
+                            <span style="display:inline-block;background:#ffedd5;color:#9a3412;padding:1px 7px;border-radius:999px;font-weight:700;font-size:0.75rem;margin-left:4px;">
+                                <?php echo (int)$weekly_export_archived_cnt; ?> archivadas<?php if ($weekly_export_active_cnt > 0): ?> + <?php echo (int)$weekly_export_active_cnt; ?> activa<?php endif; ?>
+                            </span><br>
+                            Incluye semana <em>(Jue–Dom)</em>, nombre, foto, precio, descripción, ingredientes extraídos
+                            <?php if ($deepseek_cfg['is_ready']): ?>
+                                <span style="display:inline-block;background:#dcfce7;color:#166534;padding:1px 7px;border-radius:999px;font-weight:700;font-size:0.75rem;">🤖 DeepSeek IA activo</span>
+                            <?php else: ?>
+                                <span style="display:inline-block;background:#fef3c7;color:#92400e;padding:1px 7px;border-radius:999px;font-weight:700;font-size:0.75rem;">Parser local (sin key DeepSeek)</span>
+                            <?php endif; ?>
+                            y columna vacía <em>Unidades vendidas</em>.
+                        </div>
+                        <form method="POST" action="editor.php" id="weekly-csv-export-form" style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:0;">
+                            <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
+                            <input type="hidden" name="action" value="export_weekly_pizzas_csv">
+                            <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.82rem;font-weight:600;color:#7c2d12;cursor:pointer;margin:0;">
+                                <input type="checkbox" name="include_active" value="1" checked style="width:auto;min-height:auto;margin:0;">
+                                Incluir activa
+                            </label>
+                            <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.82rem;font-weight:600;color:#7c2d12;cursor:pointer;margin:0;">
+                                <input type="checkbox" name="include_all_archived" value="1" style="width:auto;min-height:auto;margin:0;">
+                                Todos los archivados (<?php echo (int)$archived_items_count; ?>)
+                            </label>
+                            <button type="submit" id="btn-export-weekly-csv" style="margin:0;background:#c2410c;border-color:#9a3412;box-shadow:2px 2px 0 #9a3412;padding:8px 14px;font-size:0.86rem;">
+                                📥 Descargar CSV
+                            </button>
+                        </form>
                     </div>
-                    <form method="POST" style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:0;">
-                        <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
-                        <input type="hidden" name="action" value="export_weekly_pizzas_csv">
-                        <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.82rem;font-weight:600;color:#7c2d12;cursor:pointer;margin:0;">
-                            <input type="checkbox" name="include_active" value="1" checked style="width:auto;min-height:auto;margin:0;">
-                            Incluir Pizza de la semana activa
-                        </label>
-                        <button type="submit" style="margin:0;background:#c2410c;border-color:#9a3412;box-shadow:2px 2px 0 #9a3412;padding:8px 14px;font-size:0.86rem;">
-                            📥 Descargar CSV
-                        </button>
-                    </form>
+                    <div id="weekly-csv-export-status" style="display:none;font-size:0.82rem;font-weight:600;padding:7px 10px;border-radius:7px;"></div>
                 </div>
 
                 <?php if ($archived_items_count > 0): ?>
@@ -2884,10 +3105,12 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
     </div>
 
     <script>
-        const ALL_ITEMS    = <?php echo json_encode($menu_items, JSON_UNESCAPED_UNICODE); ?> || [];
-        const ALL_CATS     = <?php echo json_encode($categories, JSON_UNESCAPED_UNICODE); ?> || [];
-        const ALL_VARIANTS = <?php echo json_encode($variants, JSON_UNESCAPED_UNICODE); ?> || {};
-        const CSRF_TOKEN   = <?php echo json_encode($_SESSION['csrf_token']); ?>;
+        const ALL_ITEMS            = <?php echo json_encode($menu_items, JSON_UNESCAPED_UNICODE); ?> || [];
+        const ALL_CATS             = <?php echo json_encode($categories, JSON_UNESCAPED_UNICODE); ?> || [];
+        const ALL_VARIANTS         = <?php echo json_encode($variants, JSON_UNESCAPED_UNICODE); ?> || {};
+        const ALL_EXTRAS           = <?php echo json_encode($editor_available_extras, JSON_UNESCAPED_UNICODE); ?> || [];
+        const ITEM_EXCLUDED_EXTRAS = <?php echo json_encode($item_excluded_extras_map, JSON_UNESCAPED_UNICODE); ?> || {};
+        const CSRF_TOKEN           = <?php echo json_encode($_SESSION['csrf_token']); ?>;
 
         var _scheduleAllDays = <?php echo json_encode(array_keys($days_of_week), JSON_UNESCAPED_UNICODE); ?>;
         var _scheduleAllAbbr = <?php echo json_encode(array_values($days_of_week), JSON_UNESCAPED_UNICODE); ?>;
@@ -2899,6 +3122,72 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                 .replace(/'/g, '&#39;')
                 .replace(/</g, '&lt;')
                 .replace(/>/g, '&gt;');
+        }
+
+        function isPizzaCategoryId(catId) {
+            const c = ALL_CATS.find(x => String(x.id) === String(catId));
+            if (!c || !c.name) return false;
+            const nm = String(c.name).toLowerCase();
+            return nm.indexOf('pizza') !== -1 || nm.indexOf('secreta') !== -1;
+        }
+
+        function buildExtrasConfigHtml(itemId) {
+            if (!ALL_EXTRAS.length) return '';
+            const exList = ITEM_EXCLUDED_EXTRAS[String(itemId)] || [];
+            const disableAll = exList.indexOf('*') !== -1 || exList.indexOf('all') !== -1;
+            const excludedSet = new Set(exList.map(String));
+
+            const pillsHtml = ALL_EXTRAS.map(ex => {
+                const checked = !disableAll && !excludedSet.has(String(ex.id));
+                const priceNum = Number(ex.price || 0);
+                const priceFmt = priceNum.toLocaleString('es-AR', { maximumFractionDigits: 0 });
+                return `
+                    <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.84rem;font-weight:600;color:#1e293b;background:#fff;border:1px solid #cbd5e1;border-radius:999px;padding:5px 11px;cursor:pointer;margin:0;">
+                        <input type="checkbox" name="allowed_extra_ids[]" value="${Number(ex.id)}" class="extras-single-chk" ${checked ? 'checked' : ''} ${disableAll ? 'disabled' : ''} style="width:auto;min-height:auto;margin:0;">
+                        ${escAttr(ex.name)}
+                        <span style="color:#64748b;font-weight:500;">(+$${priceFmt})</span>
+                    </label>`;
+            }).join('');
+
+            return `
+                <div class="extras-config-box" style="margin:12px 0;padding:12px;border:1px dashed #93c5fd;border-radius:8px;background:#f8fbff;">
+                    <input type="hidden" name="extras_config_present" value="1">
+                    <label style="margin-top:0;display:block;">Extras permitidos en esta pizza:</label>
+                    <p class="note" style="margin:2px 0 8px;">Destildá un extra para ocultarlo en este producto (ej: Anchoas en la Marinara) o marcá «Sin ningún extra» para pizzas dulces / de postre.</p>
+                    <label style="display:inline-flex;align-items:center;gap:7px;font-size:0.86rem;font-weight:700;color:#991b1b;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:6px 10px;cursor:pointer;margin:0 0 10px;">
+                        <input type="checkbox" name="disable_all_extras" value="1" class="extras-disable-all" ${disableAll ? 'checked' : ''} style="width:auto;min-height:auto;margin:0;">
+                        🚫 Sin ningún extra (ej. pizza dulce / postre)
+                    </label>
+                    <div class="extras-check-grid" style="display:flex;flex-wrap:wrap;gap:8px;${disableAll ? 'opacity:0.45;' : ''}">
+                        ${pillsHtml}
+                    </div>
+                </div>`;
+        }
+
+        function bindExtrasConfigBox(boxEl, catSelectEl) {
+            if (!boxEl) return;
+            const allChk  = boxEl.querySelector('.extras-disable-all');
+            const grid    = boxEl.querySelector('.extras-check-grid');
+            const singles = boxEl.querySelectorAll('.extras-single-chk');
+
+            function syncDisableAll() {
+                if (!allChk) return;
+                const off = allChk.checked;
+                singles.forEach(ch => { ch.disabled = off; });
+                if (grid) grid.style.opacity = off ? '0.45' : '1';
+            }
+            if (allChk) {
+                allChk.addEventListener('change', syncDisableAll);
+                syncDisableAll();
+            }
+
+            if (catSelectEl) {
+                function syncVisibility() {
+                    boxEl.style.display = isPizzaCategoryId(catSelectEl.value) ? '' : 'none';
+                }
+                catSelectEl.addEventListener('change', syncVisibility);
+                syncVisibility();
+            }
         }
 
         // ── Toggles de opciones (acotados siempre a SU propio formulario: Add o Modal Edit) ──
@@ -3491,6 +3780,8 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                         <button type="button" class="btn-add-schedule" onclick="addVariantRow('variants-${Number(item.id)}')">+ Agregar variante</button>
                     </div>
 
+                    ${buildExtrasConfigHtml(item.id)}
+
                     <label>Orden de visualización:</label>
                     <input type="number" name="display_order" value="${Number(item.display_order || 0)}" required style="max-width:140px;">
 
@@ -3530,7 +3821,106 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
 
             setupImageUrlPreview(form.querySelector('input[name="image_url"]'));
             form.querySelectorAll('.toggle-selector').forEach(setupOptionToggle);
+            bindExtrasConfigBox(form.querySelector('.extras-config-box'), form.querySelector('select[name="category_id"]'));
         }
+
+        // Inicializar caja de extras del formulario "Agregar Nuevo Producto"
+        bindExtrasConfigBox(document.getElementById('extras-config-add'), document.getElementById('add-item-cat-select'));
+
+        // ── Descarga confiable del CSV de Pizzas de la semana (feedback en vivo + Blob download) ──
+        (function() {
+            const csvForm = document.getElementById('weekly-csv-export-form');
+            const csvBtn  = document.getElementById('btn-export-weekly-csv');
+            const csvStat = document.getElementById('weekly-csv-export-status');
+            if (!csvForm || !csvBtn) return;
+
+            function setCsvStatus(kind, msg) {
+                if (!csvStat) return;
+                csvStat.style.display = 'block';
+                if (kind === 'loading') {
+                    csvStat.style.background = '#eff6ff';
+                    csvStat.style.border = '1px solid #93c5fd';
+                    csvStat.style.color = '#1e40af';
+                } else if (kind === 'ok') {
+                    csvStat.style.background = '#dcfce7';
+                    csvStat.style.border = '1px solid #86efac';
+                    csvStat.style.color = '#166534';
+                } else {
+                    csvStat.style.background = '#fee2e2';
+                    csvStat.style.border = '1px solid #fca5a5';
+                    csvStat.style.color = '#991b1b';
+                }
+                csvStat.textContent = msg;
+            }
+
+            csvForm.addEventListener('submit', async function(e) {
+                if (typeof window.fetch !== 'function' || typeof window.Blob !== 'function') return;
+                e.preventDefault();
+                const origTxt = csvBtn.textContent;
+                csvBtn.disabled = true;
+                csvBtn.textContent = '⏳ Generando CSV...';
+                setCsvStatus('loading', 'Extrayendo ingredientes y armando el archivo CSV...');
+
+                try {
+                    const fd = new FormData(csvForm);
+                    fd.append('ajax_csv', '1');
+                    const res = await fetch(csvForm.getAttribute('action') || 'editor.php', {
+                        method: 'POST',
+                        body: fd,
+                        credentials: 'same-origin',
+                    });
+
+                    const ctype = (res.headers.get('content-type') || '').toLowerCase();
+                    if (ctype.indexOf('application/json') !== -1) {
+                        const data = await res.json();
+                        setCsvStatus('err', (data && data.error) ? data.error : 'No se pudo generar el CSV.');
+                        return;
+                    }
+                    if (!res.ok || ctype.indexOf('text/csv') === -1) {
+                        setCsvStatus('err', 'El servidor devolvió una respuesta inesperada (HTTP ' + res.status + '). Recargá la página e intentá nuevamente.');
+                        return;
+                    }
+
+                    const blob = await res.blob();
+                    if (!blob || blob.size === 0) {
+                        setCsvStatus('err', 'El archivo CSV llegó vacío. Verificá que haya pizzas archivadas o una pizza de la semana activa.');
+                        return;
+                    }
+
+                    const fname = res.headers.get('X-RRBB-Export-Filename') || ('pizzas-de-la-semana-' + new Date().toISOString().slice(0, 10) + '.csv');
+                    const cnt   = res.headers.get('X-RRBB-Export-Count') || '';
+                    let statsNote = '';
+                    try {
+                        const rawSt = res.headers.get('X-RRBB-DeepSeek-Stats');
+                        if (rawSt) {
+                            const st = JSON.parse(rawSt);
+                            const parts = [];
+                            if (st.deepseek_ok > 0) parts.push('DeepSeek IA: ' + st.deepseek_ok);
+                            if (st.cached > 0)      parts.push('caché IA: ' + st.cached);
+                            if (st.fallback > 0)    parts.push('parser local: ' + st.fallback);
+                            if (st.deepseek_error)  parts.push('aviso DeepSeek: ' + st.deepseek_error);
+                            if (parts.length) statsNote = ' (' + parts.join(' · ') + ')';
+                        }
+                    } catch (ignore) {}
+
+                    const url = URL.createObjectURL(blob);
+                    const a   = document.createElement('a');
+                    a.href     = url;
+                    a.download = fname;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    setTimeout(function() { URL.revokeObjectURL(url); }, 4000);
+
+                    setCsvStatus('ok', '✓ Archivo descargado: ' + fname + (cnt ? (' · ' + cnt + ' fila(s)') : '') + statsNote);
+                } catch (err) {
+                    setCsvStatus('err', 'Error de conexión al exportar el CSV. Intentá nuevamente.');
+                } finally {
+                    csvBtn.disabled = false;
+                    csvBtn.textContent = origTxt;
+                }
+            });
+        })();
 
         function closeModal() {
             const modal = document.getElementById('edit-item-modal');
