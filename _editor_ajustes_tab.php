@@ -589,6 +589,73 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
     </div>
 </details>
 
+<!-- 3B. SINCRONIZACIÓN CON PIZZALOG Y DEEPSEEK IA -->
+<?php
+$__pl_ready  = !empty($pizzalog_cfg['is_ready']);
+$__ds_ready  = !empty($deepseek_cfg['is_ready']);
+$__pl_linked = is_array($pizzalog_map ?? null) ? count($pizzalog_map) : 0;
+?>
+<details class="ae-details">
+    <summary>
+        <span class="ae-sum-wrap">
+            🍕 Pizzalog (Sync Automático) &amp; DeepSeek IA
+            <span class="ae-sum-sub"><?php echo $__pl_ready ? 'Pizzalog activo' : 'Faltan credenciales'; ?> · <?php echo $__ds_ready ? 'DeepSeek OK' : 'DeepSeek sin key'; ?></span>
+        </span>
+    </summary>
+    <div class="ae-details-body">
+        <div class="ae-grid-2" style="margin-bottom:14px;">
+            <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px;">
+                <div style="font-weight:700;margin-bottom:6px;">🍕 Catálogo automático hacia Pizzalog</div>
+                <?php if ($__pl_ready): ?>
+                    <div class="ae-badge ae-badge--ok" style="margin-bottom:8px;">✓ Credenciales cargadas (<?php echo htmlspecialchars((string)$pizzalog_cfg['business_slug'], ENT_QUOTES, 'UTF-8'); ?>)</div>
+                    <p class="ae-note" style="margin-bottom:10px;">
+                        Cada vez que creás, editás o archivás un producto de la Carta (incluidas las Pizzas de la semana), se sincroniza automáticamente con <code><?php echo htmlspecialchars((string)$pizzalog_cfg['api_url'], ENT_QUOTES, 'UTF-8'); ?></code>. Vínculos guardados: <strong><?php echo $__pl_linked; ?></strong>.
+                    </p>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                        <form method="POST" action="editor.php?tab=ajustes" style="margin:0;">
+                            <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($__csrf, ENT_QUOTES, 'UTF-8'); ?>">
+                            <input type="hidden" name="action" value="test_pizzalog_connection">
+                            <input type="hidden" name="active_tab" value="ajustes">
+                            <button type="submit" class="ae-btn ae-btn--teal" style="font-size:13px;padding:7px 13px;">🧪 Probar conexión</button>
+                        </form>
+                        <form method="POST" action="editor.php?tab=ajustes" style="margin:0;" onsubmit="return confirm('¿Sincronizar todos los productos activos de la Carta hacia Pizzalog ahora? (Crea los faltantes y actualiza los existentes, salteando Tienda).');">
+                            <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($__csrf, ENT_QUOTES, 'UTF-8'); ?>">
+                            <input type="hidden" name="action" value="sync_all_to_pizzalog">
+                            <input type="hidden" name="active_tab" value="ajustes">
+                            <button type="submit" class="ae-btn ae-btn--blue" style="font-size:13px;padding:7px 13px;">🔄 Sincronizar catálogo ahora</button>
+                        </form>
+                    </div>
+                <?php else: ?>
+                    <div class="ae-badge ae-badge--warn" style="margin-bottom:8px;">⚠ Falta configurar credenciales en config.php</div>
+                    <p class="ae-note" style="margin-bottom:8px;">Agregá este bloque en tu <code>config.php</code> del servidor (con tu usuario/contraseña de admin o manager de Pizzalog) para activar el alta automática:</p>
+                    <pre style="background:#1e293b;color:#f8fafc;padding:10px 12px;border-radius:8px;font-size:12px;overflow-x:auto;margin:0;">'pizzalog' => [
+    'api_url'       => 'https://api.pizzalog.net',
+    'business_slug' => 'arrabbiata',
+    'username'      => 'TU_USUARIO_O_EMAIL',
+    'password'      => 'TU_CONTRASEÑA',
+],</pre>
+                <?php endif; ?>
+            </div>
+
+            <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px;">
+                <div style="font-weight:700;margin-bottom:6px;">🤖 DeepSeek IA (Ingredientes CSV &amp; Sync)</div>
+                <?php if ($__ds_ready): ?>
+                    <div class="ae-badge ae-badge--ok" style="margin-bottom:8px;">✓ API Key detectada (<code><?php echo htmlspecialchars((string)$deepseek_cfg['preview'], ENT_QUOTES, 'UTF-8'); ?></code>)</div>
+                    <p class="ae-note" style="margin:0;">
+                        Modelo: <code><?php echo htmlspecialchars((string)$deepseek_cfg['model'], ENT_QUOTES, 'UTF-8'); ?></code>.<br>
+                        Se usa para extraer ingredientes limpios al exportar el CSV de Pizzas de la semana (desde <strong>🍕 Carta → 📦 Archivo de productos</strong>) y al crear productos en Pizzalog. Descripciones cacheadas: <strong><?php echo (int)($ing_cache_cnt ?? 0); ?></strong>.
+                    </p>
+                <?php else: ?>
+                    <div class="ae-badge ae-badge--warn" style="margin-bottom:8px;">⚠ API Key no detectada en config.php</div>
+                    <p class="ae-note" style="margin:0;">
+                        Buscamos <code>$config['deepseek_api_key']</code> o <code>$config['deepseek']['api_key']</code> en <code>config.php</code>. Mientras no esté cargada, el exportador CSV usa el extractor local automático.
+                    </p>
+                <?php endif; ?>
+            </div>
+        </div>
+    </div>
+</details>
+
 <!-- 4. PUBLICAR DESDE GITHUB A PRODUCCIÓN (SIN FTP) -->
 <?php if ($deploy_status['available']):
     $pendingCount = count($deploy_status['pending']);

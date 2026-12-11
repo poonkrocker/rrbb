@@ -12,6 +12,8 @@ require_once __DIR__ . '/_mp_store_helpers.php';
 require_once __DIR__ . '/_shipping_helpers.php';
 require_once __DIR__ . '/_seo_helpers.php';
 require_once __DIR__ . '/_home_config.php';
+require_once __DIR__ . '/_pizzalog_sync.php';
+require_once __DIR__ . '/_weekly_pizza_helpers.php';
 
 define('UPLOAD_DIR', $_SERVER['DOCUMENT_ROOT'] . '/Uploads/');
 define('UPLOAD_URL', '/Uploads/');
@@ -854,8 +856,45 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 }
             }
 
+            // Si es Pizza de la semana, registrar su ventana Jue-Dom automáticamente
+            if ($is_weekly_special && stripos(mb_strtolower($weekly_special_text, 'UTF-8'), 'semana') !== false) {
+                rrbbRecordWeeklyPizzaWeek($pdo, $item_id, null, false);
+            }
+
+            // Sincronización automática con Pizzalog (crea el producto si aún no existe)
+            $plNote = '';
+            try {
+                $catNameStmt = $pdo->prepare("SELECT name FROM categories WHERE id = ? LIMIT 1");
+                $catNameStmt->execute([$category_id]);
+                $catName = (string)($catNameStmt->fetchColumn() ?: '');
+                $ingCache = rrbbLoadIngredientCache($pdo);
+                $ingList  = ($description !== '') ? rrbbExtractIngredientsWithDeepSeek($pdo, $config ?? null, $name, $description, $ingCache) : [];
+                if (!empty($ingList)) rrbbSaveIngredientCache($pdo, $ingCache);
+                $plSync = rrbbSyncItemToPizzalog($pdo, $config ?? null, [
+                    'id'                  => $item_id,
+                    'name'                => $name,
+                    'price'               => $price,
+                    'description'         => $description,
+                    'image_url'           => $image_url,
+                    'is_visible'          => $is_visible,
+                    'has_vegan_option'    => $has_vegan_option,
+                    'is_weekly_special'   => $is_weekly_special,
+                    'weekly_special_text' => $weekly_special_text,
+                    'is_secret_menu'      => $is_secret_menu,
+                ], $catName, $ingList, false);
+                if (!empty($plSync['ok']) && empty($plSync['skipped'])) {
+                    $plNote = ($plSync['action'] === 'created')
+                        ? ' ✓ Creado automáticamente en Pizzalog.'
+                        : ' ✓ Sincronizado con Pizzalog.';
+                } elseif (empty($plSync['skipped']) && !empty($plSync['error'])) {
+                    $plNote = ' (Aviso Pizzalog: ' . $plSync['error'] . ')';
+                }
+            } catch (Throwable $plErr) {
+                error_log('editor add_item pizzalog sync: ' . $plErr->getMessage());
+            }
+
             touchSeoLastmod($pdo);
-            $success[] = "Producto agregado correctamente.";
+            $success[] = "Producto agregado correctamente." . $plNote;
 
         } elseif ($action === 'delete_item') {
             $id = (int)($_POST['id'] ?? 0);
@@ -876,10 +915,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $id = (int)($_POST['id'] ?? 0);
             $isAjax = !empty($_POST['ajax']);
             if ($id > 0) {
+                // Conservar registro de semana Jue-Dom si era Pizza de la semana
+                try {
+                    $stPrev = $pdo->prepare("SELECT is_weekly_special, weekly_special_text FROM menu_items WHERE id = ? LIMIT 1");
+                    $stPrev->execute([$id]);
+                    $prevRow = $stPrev->fetch(PDO::FETCH_ASSOC);
+                    if ($prevRow) {
+                        $wt = mb_strtolower((string)($prevRow['weekly_special_text'] ?? ''), 'UTF-8');
+                        if (!empty($prevRow['is_weekly_special']) && strpos($wt, 'semana') !== false) {
+                            rrbbRecordWeeklyPizzaWeek($pdo, $id, null, false);
+                        }
+                    }
+                } catch (Throwable $e) {}
+
                 $arch = getArchivedItemIds($pdo);
                 $arch[$id] = true;
                 saveArchivedItemIds($pdo, $arch);
                 $pdo->prepare("UPDATE menu_items SET is_visible = 0, is_weekly_special = 0 WHERE id = ?")->execute([$id]);
+                try { rrbbSetPizzalogAvailability($pdo, $config ?? null, $id, false); } catch (Throwable $e) {}
                 touchSeoLastmod($pdo);
                 if ($isAjax) {
                     header('Content-Type: application/json; charset=utf-8');
@@ -902,11 +955,142 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 saveArchivedItemIds($pdo, $arch);
                 if ($makeVisible) {
                     $pdo->prepare("UPDATE menu_items SET is_visible = 1 WHERE id = ?")->execute([$id]);
+                    try { rrbbSetPizzalogAvailability($pdo, $config ?? null, $id, true); } catch (Throwable $e) {}
                 }
                 touchSeoLastmod($pdo);
                 $success[] = $makeVisible
                     ? "Producto restaurado y visible nuevamente en la carta."
                     : "Producto restaurado a tu lista activa (oculto al público por ahora).";
+            }
+
+        } elseif ($action === 'save_weekly_pizza_week') {
+            $id        = (int)($_POST['id'] ?? 0);
+            $weekDate  = trim((string)($_POST['week_date'] ?? ''));
+            if ($id > 0 && preg_match('/^\d{4}-\d{2}-\d{2}$/', $weekDate)) {
+                $thu = rrbbRecordWeeklyPizzaWeek($pdo, $id, $weekDate, true);
+                $success[] = "Semana actualizada: " . rrbbFormatWeekFromThursday($thu);
+            } else {
+                $errors[] = "Fecha inválida para asignar la semana.";
+            }
+
+        } elseif ($action === 'export_weekly_pizzas_csv') {
+            $includeActive = !empty($_POST['include_active']);
+            $archMap       = getArchivedItemIds($pdo);
+            $weeklyMeta    = rrbbGetWeeklyPizzaMeta($pdo);
+            $allRows       = $pdo->query("
+                SELECT mi.*, c.name AS category_name
+                FROM menu_items mi
+                JOIN categories c ON mi.category_id = c.id
+                ORDER BY mi.id DESC
+            ")->fetchAll(PDO::FETCH_ASSOC);
+
+            $selected = [];
+            foreach ($allRows as $row) {
+                $rid    = (int)$row['id'];
+                $isArch = !empty($archMap[$rid]);
+                $wtxt   = mb_strtolower(trim((string)($row['weekly_special_text'] ?? '')), 'UTF-8');
+                $isActWeekly = !$isArch && !empty($row['is_weekly_special']) && strpos($wtxt, 'semana') !== false;
+                if (($isArch && rrbbIsWeeklyPizzaCandidate($row, $weeklyMeta, true)) || ($includeActive && $isActWeekly)) {
+                    $selected[] = $row;
+                }
+            }
+
+            $inferredWeeks = rrbbInferWeeklyPizzaWeeksFromOrders($pdo, $selected);
+            $ingCache      = rrbbLoadIngredientCache($pdo);
+            $cacheBefore   = count($ingCache);
+
+            $exportRows = [];
+            foreach ($selected as $row) {
+                $rid   = (int)$row['id'];
+                $thu   = (string)($weeklyMeta[(string)$rid]['week_start'] ?? ($inferredWeeks[$rid] ?? ''));
+                $wkLbl = $thu !== '' ? rrbbFormatWeekFromThursday($thu) : 'Sin fecha asignada';
+                $img   = trim((string)($row['image_url'] ?? ''));
+                if ($img !== '' && !preg_match('#^https?://#i', $img)) {
+                    $img = 'https://arrabbiata.com.ar/' . ltrim($img, '/');
+                }
+                $desc = trim((string)($row['description'] ?? ''));
+                $ings = rrbbExtractIngredientsWithDeepSeek($pdo, $config ?? null, (string)$row['name'], $desc, $ingCache);
+                $exportRows[] = [
+                    'sort_key' => $thu !== '' ? $thu : '0000-00-00',
+                    'csv'      => [
+                        $wkLbl,
+                        (string)$row['name'],
+                        $img,
+                        number_format((float)$row['price'], 2, '.', ''),
+                        $desc,
+                        implode(', ', $ings),
+                        '', // Unidades vendidas (vacío para completar desde otro origen)
+                    ],
+                ];
+            }
+            if (count($ingCache) !== $cacheBefore) {
+                rrbbSaveIngredientCache($pdo, $ingCache);
+            }
+
+            usort($exportRows, static fn($a, $b) => strcmp($b['sort_key'], $a['sort_key']));
+
+            $filename = 'pizzas-de-la-semana-' . date('Y-m-d') . '.csv';
+            header('Content-Type: text/csv; charset=utf-8');
+            header('Content-Disposition: attachment; filename="' . $filename . '"');
+            header('Cache-Control: no-store, no-cache');
+            echo "\xEF\xBB\xBF";
+            $out = fopen('php://output', 'w');
+            fputcsv($out, ['Semana (Jue-Dom)', 'Nombre', 'Enlace a la foto', 'Precio', 'Descripción', 'Ingredientes', 'Unidades vendidas']);
+            foreach ($exportRows as $er) {
+                fputcsv($out, $er['csv']);
+            }
+            fclose($out);
+            exit;
+
+        } elseif ($action === 'test_pizzalog_connection') {
+            $plCfg = rrbbGetPizzalogConfig($config ?? null);
+            if (!$plCfg['is_ready']) {
+                $errors[] = "Faltan las credenciales de Pizzalog en config.php (bloque 'pizzalog').";
+            } else {
+                $auth = rrbbPizzalogGetToken($plCfg, true);
+                if (!$auth['ok']) {
+                    $errors[] = (string)($auth['error'] ?? 'Error al autenticar con Pizzalog.');
+                } else {
+                    $pRes = rrbbPizzalogAuthedRequest($plCfg, 'GET', '/products');
+                    $cnt  = is_array($pRes['data']['products'] ?? null) ? count($pRes['data']['products']) : 0;
+                    $success[] = "✓ Conexión exitosa con Pizzalog ({$plCfg['api_url']} · negocio {$plCfg['business_slug']}). Catálogo actual en Pizzalog: {$cnt} productos.";
+                }
+            }
+
+        } elseif ($action === 'sync_all_to_pizzalog') {
+            $plCfg = rrbbGetPizzalogConfig($config ?? null);
+            if (!$plCfg['is_ready']) {
+                $errors[] = "Faltan las credenciales de Pizzalog en config.php.";
+            } else {
+                $archMap   = getArchivedItemIds($pdo);
+                $ingCache  = rrbbLoadIngredientCache($pdo);
+                $cacheInit = count($ingCache);
+                $cachedCats  = null;
+                $cachedProds = null;
+                $created = 0; $updated = 0; $failed = 0;
+                $rows = $pdo->query("
+                    SELECT mi.*, c.name AS category_name
+                    FROM menu_items mi
+                    JOIN categories c ON mi.category_id = c.id
+                    ORDER BY c.display_order, mi.display_order
+                ")->fetchAll(PDO::FETCH_ASSOC);
+                foreach ($rows as $row) {
+                    $rid = (int)$row['id'];
+                    if (!empty($archMap[$rid])) continue;
+                    $catName = (string)$row['category_name'];
+                    if (stripos($catName, 'tienda') !== false) continue;
+                    $desc = trim((string)($row['description'] ?? ''));
+                    $ings = ($desc !== '') ? rrbbExtractIngredientsWithDeepSeek($pdo, $config ?? null, (string)$row['name'], $desc, $ingCache) : [];
+                    $res  = rrbbSyncItemToPizzalog($pdo, $config ?? null, $row, $catName, $ings, false, $cachedCats, $cachedProds);
+                    if (!empty($res['skipped'])) continue;
+                    if (!empty($res['ok'])) {
+                        if (($res['action'] ?? '') === 'created') $created++; else $updated++;
+                    } else {
+                        $failed++;
+                    }
+                }
+                if (count($ingCache) !== $cacheInit) rrbbSaveIngredientCache($pdo, $ingCache);
+                $success[] = "Sincronización con Pizzalog finalizada: {$created} creados, {$updated} actualizados" . ($failed > 0 ? ", {$failed} con error." : ".");
             }
 
         } elseif ($action === 'update_item') {
@@ -1017,9 +1201,44 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     saveArchivedItemIds($pdo, $arch);
                 }
             }
+            if ($is_weekly_special && stripos(mb_strtolower($weekly_special_text, 'UTF-8'), 'semana') !== false) {
+                rrbbRecordWeeklyPizzaWeek($pdo, $id, null, false);
+            }
+
+            $plNote = '';
+            try {
+                $archNow = getArchivedItemIds($pdo);
+                $catNameStmt = $pdo->prepare("SELECT name FROM categories WHERE id = ? LIMIT 1");
+                $catNameStmt->execute([$category_id]);
+                $catName = (string)($catNameStmt->fetchColumn() ?: '');
+                $ingCache = rrbbLoadIngredientCache($pdo);
+                $ingList  = ($description !== '') ? rrbbExtractIngredientsWithDeepSeek($pdo, $config ?? null, $name, $description, $ingCache) : [];
+                if (!empty($ingList)) rrbbSaveIngredientCache($pdo, $ingCache);
+                $plSync = rrbbSyncItemToPizzalog($pdo, $config ?? null, [
+                    'id'                  => $id,
+                    'name'                => $name,
+                    'price'               => $price,
+                    'description'         => $description,
+                    'image_url'           => $image_url,
+                    'is_visible'          => $is_visible,
+                    'has_vegan_option'    => $has_vegan_option,
+                    'is_weekly_special'   => $is_weekly_special,
+                    'weekly_special_text' => $weekly_special_text,
+                    'is_secret_menu'      => $is_secret_menu,
+                ], $catName, $ingList, !empty($archNow[$id]));
+                if (!empty($plSync['ok']) && empty($plSync['skipped'])) {
+                    $plNote = ($plSync['action'] === 'created')
+                        ? ' ✓ Creado automáticamente en Pizzalog.'
+                        : ' ✓ Actualizado en Pizzalog.';
+                } elseif (empty($plSync['skipped']) && !empty($plSync['error'])) {
+                    $plNote = ' (Aviso Pizzalog: ' . $plSync['error'] . ')';
+                }
+            } catch (Throwable $plErr) {
+                error_log('editor update_item pizzalog sync: ' . $plErr->getMessage());
+            }
 
             touchSeoLastmod($pdo);
-            $success[] = "Producto actualizado correctamente.";
+            $success[] = "Producto actualizado correctamente." . $plNote;
 
         } elseif ($action === 'add_category') {
             $name = trim((string)($_POST['category_name'] ?? ''));
@@ -1606,6 +1825,18 @@ $mp_token_configured = $mp_cfg['is_ready'];
 $mp_is_sandbox       = $mp_cfg['is_sandbox'];
 $mp_token_preview    = $mp_cfg['has_token']      ? (substr($mp_cfg['access_token'], 0, 12) . '••••••••') : '';
 $mp_pubkey_preview   = $mp_cfg['has_public_key'] ? (substr($mp_cfg['public_key'],   0, 12) . '••••••••') : '';
+
+$deepseek_cfg  = rrbbGetDeepSeekConfig(isset($config) && is_array($config) ? $config : null);
+$pizzalog_cfg  = rrbbGetPizzalogConfig(isset($config) && is_array($config) ? $config : null);
+$pizzalog_map  = rrbbPizzalogGetProductMap($pdo);
+$ing_cache_cnt = count(rrbbLoadIngredientCache($pdo));
+
+$weekly_pizza_meta = rrbbGetWeeklyPizzaMeta($pdo);
+$archived_flat     = [];
+foreach ($archived_items_by_category as $__arr) {
+    foreach ($__arr as $__row) $archived_flat[] = $__row;
+}
+$inferred_weekly_weeks = !empty($archived_flat) ? rrbbInferWeeklyPizzaWeeksFromOrders($pdo, $archived_flat) : [];
 
 $gmaps_api_key        = rrbbGetGoogleMapsApiKey(isset($config) && is_array($config) ? $config : null);
 $gmaps_key_configured = ($gmaps_api_key !== '');
@@ -2508,6 +2739,32 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                     Acá se guardan las pizzas de la semana que ya pasaron o productos que no estás trabajando.
                     Quedan ocultos al público y fuera de tu lista activa, pero conservan su foto, descripción, precio y variantes para volver a usarlos cuando quieras.
                 </p>
+
+                <!-- Barra de exportación CSV de Pizzas de la semana con DeepSeek IA -->
+                <div style="margin:8px 20px 14px;padding:12px 14px;background:#fff7ed;border:1.5px solid #fdba74;border-radius:10px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;">
+                    <div style="font-size:0.86rem;color:#7c2d12;line-height:1.45;flex:1 1 260px;">
+                        <strong>📥 Exportar historial de Pizzas de la semana (CSV)</strong><br>
+                        Incluye semana <em>(Jue–Dom)</em>, nombre, foto, precio, descripción, ingredientes extraídos
+                        <?php if ($deepseek_cfg['is_ready']): ?>
+                            <span style="display:inline-block;background:#dcfce7;color:#166534;padding:1px 7px;border-radius:999px;font-weight:700;font-size:0.75rem;">🤖 DeepSeek IA activo</span>
+                        <?php else: ?>
+                            <span style="display:inline-block;background:#fef3c7;color:#92400e;padding:1px 7px;border-radius:999px;font-weight:700;font-size:0.75rem;">Parser local (sin key DeepSeek)</span>
+                        <?php endif; ?>
+                        y columna vacía <em>Unidades vendidas</em>.
+                    </div>
+                    <form method="POST" style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:0;">
+                        <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
+                        <input type="hidden" name="action" value="export_weekly_pizzas_csv">
+                        <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.82rem;font-weight:600;color:#7c2d12;cursor:pointer;margin:0;">
+                            <input type="checkbox" name="include_active" value="1" checked style="width:auto;min-height:auto;margin:0;">
+                            Incluir Pizza de la semana activa
+                        </label>
+                        <button type="submit" style="margin:0;background:#c2410c;border-color:#9a3412;box-shadow:2px 2px 0 #9a3412;padding:8px 14px;font-size:0.86rem;">
+                            📥 Descargar CSV
+                        </button>
+                    </form>
+                </div>
+
                 <?php if ($archived_items_count > 0): ?>
                     <?php foreach ($categories as $__ac):
                         $__acid  = (int)$__ac['id'];
@@ -2520,8 +2777,14 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                                 <span class="cat-count" style="color:#475569;border-color:#cbd5e1;"><?php echo count($aItems); ?></span>
                             </div>
                             <div class="item-grid">
-                                <?php foreach ($aItems as $ait): ?>
-                                    <div class="item-card is-hidden-item archived-card" data-id="<?php echo (int)$ait['id']; ?>" style="cursor:default;">
+                                <?php foreach ($aItems as $ait):
+                                    $__aid = (int)$ait['id'];
+                                    $__isWkCand = rrbbIsWeeklyPizzaCandidate($ait, $weekly_pizza_meta, true);
+                                    $__wkThu    = (string)($weekly_pizza_meta[(string)$__aid]['week_start'] ?? ($inferred_weekly_weeks[$__aid] ?? ''));
+                                    $__wkLbl    = $__wkThu !== '' ? rrbbFormatWeekFromThursday($__wkThu) : 'Sin semana';
+                                    $__wkIsManual = !empty($weekly_pizza_meta[(string)$__aid]['week_start']);
+                                ?>
+                                    <div class="item-card is-hidden-item archived-card" data-id="<?php echo $__aid; ?>" style="cursor:default;">
                                         <img src="<?php echo htmlspecialchars($ait['image_url'] ?: 'https://via.placeholder.com/150?text=Sin+Imagen', ENT_QUOTES, 'UTF-8'); ?>" alt="<?php echo htmlspecialchars((string)$ait['name'], ENT_QUOTES, 'UTF-8'); ?>" loading="lazy">
                                         <h3><?php echo htmlspecialchars((string)$ait['name'], ENT_QUOTES, 'UTF-8'); ?></h3>
                                         <div class="item-card-badges">
@@ -2529,27 +2792,44 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                                             <span class="mini-badge hid">📦 Archivado</span>
                                             <?php if (!empty($ait['has_vegan_option'])): ?><span class="mini-badge veg">🌿 Vegana</span><?php endif; ?>
                                         </div>
+                                        <?php if ($__isWkCand): ?>
+                                            <div style="padding:0 8px 6px;font-size:0.74rem;color:#475569;">
+                                                <div title="<?php echo $__wkIsManual ? 'Semana guardada' : 'Semana estimada automáticamente'; ?>">
+                                                    📅 <strong><?php echo htmlspecialchars($__wkLbl, ENT_QUOTES, 'UTF-8'); ?></strong>
+                                                </div>
+                                                <details style="margin-top:4px;border:none;box-shadow:none;background:transparent;">
+                                                    <summary style="padding:2px 0;font-size:0.72rem;background:transparent;color:#1A5FBF;border:none;font-family:inherit;font-weight:700;cursor:pointer;">✎ Cambiar semana</summary>
+                                                    <form method="POST" style="display:flex;gap:4px;margin-top:4px;align-items:center;">
+                                                        <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
+                                                        <input type="hidden" name="action" value="save_weekly_pizza_week">
+                                                        <input type="hidden" name="id" value="<?php echo $__aid; ?>">
+                                                        <input type="date" name="week_date" value="<?php echo htmlspecialchars($__wkThu, ENT_QUOTES, 'UTF-8'); ?>" required style="flex:1;min-width:0;padding:3px 4px;font-size:0.72rem;border:1px solid #cbd5e1;border-radius:4px;">
+                                                        <button type="submit" style="padding:3px 7px;font-size:0.72rem;margin:0;border-radius:4px;background:#1A5FBF;color:#fff;border:none;box-shadow:none;cursor:pointer;">OK</button>
+                                                    </form>
+                                                </details>
+                                            </div>
+                                        <?php endif; ?>
                                         <div class="archive-card-actions">
                                             <form method="POST">
                                                 <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
                                                 <input type="hidden" name="action" value="unarchive_item">
-                                                <input type="hidden" name="id" value="<?php echo (int)$ait['id']; ?>">
+                                                <input type="hidden" name="id" value="<?php echo $__aid; ?>">
                                                 <input type="hidden" name="make_visible" value="1">
                                                 <button type="submit" class="archive-btn restore-vis">♻️ Restaurar (visible)</button>
                                             </form>
                                             <form method="POST">
                                                 <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
                                                 <input type="hidden" name="action" value="unarchive_item">
-                                                <input type="hidden" name="id" value="<?php echo (int)$ait['id']; ?>">
+                                                <input type="hidden" name="id" value="<?php echo $__aid; ?>">
                                                 <input type="hidden" name="make_visible" value="0">
                                                 <button type="submit" class="archive-btn restore-hid">↩️ Restaurar (oculto)</button>
                                             </form>
                                             <div class="archive-btn-row">
-                                                <button type="button" class="archive-btn edit-mini" onclick="openModal(<?php echo (int)$ait['id']; ?>)">✎ Editar</button>
+                                                <button type="button" class="archive-btn edit-mini" onclick="openModal(<?php echo $__aid; ?>)">✎ Editar</button>
                                                 <form method="POST" onsubmit="return confirm('¿Eliminar definitivamente «<?php echo htmlspecialchars((string)$ait['name'], ENT_QUOTES, 'UTF-8'); ?>»? Esta acción no se puede deshacer.');">
                                                     <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($_SESSION['csrf_token'], ENT_QUOTES, 'UTF-8'); ?>">
                                                     <input type="hidden" name="action" value="delete_item">
-                                                    <input type="hidden" name="id" value="<?php echo (int)$ait['id']; ?>">
+                                                    <input type="hidden" name="id" value="<?php echo $__aid; ?>">
                                                     <button type="submit" class="archive-btn del-mini" title="Eliminar definitivamente">🗑</button>
                                                 </form>
                                             </div>
