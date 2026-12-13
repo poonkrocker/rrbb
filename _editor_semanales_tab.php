@@ -1,0 +1,253 @@
+<?php
+/**
+ * _editor_semanales_tab.php — Panel "Pizzas de la semana": calendario + listado (Jue-Dom).
+ * Fuente: data/pizzas_semana_2026.json (reemplazable desde el propio panel).
+ * Requiere en scope: $pdo, $weekly_pizza_meta, $archived_item_ids (opcional), $csrf.
+ */
+$__wkFile = __DIR__ . '/data/pizzas_semana_2026.json';
+$__wk     = is_file($__wkFile) ? json_decode((string)file_get_contents($__wkFile), true) : null;
+$__wkList = is_array($__wk['pizzas_de_la_semana'] ?? null) ? $__wk['pizzas_de_la_semana'] : [];
+$__wkYear = (int)($__wk['anio'] ?? 2026);
+$__wkNotes = [];
+foreach (($__wk['semanas_faltantes'] ?? []) as $__f) {
+    if (!empty($__f['motivo_conocido'])) $__wkNotes[$__f['semana_inicio']] = $__f['motivo_conocido'];
+}
+
+$__norm = function (string $s): string {
+    $s = mb_strtolower($s, 'UTF-8');
+    $s = preg_replace('/\([^)]*\)/u', '', $s);                 // quita "(v1)"
+    $s = strtr($s, ['á'=>'a','é'=>'e','í'=>'i','ó'=>'o','ú'=>'u','ü'=>'u','ñ'=>'n']);
+    return trim(preg_replace('/[^a-z0-9]+/', ' ', $s));
+};
+
+// Items de la BD
+$__dbItems = $pdo->query("SELECT id, name, price, image_url, category_id FROM menu_items")->fetchAll(PDO::FETCH_ASSOC);
+$__byId = []; $__byName = [];
+foreach ($__dbItems as $__r) {
+    $__byId[(int)$__r['id']] = $__r;
+    $__byName[$__norm((string)$__r['name'])][] = $__r;
+}
+$__cats = $pdo->query("SELECT id, name FROM categories ORDER BY name")->fetchAll(PDO::FETCH_ASSOC);
+$__defaultCat = 0;
+foreach ($__cats as $__c) {
+    if (stripos($__c['name'], 'pizza') !== false) { $__defaultCat = (int)$__c['id']; break; }
+}
+
+// Semanas (jueves) del año
+$__weeks = [];
+$__tz = new DateTimeZone('America/Argentina/Cordoba');
+$__d = new DateTimeImmutable($__wkYear . '-01-01', $__tz);
+while ((int)$__d->format('N') !== 4) $__d = $__d->modify('+1 day');
+for ($__n = 1; (int)$__d->format('Y') === $__wkYear; $__n++, $__d = $__d->modify('+7 days')) {
+    $thu = $__d->format('Y-m-d');
+    $__weeks[$thu] = ['n' => $__n, 'thu' => $thu, 'sun' => $__d->modify('+3 days')->format('Y-m-d'), 'entries' => []];
+}
+
+// Cruce JSON ↔ BD
+foreach ($__wkList as $__i => $__p) {
+    $thu = (string)($__p['semana_inicio'] ?? '');
+    $__db = null;
+    if (!empty($__p['db_id']) && isset($__byId[(int)$__p['db_id']])) {
+        $__db = $__byId[(int)$__p['db_id']];
+    } else {
+        $m = $__byName[$__norm((string)$__p['nombre'])] ?? [];
+        if ($m) $__db = $m[0];
+    }
+    $__p['_idx'] = $__i;
+    $__p['_db']  = $__db;
+    $__p['_img'] = $__db['image_url'] ?? ($__p['image_url'] ?? '');
+    $__p['_meta_ok'] = $__db && (($weekly_pizza_meta[(string)$__db['id']]['week_start'] ?? '') === $thu);
+    if (!isset($__weeks[$thu])) $__weeks[$thu] = ['n' => (int)($__p['numero_semana_jue_dom_2026'] ?? 0), 'thu' => $thu, 'sun' => $__p['semana_fin'] ?? $thu, 'entries' => []];
+    $__weeks[$thu]['entries'][] = $__p;
+}
+// Pizzas ya asignadas por meta de la BD (aunque no estén en el JSON)
+$__inJsonIds = [];
+foreach ($__wkList as $__p) { /* ids ya cubiertos se detectan abajo */ }
+foreach ($weekly_pizza_meta as $__id => $__m) {
+    $thu = (string)($__m['week_start'] ?? '');
+    if (!isset($__weeks[$thu], $__byId[(int)$__id])) continue;
+    $dup = false;
+    foreach ($__weeks[$thu]['entries'] as $__e) if ($__e['_db'] && (int)$__e['_db']['id'] === (int)$__id) $dup = true;
+    if ($dup) continue;
+    $__r = $__byId[(int)$__id];
+    $__weeks[$thu]['entries'][] = ['nombre' => $__r['name'], 'ingredientes' => [], 'precio' => $__r['price'], '_idx' => -1,
+        '_db' => $__r, '_img' => $__r['image_url'], '_meta_ok' => true, 'notas' => 'Solo en BD (no está en el JSON)'];
+}
+ksort($__weeks);
+
+$__today = (new DateTimeImmutable('now', $__tz))->format('Y-m-d');
+$__stat = ['ok' => 0, 'falta' => 0, 'pend' => 0, 'futuro' => 0, 'noimg' => 0, 'nodb' => 0];
+foreach ($__weeks as $thu => &$__w) {
+    if ($__w['entries']) {
+        $__w['status'] = 'ok'; $__stat['ok']++;
+        foreach ($__w['entries'] as $__e) {
+            if (!$__e['_db']) $__stat['nodb']++;
+            elseif (!$__e['_img']) $__stat['noimg']++;
+        }
+    } elseif ($thu > $__today) { $__w['status'] = 'futuro'; $__stat['futuro']++; }
+    else { $__w['status'] = 'falta'; $__stat['falta']++; }
+}
+unset($__w);
+$__months = ['', 'Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+$__h = fn($s) => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
+$__fmt = fn($ymd) => date('d/m', strtotime($ymd));
+?>
+<style>
+.wkb{font-family:inherit}
+.wkb-stats{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.wkb-chip{padding:6px 12px;border-radius:999px;font-size:.85rem;font-weight:700;border:1px solid #ccc;background:#fff}
+.wkb-chip.ok{background:#e6f6ea;border-color:#7cc58d}.wkb-chip.falta{background:#fde8e8;border-color:#e57373;color:#b71c1c}
+.wkb-chip.warn{background:#fff4dc;border-color:#e6b84d}.wkb-chip.futuro{background:#eef1f6;color:#555}
+.wkb-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+.wkb-toolbar button,.wkb-btn{cursor:pointer;border:1px solid #888;background:#fff;border-radius:8px;padding:6px 12px;font-size:.85rem}
+.wkb-toolbar button.on{background:#222;color:#fff;border-color:#222}
+.wkb-month{margin:18px 0 6px;font-weight:800;font-size:1.05rem}
+.wkb-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px}
+.wkb-cell{border:2px solid #ddd;border-radius:10px;background:#fff;overflow:hidden;display:flex;flex-direction:column}
+.wkb-cell.ok{border-color:#7cc58d}.wkb-cell.falta{border-color:#e53935;background:#fff5f5}.wkb-cell.futuro{border-style:dashed;opacity:.75}
+.wkb-head{font-size:.75rem;padding:4px 8px;background:#f3f3f3;display:flex;justify-content:space-between;font-weight:700}
+.wkb-cell.falta .wkb-head{background:#e53935;color:#fff}
+.wkb-pz{display:flex;gap:8px;padding:8px;align-items:center;border-top:1px solid #eee}
+.wkb-pz:first-of-type{border-top:0}
+.wkb-pz img,.wkb-ph{width:48px;height:48px;border-radius:8px;object-fit:cover;flex:none;background:#eee;display:flex;align-items:center;justify-content:center;font-size:.6rem;color:#888;text-align:center}
+.wkb-pz b{font-size:.85rem;line-height:1.1}
+.wkb-tag{display:inline-block;font-size:.65rem;padding:1px 6px;border-radius:6px;margin-top:2px;background:#eee}
+.wkb-tag.red{background:#fde8e8;color:#b71c1c}.wkb-tag.yel{background:#fff4dc;color:#8a6100}.wkb-tag.grn{background:#e6f6ea;color:#1b6b2f}
+.wkb-empty{padding:10px;font-size:.8rem;color:#b71c1c;font-weight:700}
+.wkb-note{font-weight:400;color:#777;font-size:.72rem;display:block}
+.wkb table{width:100%;border-collapse:collapse;font-size:.85rem;background:#fff}
+.wkb th,.wkb td{padding:6px 8px;border-bottom:1px solid #e4e4e4;text-align:left;vertical-align:middle}
+.wkb tr.falta td{background:#fde8e8;color:#b71c1c;font-weight:700}
+.wkb-view{display:none}.wkb-view.on{display:block}
+</style>
+<div class="wkb">
+<h2>📅 Pizzas de la semana <?php echo $__wkYear; ?> <small style="font-weight:400">(Jueves a Domingo)</small></h2>
+
+<?php if (!$__wkList): ?>
+    <p class="error">No se encontró <code>data/pizzas_semana_<?php echo $__wkYear; ?>.json</code> o está vacío. Subilo abajo.</p>
+<?php endif; ?>
+
+<div class="wkb-stats">
+    <span class="wkb-chip ok">✅ Semanas con pizza: <?php echo $__stat['ok']; ?></span>
+    <span class="wkb-chip falta">⚠️ Semanas SIN pizza: <?php echo $__stat['falta']; ?></span>
+    <span class="wkb-chip futuro">⏳ Por venir: <?php echo $__stat['futuro']; ?></span>
+    <span class="wkb-chip warn">🖼️ En BD sin foto: <?php echo $__stat['noimg']; ?></span>
+    <span class="wkb-chip warn">📥 Por cargar a la BD: <?php echo $__stat['nodb']; ?></span>
+</div>
+
+<div class="wkb-toolbar">
+    <button type="button" class="on" data-v="cal">📆 Calendario</button>
+    <button type="button" data-v="list">📋 Listado</button>
+    <label style="font-size:.85rem"><input type="checkbox" id="wkb-only-missing"> Mostrar solo semanas faltantes / por cargar</label>
+    <form method="post" style="margin-left:auto;display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+        <input type="hidden" name="csrf_token" value="<?php echo $__h($_SESSION['csrf_token']); ?>">
+        <input type="hidden" name="active_tab" value="semanales">
+        <input type="hidden" name="action" value="weekly_board_load">
+        <input type="hidden" name="idx" value="all">
+        <select name="category_id" title="Categoría para las pizzas nuevas">
+            <?php foreach ($__cats as $__c): ?>
+                <option value="<?php echo (int)$__c['id']; ?>" <?php echo (int)$__c['id'] === $__defaultCat ? 'selected' : ''; ?>><?php echo $__h($__c['name']); ?></option>
+            <?php endforeach; ?>
+        </select>
+        <button type="submit" class="wkb-btn" onclick="return confirm('Se crearán en la BD (archivadas, sin foto) todas las pizzas que faltan y se asignará la semana a todas. ¿Continuar?')">📥 Cargar / sincronizar todas</button>
+    </form>
+</div>
+
+<?php
+// Render de una pizza (card/fila)
+$__pzAction = function (array $e, int $catDefault) use ($__h): string {
+    if ($e['_idx'] < 0) return '';
+    $needs = !$e['_db'] || !$e['_meta_ok'];
+    if (!$needs) return '';
+    ob_start(); ?>
+    <form method="post" style="display:inline">
+        <input type="hidden" name="csrf_token" value="<?php echo $__h($_SESSION['csrf_token']); ?>">
+        <input type="hidden" name="active_tab" value="semanales">
+        <input type="hidden" name="action" value="weekly_board_load">
+        <input type="hidden" name="idx" value="<?php echo (int)$e['_idx']; ?>">
+        <input type="hidden" name="category_id" value="<?php echo $catDefault; ?>">
+        <button class="wkb-btn" style="padding:2px 8px;font-size:.7rem"><?php echo $e['_db'] ? '🔗 Asignar semana' : '📥 Cargar'; ?></button>
+    </form>
+    <?php return (string)ob_get_clean();
+};
+$__tags = function (array $e) {
+    if (!$e['_db']) return '<span class="wkb-tag red">No está en BD</span>';
+    $t = $e['_img'] ? '<span class="wkb-tag grn">En BD · con foto</span>' : '<span class="wkb-tag yel">En BD · sin foto</span>';
+    if (!$e['_meta_ok']) $t .= ' <span class="wkb-tag yel">Semana sin asignar</span>';
+    return $t;
+};
+$__thumb = fn($e) => $e['_img'] ? '<img src="' . $__h($e['_img']) . '" alt="" loading="lazy">' : '<div class="wkb-ph">sin foto</div>';
+?>
+
+<div class="wkb-view on" id="wkb-cal">
+<?php $__curM = 0; foreach ($__weeks as $thu => $__w):
+    $m = (int)date('n', strtotime($thu));
+    if ($m !== $__curM) { if ($__curM) echo '</div>'; $__curM = $m; echo '<div class="wkb-month">' . $__months[$m] . '</div><div class="wkb-grid">'; }
+    $__pend = ($__w['status'] === 'falta');
+    foreach ($__w['entries'] as $__e) if (!$__e['_db'] || !$__e['_meta_ok']) $__pend = true;
+?>
+    <div class="wkb-cell <?php echo $__w['status']; ?>" data-missing="<?php echo $__pend ? 1 : 0; ?>">
+        <div class="wkb-head"><span>Sem <?php echo (int)$__w['n']; ?></span><span>Jue <?php echo $__fmt($__w['thu']); ?> – Dom <?php echo $__fmt($__w['sun']); ?></span></div>
+        <?php if (!$__w['entries']): ?>
+            <div class="wkb-empty"><?php echo $__w['status'] === 'falta' ? '❌ FALTA la pizza de esta semana' : '⏳ Aún no ocurre'; ?>
+                <?php if (!empty($__wkNotes[$thu])): ?><span class="wkb-note"><?php echo $__h($__wkNotes[$thu]); ?></span><?php endif; ?></div>
+        <?php endif; ?>
+        <?php foreach ($__w['entries'] as $__e): ?>
+            <div class="wkb-pz"><?php echo $__thumb($__e); ?>
+                <div><b><?php echo $__h($__e['nombre']); ?></b><br><?php echo $__tags($__e); ?><br><?php echo $__pzAction($__e, $__defaultCat); ?></div></div>
+        <?php endforeach; ?>
+    </div>
+<?php endforeach; if ($__curM) echo '</div>'; ?>
+</div>
+
+<div class="wkb-view" id="wkb-list">
+<table>
+    <thead><tr><th>Sem</th><th>Fechas</th><th>Foto</th><th>Pizza</th><th>Ingredientes</th><th>Precio</th><th>Estado</th><th></th></tr></thead>
+    <tbody>
+    <?php foreach ($__weeks as $thu => $__w):
+        $range = $__fmt($__w['thu']) . ' – ' . $__fmt($__w['sun']);
+        if (!$__w['entries']): $pend = $__w['status'] === 'falta'; ?>
+        <tr class="<?php echo $pend ? 'falta' : ''; ?>" data-missing="<?php echo $pend ? 1 : 0; ?>"><td><?php echo (int)$__w['n']; ?></td><td><?php echo $range; ?></td>
+            <td colspan="6"><?php echo $pend ? '❌ FALTA pizza' : '⏳ Por venir'; ?><?php if (!empty($__wkNotes[$thu])) echo ' — <i style="font-weight:400">' . $__h($__wkNotes[$thu]) . '</i>'; ?></td></tr>
+        <?php else: foreach ($__w['entries'] as $__e):
+            $pend = !$__e['_db'] || !$__e['_meta_ok']; ?>
+        <tr data-missing="<?php echo $pend ? 1 : 0; ?>"><td><?php echo (int)$__w['n']; ?></td><td><?php echo $range; ?></td>
+            <td><?php echo $__thumb($__e); ?></td>
+            <td><b><?php echo $__h($__e['nombre']); ?></b><?php if (!empty($__e['notas'])): ?><span class="wkb-note"><?php echo $__h($__e['notas']); ?></span><?php endif; ?></td>
+            <td><?php echo $__h(implode(', ', $__e['ingredientes'] ?? [])); ?></td>
+            <td><?php $pr = $__e['precio'] ?? ($__e['_db']['price'] ?? null); echo $pr ? '$' . number_format((float)$pr, 0, ',', '.') : '—'; ?></td>
+            <td><?php echo $__tags($__e); ?></td>
+            <td><?php echo $__pzAction($__e, $__defaultCat); ?>
+                <?php if ($__e['_db']): ?><a class="wkb-btn" style="text-decoration:none;font-size:.7rem" href="editor.php?tab=carta#item-<?php echo (int)$__e['_db']['id']; ?>">✏️ Editar</a><?php endif; ?></td></tr>
+        <?php endforeach; endif; endforeach; ?>
+    </tbody>
+</table>
+</div>
+
+<details style="margin-top:20px">
+    <summary>⬆️ Reemplazar JSON de pizzas</summary>
+    <form method="post" enctype="multipart/form-data" style="margin-top:8px">
+        <input type="hidden" name="csrf_token" value="<?php echo $__h($_SESSION['csrf_token']); ?>">
+        <input type="hidden" name="active_tab" value="semanales">
+        <input type="hidden" name="action" value="weekly_board_upload_json">
+        <input type="file" name="json_file" accept=".json,application/json" required>
+        <button class="wkb-btn">Subir</button>
+    </form>
+</details>
+</div>
+<script>
+(function(){
+    var btns=document.querySelectorAll('.wkb-toolbar button[data-v]');
+    btns.forEach(function(b){b.addEventListener('click',function(){
+        btns.forEach(function(x){x.classList.toggle('on',x===b)});
+        document.getElementById('wkb-cal').classList.toggle('on',b.dataset.v==='cal');
+        document.getElementById('wkb-list').classList.toggle('on',b.dataset.v==='list');
+    })});
+    document.getElementById('wkb-only-missing').addEventListener('change',function(){
+        var only=this.checked;
+        document.querySelectorAll('.wkb [data-missing]').forEach(function(el){
+            el.style.display=(only&&el.dataset.missing!=='1')?'none':'';
+        });
+    });
+})();
+</script>

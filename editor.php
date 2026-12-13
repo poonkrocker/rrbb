@@ -1055,6 +1055,63 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     : "Producto restaurado a tu lista activa (oculto al público por ahora).";
             }
 
+        } elseif ($action === 'weekly_board_upload_json') {
+            $tmp = $_FILES['json_file']['tmp_name'] ?? '';
+            $dec = ($tmp !== '' && is_uploaded_file($tmp)) ? json_decode((string)file_get_contents($tmp), true) : null;
+            if (!is_array($dec) || !is_array($dec['pizzas_de_la_semana'] ?? null)) {
+                $errors[] = 'JSON inválido: falta "pizzas_de_la_semana".';
+            } else {
+                $dir = __DIR__ . '/data';
+                if (!is_dir($dir)) @mkdir($dir, 0755, true);
+                $dest = $dir . '/pizzas_semana_' . (int)($dec['anio'] ?? date('Y')) . '.json';
+                file_put_contents($dest, json_encode($dec, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
+                $success[] = 'JSON actualizado (' . count($dec['pizzas_de_la_semana']) . ' pizzas).';
+            }
+
+        } elseif ($action === 'weekly_board_load') {
+            $wkFile = __DIR__ . '/data/pizzas_semana_2026.json';
+            $wk     = is_file($wkFile) ? json_decode((string)file_get_contents($wkFile), true) : null;
+            $list   = is_array($wk['pizzas_de_la_semana'] ?? null) ? $wk['pizzas_de_la_semana'] : [];
+            $idxRaw = (string)($_POST['idx'] ?? '');
+            $catId  = (int)($_POST['category_id'] ?? 0);
+            $targets = ($idxRaw === 'all') ? array_keys($list) : (isset($list[(int)$idxRaw]) ? [(int)$idxRaw] : []);
+            $normF = function (string $s): string {
+                $s = mb_strtolower(preg_replace('/\([^)]*\)/u', '', $s), 'UTF-8');
+                $s = strtr($s, ['á'=>'a','é'=>'e','í'=>'i','ó'=>'o','ú'=>'u','ü'=>'u','ñ'=>'n']);
+                return trim(preg_replace('/[^a-z0-9]+/', ' ', $s));
+            };
+            $existing = $pdo->query("SELECT id, name FROM menu_items")->fetchAll(PDO::FETCH_ASSOC);
+            $byName = []; $ids = [];
+            foreach ($existing as $r) { $byName[$normF((string)$r['name'])] ??= (int)$r['id']; $ids[(int)$r['id']] = true; }
+            $created = 0; $linked = 0;
+            if ($catId <= 0 || !$targets) {
+                $errors[] = 'Categoría o pizza inválida.';
+            } else {
+                $arch = getArchivedItemIds($pdo);
+                foreach ($targets as $t) {
+                    $p = $list[$t];
+                    $thu = (string)($p['semana_inicio'] ?? '');
+                    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $thu)) continue;
+                    $id = (!empty($p['db_id']) && isset($ids[(int)$p['db_id']])) ? (int)$p['db_id'] : ($byName[$normF((string)$p['nombre'])] ?? 0);
+                    if (!$id) {
+                        $name = trim(preg_replace('/\s*\([^)]*\)\s*$/u', '', (string)$p['nombre']));
+                        $price = (float)($p['precio'] ?? 0);
+                        $img = (string)($p['image_url'] ?? '');
+                        $st = $pdo->prepare("INSERT INTO menu_items (name, price, secondary_price, category_id, image_url, description, is_visible, has_vegan_option, requires_pizza, is_weekly_special, weekly_special_text, visible_start_time, visible_end_time, visible_days, display_order, required_selections, is_secret_menu) VALUES (?, ?, NULL, ?, ?, ?, 0, 0, 0, 0, '¡Pizza de la semana!', NULL, NULL, NULL, 0, NULL, 0)");
+                        $st->execute([$name, $price, $catId, $img, (string)($p['descripcion'] ?? '')]);
+                        $id = (int)$pdo->lastInsertId();
+                        $ids[$id] = true; $byName[$normF($name)] = $id;
+                        $arch[$id] = true; // queda archivada/oculta: es histórica
+                        $created++;
+                    }
+                    rrbbRecordWeeklyPizzaWeek($pdo, $id, $thu, true);
+                    $linked++;
+                }
+                saveArchivedItemIds($pdo, $arch);
+                touchSeoLastmod($pdo);
+                $success[] = "Panel semanal: $created pizzas creadas (archivadas, sin foto si no tenían) y $linked semanas asignadas.";
+            }
+
         } elseif ($action === 'save_weekly_pizza_week') {
             $id        = (int)($_POST['id'] ?? 0);
             $weekDate  = trim((string)($_POST['week_date'] ?? ''));
@@ -2045,7 +2102,7 @@ $days_of_week = [
 ];
 
 $__raw_tab = (string)($_GET['tab'] ?? $_POST['active_tab'] ?? 'carta');
-$active_editor_tab = in_array($__raw_tab, ['carta', 'ajustes', 'home'], true) ? $__raw_tab : 'carta';
+$active_editor_tab = in_array($__raw_tab, ['carta', 'ajustes', 'home', 'semanales'], true) ? $__raw_tab : 'carta';
 $home_cfg          = rrbbGetHomeConfig($pdo);
 $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary() : ['images' => [], 'videos' => []];
 ?>
@@ -2532,6 +2589,7 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                 <a href="editor.php?tab=carta" role="tab" aria-selected="<?php echo $active_editor_tab === 'carta' ? 'true' : 'false'; ?>" class="editor-tab<?php echo $active_editor_tab === 'carta' ? ' is-active' : ''; ?>">🍕 Carta</a>
                 <a href="editor.php?tab=ajustes" role="tab" aria-selected="<?php echo $active_editor_tab === 'ajustes' ? 'true' : 'false'; ?>" class="editor-tab<?php echo $active_editor_tab === 'ajustes' ? ' is-active' : ''; ?>">⚙️ Ajustes y Datos</a>
                 <a href="editor.php?tab=home" role="tab" aria-selected="<?php echo $active_editor_tab === 'home' ? 'true' : 'false'; ?>" class="editor-tab<?php echo $active_editor_tab === 'home' ? ' is-active' : ''; ?>">🏠 Home</a>
+                <a href="editor.php?tab=semanales" role="tab" aria-selected="<?php echo $active_editor_tab === 'semanales' ? 'true' : 'false'; ?>" class="editor-tab<?php echo $active_editor_tab === 'semanales' ? ' is-active' : ''; ?>">📅 Pizzas semana</a>
             </div>
 
             <?php foreach ($errors as $error): ?>
@@ -2541,7 +2599,9 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                 <p class="success"><?php echo htmlspecialchars($msg, ENT_QUOTES, 'UTF-8'); ?></p>
             <?php endforeach; ?>
 
-            <?php if ($active_editor_tab === 'home'): ?>
+            <?php if ($active_editor_tab === 'semanales'): ?>
+                <?php include __DIR__ . '/_editor_semanales_tab.php'; ?>
+            <?php elseif ($active_editor_tab === 'home'): ?>
                 <?php include __DIR__ . '/_editor_home_tab.php'; ?>
             <?php elseif ($active_editor_tab === 'ajustes'): ?>
                 <?php include __DIR__ . '/_editor_ajustes_tab.php'; ?>

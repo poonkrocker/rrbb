@@ -1,0 +1,1155 @@
+{
+  "pizzeria": "Arrabbiata Pizza Córdoba",
+  "anio": 2026,
+  "criterio_semana": "Jueves a Domingo",
+  "zona_horaria": "America/Argentina/Cordoba (UTC-3)",
+  "fecha_corte": "2026-12-13",
+  "resumen": {
+    "total_semanas_transcurridas_2026": 50,
+    "total_pizzas_registradas": 45,
+    "total_semanas_faltantes_a_la_fecha": 5,
+    "semanas_restantes_anio": 3
+  },
+  "pizzas_de_la_semana": [
+    {
+      "semana_inicio": "2026-01-22",
+      "semana_fin": "2026-01-25",
+      "nombre": "Pizzuccina",
+      "ingredientes": [
+        "Muzzarella",
+        "Zucchini fresco",
+        "Queso fontina",
+        "Menta",
+        "Ralladura de lima"
+      ],
+      "descripcion": "Muzzarella, zucchini fresco, queso fontina, menta y ralladura de lima.",
+      "precio": null,
+      "fuentes": [
+        "google_maps"
+      ],
+      "fecha_maps": "2026-01-22",
+      "fecha_web_art": null,
+      "db_id": null,
+      "image_url": null,
+      "notas": "Regreso post vacaciones",
+      "numero_semana_jue_dom_2026": 4
+    },
+    {
+      "semana_inicio": "2026-01-29",
+      "semana_fin": "2026-02-01",
+      "nombre": "Portouova (v1)",
+      "ingredientes": [
+        "Muzzarella",
+        "Cebolla morada",
+        "Huevo cremoso",
+        "Polvo de portobello ahumado",
+        "Semillas de zapallo",
+        "Ciboulette"
+      ],
+      "descripcion": "Muzzarella, cebolla morada, huevo cremoso, polvo de portobello ahumado, semillas de zapallo y ciboulette.",
+      "precio": null,
+      "fuentes": [
+        "google_maps"
+      ],
+      "fecha_maps": "2026-01-29",
+      "fecha_web_art": null,
+      "db_id": null,
+      "image_url": null,
+      "notas": "Primera versión (con cebolla morada y polvo de portobello ahumado)",
+      "numero_semana_jue_dom_2026": 5
+    },
+    {
+      "semana_inicio": "2026-02-05",
+      "semana_fin": "2026-02-08",
+      "nombre": "La Weá Completa",
+      "ingredientes": [
+        "Muzzarella",
+        "Salchicha",
+        "Tomate en cubitos",
+        "Crema de palta",
+        "Mayonesa de yemas"
+      ],
+      "descripcion": "Muzzarella, salchicha, tomate en cubitos, crema de palta y mayonesa de yemas.",
+      "precio": null,
+      "fuentes": [
+        "instagram_story"
+      ],
+      "fecha_maps": null,
+      "fecha_web_art": null,
+      "fecha_ig_art": "2026-02-06 22:08:00",
+      "db_id": null,
+      "image_url": null,
+      "notas": null,
+      "numero_semana_jue_dom_2026": 6
+    },
+    {
+      "semana_inicio": "2026-02-12",
+      "semana_fin": "2026-02-15",
+      "nombre": "Santa Valentina",
+      "ingredientes": [
+        "Aceite de rosas y azafrán",
+        "Muzzarella",
+        "Queso brie",
+        "Frambuesas frescas",
+        "Aceto balsámico",
+        "Romero fresco",
+        "Semillas de sésamo"
+      ],
+      "descripcion": "Aceite de rosas y azafrán, muzzarella, queso brie, frambuesas frescas, aceto balsámico, romero fresco y semillas de sésamo.",
+      "precio": null,
+      "fuentes": [
+        "google_maps"
+      ],
+      "fecha_maps": "2026-02-13",
+      "fecha_web_art": null,
+      "db_id": null,
+      "image_url": null,
+      "notas": "Especial San Valentín",
+      "numero_semana_jue_dom_2026": 7
+    },
+    {
+      "semana_inicio": "2026-02-19",
+      "semana_fin": "2026-02-22",
+      "nombre": "Frangola",
+      "ingredientes": [
+        "Salsa de tomate",
+        "Muzzarella",
+        "Pollo asado",
+        "Choclo",
+        "Morrón asado",
+        "Perejil",
+        "Queso catupiry"
+      ],
+      "descripcion": "Salsa, muzzarella, pollo asado, choclo, morrón asado, perejil y queso catupiry.",
+      "precio": null,
+      "fuentes": [
+        "google_maps"
+      ],
+      "fecha_maps": "2026-02-19",
+      "fecha_web_art": null,
+      "db_id": null,
+      "image_url": null,
+      "notas": null,
+      "numero_semana_jue_dom_2026": 8
+    },
+    {
+      "semana_inicio": "2026-02-26",
+      "semana_fin": "2026-03-01",
+      "nombre": "Lomembert",
+      "ingredientes": [
+        "Salsa de tomate",
+        "Muzzarella",
+        "Lomo de cerdo",
+        "Crema de camembert",
+        "Orégano fresco",
+        "Ralladura de limón"
+      ],
+      "descripcion": "Salsa, muzzarella, lomo de cerdo, crema de camembert, orégano fresco y ralladura de limón.",
+      "precio": null,
+      "fuentes": [
+        "google_maps"
+      ],
+      "fecha_maps": "2026-03-01",
+      "fecha_web_art": null,
+      "db_id": null,
+      "image_url": null,
+      "notas": "Publicada en Maps el domingo recapitulando el fin de semana",
+      "numero_semana_jue_dom_2026": 9
+    },
+    {
+      "semana_inicio": "2026-03-05",
+      "semana_fin": "2026-03-08",
+      "nombre": "Fugaranja",
+      "ingredientes": [
+        "Muzzarella",
+        "Cebolla",
+        "Queso Orange Grove",
+        "Miel",
+        "Cebolla crispy",
+        "Zest de naranja",
+        "Orégano"
+      ],
+      "descripcion": "Muzzarella, cebolla, queso Orange Grove, miel, cebolla crispy, zest de naranja y orégano.",
+      "precio": null,
+      "fuentes": [
+        "google_maps"
+      ],
+      "fecha_maps": "2026-03-06",
+      "fecha_web_art": null,
+      "db_id": null,
+      "image_url": null,
+      "notas": null,
+      "numero_semana_jue_dom_2026": 10
+    },
+    {
+      "semana_inicio": "2026-03-12",
+      "semana_fin": "2026-03-15",
+      "nombre": "Pancebbiata",
+      "ingredientes": [
+        "Salsa arrabbiata (picante)",
+        "Muzzarella",
+        "Panceta ahumada",
+        "Ricota con ciboulette",
+        "Miel"
+      ],
+      "descripcion": "Salsa arrabbiata (picante), muzzarella, panceta ahumada, ricota con ciboulette y miel.",
+      "precio": null,
+      "fuentes": [
+        "instagram_story"
+      ],
+      "fecha_maps": null,
+      "fecha_web_art": null,
+      "fecha_ig_art": null,
+      "db_id": null,
+      "image_url": null,
+      "notas": null,
+      "numero_semana_jue_dom_2026": 11
+    },
+    {
+      "semana_inicio": "2026-03-19",
+      "semana_fin": "2026-03-22",
+      "nombre": "Pizza Ajolina",
+      "ingredientes": [
+        "Muzzarella",
+        "Queso epicé de ajo negro",
+        "Ajo frito",
+        "Salsa toum de ajo negro y ajo blanco",
+        "Perejil"
+      ],
+      "descripcion": "Muzzarella, queso epicé de ajo negro, ajo frito, salsa toum de ajo negro y ajo blanco, perejil.",
+      "precio": null,
+      "fuentes": [
+        "instagram_story"
+      ],
+      "fecha_maps": null,
+      "fecha_web_art": null,
+      "fecha_ig_art": "2026-03-19 22:38:00",
+      "db_id": null,
+      "image_url": null,
+      "notas": null,
+      "numero_semana_jue_dom_2026": 12
+    },
+    {
+      "semana_inicio": "2026-03-26",
+      "semana_fin": "2026-03-29",
+      "nombre": "Funpropa",
+      "ingredientes": [
+        "Salsa de tomate",
+        "Muzzarella",
+        "Jamón horneado",
+        "Champignones",
+        "Crema de leche",
+        "Orégano fresco"
+      ],
+      "descripcion": "Salsa, muzzarella, jamón horneado, champignones, crema de leche y orégano fresco.",
+      "precio": null,
+      "fuentes": [
+        "google_maps"
+      ],
+      "fecha_maps": "2026-03-26",
+      "fecha_web_art": null,
+      "db_id": null,
+      "image_url": null,
+      "notas": null,
+      "numero_semana_jue_dom_2026": 13
+    },
+    {
+      "semana_inicio": "2026-04-02",
+      "semana_fin": "2026-04-05",
+      "nombre": "Humizza",
+      "ingredientes": [
+        "Crema de choclo",
+        "Muzzarella",
+        "Verdeo",
+        "Ricota cremosa",
+        "Pimentón"
+      ],
+      "descripcion": "Crema de choclo, muzzarella, verdeo, ricota cremosa y pimentón.",
+      "precio": null,
+      "fuentes": [
+        "google_maps"
+      ],
+      "fecha_maps": "2026-04-03",
+      "fecha_web_art": null,
+      "db_id": null,
+      "image_url": null,
+      "notas": "Especial Semana Santa",
+      "numero_semana_jue_dom_2026": 14
+    },
+    {
+      "semana_inicio": "2026-04-16",
+      "semana_fin": "2026-04-19",
+      "nombre": "Melanzina",
+      "ingredientes": [
+        "Salsa de tomate",
+        "Muzzarella",
+        "Pasta de berenjena asada",
+        "Yogur con menta",
+        "Queso ahumado",
+        "Sésamo negro"
+      ],
+      "descripcion": "Pizza con base de salsa de tomate, muzzarella, pasta de berenjena asada, yogurt con menta, queso ahumado y sésamo negro.",
+      "precio": 18000,
+      "fuentes": [
+        "google_maps",
+        "web_db"
+      ],
+      "fecha_maps": "2026-04-17",
+      "fecha_web_art": "2026-04-19 00:43:19",
+      "db_id": 43,
+      "image_url": "/Uploads/melanzina-arrabbiata-dee375.webp",
+      "notas": "Inicio de apertura los domingos",
+      "numero_semana_jue_dom_2026": 16
+    },
+    {
+      "semana_inicio": "2026-04-23",
+      "semana_fin": "2026-04-26",
+      "nombre": "Fugandiola",
+      "ingredientes": [
+        "Cebolla",
+        "Muzzarella",
+        "Bondiola",
+        "Tomates cherry",
+        "Queso Romanito",
+        "Pesto de albahaca",
+        "Miel"
+      ],
+      "descripcion": "Pizza con base de cebolla, muzzarella, bondiola y tomates cherry; queso Romanito, pesto de albahaca y miel.",
+      "precio": 18000,
+      "fuentes": [
+        "google_maps",
+        "web_db"
+      ],
+      "fecha_maps": "2026-04-24",
+      "fecha_web_art": "2026-04-24 02:38:08",
+      "db_id": 46,
+      "image_url": "/Uploads/fugandiola-arrabbiata-4b61f9.webp",
+      "notas": null,
+      "numero_semana_jue_dom_2026": 17
+    },
+    {
+      "semana_inicio": "2026-04-30",
+      "semana_fin": "2026-05-03",
+      "nombre": "Pissaglio",
+      "ingredientes": [
+        "Crema de arvejas",
+        "Muzzarella",
+        "Ricota cremosa de ajo asado",
+        "Romero frito",
+        "Ralladura de limón"
+      ],
+      "descripcion": "Crema de arvejas, muzzarella, ricotta cremosa de ajo asado, romero frito y ralladura de limón. Pizzita de arvejas salteadas en manteca con ricota de ajo asado, romero frito y ralladura de limón.",
+      "precio": 15000,
+      "fuentes": [
+        "instagram_story"
+      ],
+      "fecha_maps": null,
+      "fecha_web_art": null,
+      "fecha_ig_art": "2026-05-02 18:23:00",
+      "db_id": null,
+      "image_url": null,
+      "notas": "Maridaje sugerido: vermut rosado o Session IPA",
+      "numero_semana_jue_dom_2026": 18
+    },
+    {
+      "semana_inicio": "2026-05-07",
+      "semana_fin": "2026-05-10",
+      "nombre": "Morta",
+      "ingredientes": [
+        "Salsa de tomate",
+        "Muzzarella",
+        "Mortadela con pistachos",
+        "Salsa de pistacho",
+        "Crema de leche",
+        "Pistachos molidos",
+        "Pimienta negra"
+      ],
+      "descripcion": "Pizza con base de salsa de tomate, muzzarella, mortadela con pistachos, salsa de pistacho, crema de leche, pistachos molidos y pimienta negra.",
+      "precio": 18000,
+      "fuentes": [
+        "google_maps",
+        "web_db"
+      ],
+      "fecha_maps": "2026-05-08",
+      "fecha_web_art": "2026-05-07 22:15:50",
+      "db_id": 47,
+      "image_url": "/Uploads/morta-arrabbiata-74f159.webp",
+      "notas": null,
+      "numero_semana_jue_dom_2026": 19
+    },
+    {
+      "semana_inicio": "2026-05-14",
+      "semana_fin": "2026-05-17",
+      "nombre": "Pizzuca Fumatta",
+      "ingredientes": [
+        "Crema de zapallo quemado",
+        "Muzzarella",
+        "Queso epicé ahumado",
+        "Semillas de zapallo",
+        "Cebolla caramelizada",
+        "Paprika"
+      ],
+      "descripcion": "Crema de zapallo quemado, muzzarella, queso epicé ahumado, semillas de zapallo, cebolla caramelizada y paprika.",
+      "precio": 15000,
+      "fuentes": [
+        "instagram_story"
+      ],
+      "fecha_maps": null,
+      "fecha_web_art": null,
+      "fecha_ig_art": null,
+      "db_id": null,
+      "image_url": null,
+      "notas": "Maridaje sugerido: cerveza amber o vermú rosso",
+      "numero_semana_jue_dom_2026": 20
+    },
+    {
+      "semana_inicio": "2026-05-21",
+      "semana_fin": "2026-05-24",
+      "nombre": "Pizza Raclettera",
+      "ingredientes": [
+        "Queso raclette",
+        "Panceta ahumada",
+        "Jamón horneado",
+        "Tomillo",
+        "Crema de morrón",
+        "Aceto balsámico"
+      ],
+      "descripcion": "Pizza con queso raclette, panceta ahumada, jamón horneado, tomillo, crema de morrón y aceto balsámico.",
+      "precio": 18000,
+      "fuentes": [
+        "web_db"
+      ],
+      "fecha_maps": null,
+      "fecha_web_art": "2026-05-21 21:13:04",
+      "db_id": 48,
+      "image_url": "/Uploads/pizza-raclettera-arrabbiata-472016.webp",
+      "notas": null,
+      "numero_semana_jue_dom_2026": 21
+    },
+    {
+      "semana_inicio": "2026-05-28",
+      "semana_fin": "2026-05-31",
+      "nombre": "La Peeseburguer",
+      "ingredientes": [
+        "Muzzarella",
+        "Hamburguesitas",
+        "Queso cheddar",
+        "Bacon",
+        "Relish de pepino",
+        "Cebolla morada",
+        "Ketchup"
+      ],
+      "descripcion": "Pizza con muzzarella, hamburguesitas, cheddar, bacon, relish de pepino, cebolla morada y ketchup.",
+      "precio": null,
+      "fuentes": [
+        "instagram_story"
+      ],
+      "fecha_maps": null,
+      "fecha_web_art": null,
+      "fecha_ig_art": null,
+      "db_id": null,
+      "image_url": null,
+      "notas": "Especial Día de la Hamburguesa (28 de mayo)",
+      "numero_semana_jue_dom_2026": 22
+    },
+    {
+      "semana_inicio": "2026-06-04",
+      "semana_fin": "2026-06-07",
+      "nombre": "Pizza Spinacota",
+      "ingredientes": [
+        "Muzzarella",
+        "Espinaca salteada",
+        "Yogur con ajo asado",
+        "Nuez moscada",
+        "Almendras"
+      ],
+      "descripcion": "Pizza con muzzarella, espinaca salteada, yogurt con ajo asado y nuez moscada, y almendras.",
+      "precio": 18000,
+      "fuentes": [
+        "google_maps",
+        "web_db"
+      ],
+      "fecha_maps": "2026-06-05",
+      "fecha_web_art": "2026-06-05 20:08:12",
+      "db_id": 52,
+      "image_url": "/Uploads/pizza-spinacota-arrabbiata-d8351e.webp",
+      "notas": null,
+      "numero_semana_jue_dom_2026": 23
+    },
+    {
+      "semana_inicio": "2026-06-11",
+      "semana_fin": "2026-06-14",
+      "nombre": "Pizza Epindiola",
+      "ingredientes": [
+        "Crema de leche",
+        "Queso epicé con ajo y pimienta negra",
+        "Bondiola",
+        "Ciboulette",
+        "Almíbar de naranja"
+      ],
+      "descripcion": "Pizzita con base de crema, queso epicé con ajo y pimienta negra, bondiola, ciboulette y almíbar de naranja.",
+      "precio": 18000,
+      "fuentes": [
+        "web_db"
+      ],
+      "fecha_maps": null,
+      "fecha_web_art": "2026-06-14 22:59:14",
+      "db_id": 53,
+      "image_url": "/Uploads/pizza-epindiola-arrabbiata-173fd8.webp",
+      "notas": null,
+      "numero_semana_jue_dom_2026": 24
+    },
+    {
+      "semana_inicio": "2026-06-18",
+      "semana_fin": "2026-06-21",
+      "nombre": "Blumela Fumatta",
+      "ingredientes": [
+        "Muzzarella",
+        "Queso azul ahumado",
+        "Castañas tostadas",
+        "Manzana verde",
+        "Reducción de sidra"
+      ],
+      "descripcion": "Muzzarella, queso azul ahumado, castañas tostadas, manzana verde y reducción de sidra.",
+      "precio": null,
+      "fuentes": [
+        "instagram_story"
+      ],
+      "fecha_maps": null,
+      "fecha_web_art": null,
+      "fecha_ig_art": null,
+      "db_id": null,
+      "image_url": null,
+      "notas": null,
+      "numero_semana_jue_dom_2026": 25
+    },
+    {
+      "semana_inicio": "2026-06-25",
+      "semana_fin": "2026-06-28",
+      "nombre": "Super Fugazzeta",
+      "ingredientes": [
+        "Muzzarella",
+        "Cebolla",
+        "Jamón",
+        "Queso ahumado",
+        "Orégano fresco",
+        "Salsa de cebolla caramelizada"
+      ],
+      "descripcion": "Muzzarella, cebolla, jamón, queso ahumado, orégano fresco y salsa de cebolla caramelizada.",
+      "precio": null,
+      "fuentes": [
+        "google_maps"
+      ],
+      "fecha_maps": "2026-06-26",
+      "fecha_web_art": null,
+      "db_id": null,
+      "image_url": null,
+      "notas": null,
+      "numero_semana_jue_dom_2026": 26
+    },
+    {
+      "semana_inicio": "2026-07-02",
+      "semana_fin": "2026-07-05",
+      "nombre": "Portuova (v2)",
+      "ingredientes": [
+        "Muzzarella",
+        "Portobellos salteados",
+        "Huevo revuelto cremoso",
+        "Ciboulette",
+        "Aceite de paprika"
+      ],
+      "descripcion": "Muzzarella, portobellos salteados, huevo revuelto cremoso, ciboulette y aceite de paprika.",
+      "precio": null,
+      "fuentes": [
+        "google_maps"
+      ],
+      "fecha_maps": "2026-07-02",
+      "fecha_web_art": null,
+      "db_id": null,
+      "image_url": null,
+      "notas": "Segunda versión (con portobellos salteados y aceite de paprika)",
+      "numero_semana_jue_dom_2026": 27
+    },
+    {
+      "semana_inicio": "2026-07-16",
+      "semana_fin": "2026-07-19",
+      "nombre": "Pizza Huevos Dibu",
+      "ingredientes": [
+        "Cremoso de papa",
+        "Muzzarella",
+        "Milanesa de nalga",
+        "Huevo frito en manteca",
+        "Ciboulette"
+      ],
+      "descripcion": "Pizza con cremoso de papa, muzza, milanesa de nalga, huevo frito en manteca y ciboulette.",
+      "precio": 19000,
+      "fuentes": [
+        "google_maps",
+        "web_db"
+      ],
+      "fecha_maps": "2026-07-17",
+      "fecha_web_art": "2026-07-16 22:48:15",
+      "db_id": 56,
+      "image_url": "/Uploads/pizza-huevos-dibu-arrabbiata-138473.webp",
+      "notas": "Especial Mundial",
+      "numero_semana_jue_dom_2026": 29
+    },
+    {
+      "semana_inicio": "2026-07-23",
+      "semana_fin": "2026-07-26",
+      "nombre": "Pascuapizza",
+      "ingredientes": [
+        "Muzzarella",
+        "Acelga",
+        "Espinaca",
+        "Ricota",
+        "Nuez",
+        "Huevo duro",
+        "Queso reggianito",
+        "Masa filo"
+      ],
+      "descripcion": "Muzzarella, acelga, espinaca, ricota, nuez, huevo duro, reggianito y masa filo.",
+      "precio": 18000,
+      "fuentes": [
+        "web_db"
+      ],
+      "fecha_maps": null,
+      "fecha_web_art": "2026-07-24 00:18:38",
+      "db_id": 58,
+      "image_url": "/Uploads/pascuapizza-arrabbiata-e1094c.webp",
+      "notas": null,
+      "numero_semana_jue_dom_2026": 30
+    },
+    {
+      "semana_inicio": "2026-07-30",
+      "semana_fin": "2026-08-02",
+      "nombre": "Bourdainetta",
+      "ingredientes": [
+        "Muzzarella",
+        "Mortadela a la plancha",
+        "Queso raclette fundido",
+        "Pistachos",
+        "Salsa de mostaza"
+      ],
+      "descripcion": "Muzzarella, mortadela a la plancha, queso raclette fundido, pistachos y salsa de mostaza.",
+      "precio": 18000,
+      "fuentes": [
+        "web_db"
+      ],
+      "fecha_maps": null,
+      "fecha_web_art": "2026-07-30 20:36:20",
+      "db_id": 59,
+      "image_url": "/Uploads/bourdainetta-arrabbiata-e6bf37.webp",
+      "notas": null,
+      "numero_semana_jue_dom_2026": 31
+    },
+    {
+      "semana_inicio": "2026-08-06",
+      "semana_fin": "2026-08-09",
+      "nombre": "Pizza Calarveja",
+      "ingredientes": [
+        "Crema de arvejas",
+        "Crema de calabaza",
+        "Muzzarella",
+        "Arvejas a la plancha",
+        "Calabaza al horno",
+        "Avellanas",
+        "Pimentón de Cachi"
+      ],
+      "descripcion": "Pizza con base de crema de arvejas y crema de calabaza (1/2 y 1/2), muzzarella, arvejas a la plancha, calabaza al horno, avellanas y pimentón de Cachi.",
+      "precio": 17000,
+      "fuentes": [
+        "web_db"
+      ],
+      "fecha_maps": null,
+      "fecha_web_art": "2026-08-07 22:57:10",
+      "db_id": 60,
+      "image_url": "/Uploads/pizza-calarveja-arrabbiata-6151a1.webp",
+      "notas": null,
+      "numero_semana_jue_dom_2026": 32
+    },
+    {
+      "semana_inicio": "2026-08-13",
+      "semana_fin": "2026-08-16",
+      "nombre": "Pugliese",
+      "ingredientes": [
+        "Muzzarella",
+        "Tomates cherry confitados",
+        "Salame de Caroya",
+        "Ricota de la Puglia",
+        "Rúcula",
+        "Pesto de limones lactofermentados"
+      ],
+      "descripcion": "Pizza de muzzarella, tomates cherry confitados, salame de Caroya, ricota de la Puglia, rúcula y pesto de limones lactofermentados.",
+      "precio": 19000,
+      "fuentes": [
+        "web_db"
+      ],
+      "fecha_maps": null,
+      "fecha_web_art": "2026-08-14 21:36:17",
+      "db_id": 61,
+      "image_url": "/Uploads/pugliese-arrabbiata-af989b.webp",
+      "notas": null,
+      "numero_semana_jue_dom_2026": 33
+    },
+    {
+      "semana_inicio": "2026-08-20",
+      "semana_fin": "2026-08-23",
+      "nombre": "Pizzandina",
+      "ingredientes": [
+        "Crema de leche",
+        "Muzzarella",
+        "Papines aplastados",
+        "Tomillo",
+        "Sour cream",
+        "Ciboulette",
+        "Pimentón de Cachi"
+      ],
+      "descripcion": "Pizza con base liviana de crema, muzzarella, papines aplastados, tomillo, sour cream, ciboulette y pimentón de Cachi.",
+      "precio": 18000,
+      "fuentes": [
+        "web_db"
+      ],
+      "fecha_maps": null,
+      "fecha_web_art": "2026-08-21 03:03:03",
+      "db_id": 62,
+      "image_url": "/Uploads/pizzandina-arrabbiata-c7e796.webp",
+      "notas": null,
+      "numero_semana_jue_dom_2026": 34
+    },
+    {
+      "semana_inicio": "2026-08-27",
+      "semana_fin": "2026-08-30",
+      "nombre": "Polpettina",
+      "ingredientes": [
+        "Muzzarella",
+        "Albóndigas",
+        "Stracciatella",
+        "Reducción de tomate",
+        "Albahaca fresca",
+        "Queso reggianito"
+      ],
+      "descripcion": "Pizza con muzza, albóndigas, stracciatella, reducción de tomate, albahaca fresca y queso reggianito.",
+      "precio": 18000,
+      "fuentes": [
+        "web_db"
+      ],
+      "fecha_maps": null,
+      "fecha_web_art": "2026-08-27 22:19:02",
+      "db_id": 65,
+      "image_url": "/Uploads/polpettina-arrabbiata-f5a4e9.webp",
+      "notas": null,
+      "numero_semana_jue_dom_2026": 35
+    },
+    {
+      "semana_inicio": "2026-09-03",
+      "semana_fin": "2026-09-06",
+      "nombre": "Tarpizzeta",
+      "ingredientes": [
+        "Crema de espinacas",
+        "Pollo deshebrado",
+        "Puerro salteado en manteca",
+        "Queso reggianito",
+        "Pimienta negra",
+        "Nuez moscada"
+      ],
+      "descripcion": "Pizza con base de crema de espinacas, pollo deshebrado, puerro salteado en manteca, reggianito, pimienta negra y nuez moscada.",
+      "precio": 19000,
+      "fuentes": [
+        "web_db"
+      ],
+      "fecha_maps": null,
+      "fecha_web_art": "2026-09-03 22:54:31",
+      "db_id": 66,
+      "image_url": "/Uploads/tarpizzeta-arrabbiata-58a2ff.webp",
+      "notas": null,
+      "numero_semana_jue_dom_2026": 36
+    },
+    {
+      "semana_inicio": "2026-09-10",
+      "semana_fin": "2026-09-13",
+      "nombre": "Pizza Roquefresa",
+      "ingredientes": [
+        "Muzzarella",
+        "Queso azul",
+        "Frutillas frescas feteadas",
+        "Miel",
+        "Garrapiñada de castañas de cajú",
+        "Menta fresca"
+      ],
+      "descripcion": "Base de muzzarella, queso azul, frutillas frescas feteadas, miel, garrapiñada de castañas de cajú y menta fresca.",
+      "precio": 18000,
+      "fuentes": [
+        "web_db"
+      ],
+      "fecha_maps": null,
+      "fecha_web_art": "2026-09-10 20:59:08",
+      "db_id": 67,
+      "image_url": "/Uploads/pizza-roquefresa-arrabbiata-018be6.webp",
+      "notas": null,
+      "numero_semana_jue_dom_2026": 37
+    },
+    {
+      "semana_inicio": "2026-09-17",
+      "semana_fin": "2026-09-20",
+      "nombre": "Colichetta",
+      "ingredientes": [
+        "Crema de zapallo",
+        "Muzzarella",
+        "Queso azul",
+        "Coliflor horneado",
+        "Manteca de queso azul",
+        "Semillas de zapallo",
+        "Pesto de limón"
+      ],
+      "descripcion": "Pizza hecha por @PlantasiaCba. Base de crema de zapallo, muzza, queso azul, coliflor horneado, manteca de queso azul, semillas de zapallo y pesto de limón.",
+      "precio": 19000,
+      "fuentes": [
+        "web_db"
+      ],
+      "fecha_maps": null,
+      "fecha_web_art": "2026-09-17 21:36:09",
+      "db_id": 68,
+      "image_url": "/Uploads/colichetta-arrabbiata-cf3c64.webp",
+      "notas": "Colaboración con @PlantasiaCba",
+      "numero_semana_jue_dom_2026": 38
+    },
+    {
+      "semana_inicio": "2026-09-24",
+      "semana_fin": "2026-09-27",
+      "nombre": "Tuetanina",
+      "ingredientes": [
+        "Pesto de chimichurri",
+        "Muzzarella",
+        "Crema de caracú",
+        "Provoletitas",
+        "Pimienta negra"
+      ],
+      "descripcion": "Pizza con base de pesto de chimichurri, muzzarella, crema de caracú, provoletitas y pimienta negra.",
+      "precio": 19000,
+      "fuentes": [
+        "web_db"
+      ],
+      "fecha_maps": null,
+      "fecha_web_art": "2026-09-24 20:37:50",
+      "db_id": 69,
+      "image_url": "/Uploads/tuetanina-arrabbiata-25769e.webp",
+      "notas": null,
+      "numero_semana_jue_dom_2026": 39
+    },
+    {
+      "semana_inicio": "2026-10-01",
+      "semana_fin": "2026-10-04",
+      "nombre": "Pizza Tonda romana",
+      "ingredientes": [
+        "Tomate italiano",
+        "Queso provolone",
+        "Albahaca",
+        "Aceite de oliva"
+      ],
+      "descripcion": "Pizza crocante de masa super fina (140g), tomate italiano, provolone, albahaca y aceite de oliva.",
+      "precio": 16000,
+      "fuentes": [
+        "web_db"
+      ],
+      "fecha_maps": null,
+      "fecha_web_art": "2026-10-02 00:09:55",
+      "db_id": 70,
+      "image_url": "/Uploads/pizza-tonda-romana-arrabbiata-653e6d.webp",
+      "notas": "Masa súper fina de 140g",
+      "numero_semana_jue_dom_2026": 40
+    },
+    {
+      "semana_inicio": "2026-10-08",
+      "semana_fin": "2026-10-11",
+      "nombre": "Pizza Asuparagasu",
+      "ingredientes": [
+        "Muzzarella",
+        "Crema de espárragos",
+        "Ricota de remolachas",
+        "Sésamo negro",
+        "Katsuobushi"
+      ],
+      "descripcion": "Pizza con base de muzzarella, crema de espárragos, ricota de remolachas, sésamo negro y katsuobushi.",
+      "precio": 19000,
+      "fuentes": [
+        "web_db"
+      ],
+      "fecha_maps": null,
+      "fecha_web_art": "2026-10-09 22:33:59",
+      "db_id": 71,
+      "image_url": "/Uploads/pizza-asuparagasu-arrabbiata-075ea2.webp",
+      "notas": null,
+      "numero_semana_jue_dom_2026": 41
+    },
+    {
+      "semana_inicio": "2026-10-15",
+      "semana_fin": "2026-10-18",
+      "nombre": "Pizza Pepperonacha",
+      "ingredientes": [
+        "Salsa de tomate",
+        "Muzzarella",
+        "Pepperoni",
+        "Sriracha casera",
+        "Manteca de maní cremosa"
+      ],
+      "descripcion": "Pizza con base de salsa, muzzarella, pepperoni, sriracha casera y manteca de maní cremosa.",
+      "precio": 19000,
+      "fuentes": [
+        "web_db"
+      ],
+      "fecha_maps": null,
+      "fecha_web_art": "2026-10-15 21:16:22",
+      "db_id": 72,
+      "image_url": "/Uploads/pizza-pepperonacha-arrabbiata-782bdd.webp",
+      "notas": null,
+      "numero_semana_jue_dom_2026": 42
+    },
+    {
+      "semana_inicio": "2026-10-22",
+      "semana_fin": "2026-10-25",
+      "nombre": "Zanatake",
+      "ingredientes": [
+        "Muzzarella",
+        "Arvejas",
+        "Hongos shiitake",
+        "Zanahoria glaseada",
+        "Gel dashi"
+      ],
+      "descripcion": "Muzzarella, arvejas, hongos shiitake, zanahoria glaseada y gel dashi.",
+      "precio": null,
+      "fuentes": [
+        "instagram_story"
+      ],
+      "fecha_maps": null,
+      "fecha_web_art": null,
+      "fecha_ig_art": "2026-10-23 12:18:00",
+      "db_id": null,
+      "image_url": null,
+      "notas": null,
+      "numero_semana_jue_dom_2026": 43
+    },
+    {
+      "semana_inicio": "2026-10-29",
+      "semana_fin": "2026-11-01",
+      "nombre": "Pizza Zuccarbone",
+      "ingredientes": [
+        "Crema de zapallo",
+        "Muzzarella",
+        "Panceta",
+        "Ricota con miel",
+        "Carbón vegetal"
+      ],
+      "descripcion": "Pizza con base de crema de zapallo, muzzarella, panceta, ricota con miel y carbón vegetal.",
+      "precio": 18000,
+      "fuentes": [
+        "web_db"
+      ],
+      "fecha_maps": null,
+      "fecha_web_art": "2026-10-30 03:00:59",
+      "db_id": 76,
+      "image_url": "/Uploads/zuccarbone-arrabbiata-3997ed.webp",
+      "notas": null,
+      "numero_semana_jue_dom_2026": 44
+    },
+    {
+      "semana_inicio": "2026-11-05",
+      "semana_fin": "2026-11-08",
+      "nombre": "Morenocci",
+      "ingredientes": [
+        "Muzzarella",
+        "Moras frescas",
+        "Queso azul",
+        "Avellanas tostadas",
+        "Rúcula",
+        "Miel"
+      ],
+      "descripcion": "Pizza con muzzarella, moras frescas, queso azul, avellanas tostadas, rúcula y miel.",
+      "precio": 18000,
+      "fuentes": [
+        "web_db"
+      ],
+      "fecha_maps": null,
+      "fecha_web_art": "2026-11-05 21:43:54",
+      "db_id": 81,
+      "image_url": "/Uploads/morenocci-arrabbiata-4403ce.webp",
+      "notas": null,
+      "numero_semana_jue_dom_2026": 45
+    },
+    {
+      "semana_inicio": "2026-11-12",
+      "semana_fin": "2026-11-15",
+      "nombre": "Reliquiola",
+      "ingredientes": [
+        "Muzzarella",
+        "Bondiola",
+        "Tomates reliquia",
+        "Crema de yema de huevo",
+        "Pesto",
+        "Aceite de trufas negras"
+      ],
+      "descripcion": "Pizza con muzzarella, bondiola, tomates reliquia, crema de yema de huevo, pesto y aceite de trufas negras.",
+      "precio": 19000,
+      "fuentes": [
+        "web_db"
+      ],
+      "fecha_maps": null,
+      "fecha_web_art": "2026-11-13 02:46:07",
+      "db_id": 83,
+      "image_url": "/Uploads/reliquiola-arrabbiata-263651.webp",
+      "notas": null,
+      "numero_semana_jue_dom_2026": 46
+    },
+    {
+      "semana_inicio": "2026-11-19",
+      "semana_fin": "2026-11-22",
+      "nombre": "Pizza Porro e Peppe",
+      "ingredientes": [
+        "Crema de leche",
+        "Muzzarella",
+        "Queso canestrato pimientino",
+        "Crema de ajo y puerro quemado",
+        "Pimienta negra"
+      ],
+      "descripcion": "Pizza con base de crema de leche, muzza, queso canestrato pimientino, crema de ajo y puerro quemado y pimienta negra.",
+      "precio": 18000,
+      "fuentes": [
+        "web_db"
+      ],
+      "fecha_maps": null,
+      "fecha_web_art": "2026-11-19 21:43:26",
+      "db_id": 84,
+      "image_url": "/Uploads/pizza-porro-e-peppe-arrabbiata-fd00cd.webp",
+      "notas": null,
+      "numero_semana_jue_dom_2026": 47
+    },
+    {
+      "semana_inicio": "2026-11-26",
+      "semana_fin": "2026-11-29",
+      "nombre": "Salchimango",
+      "ingredientes": [
+        "Muzzarella",
+        "Salchicha parrillera",
+        "Salsa criolla de mango",
+        "Mayonesa ahumada"
+      ],
+      "descripcion": "Pizza con base de muzzarella, salchicha parrillera, salsa criolla de mango y mayonesa ahumada.",
+      "precio": 19000,
+      "fuentes": [
+        "google_maps",
+        "web_db"
+      ],
+      "fecha_maps": "2026-11-26",
+      "fecha_web_art": "2026-11-26 21:44:20",
+      "db_id": 86,
+      "image_url": "/Uploads/salchimango-arrabbiata-0e90d1.webp",
+      "notas": "En Maps figura post general del 26/11 anunciando pizza de la semana",
+      "numero_semana_jue_dom_2026": 48
+    },
+    {
+      "semana_inicio": "2026-12-03",
+      "semana_fin": "2026-12-06",
+      "nombre": "Pizza O'granone",
+      "ingredientes": [
+        "Base de choclo con manteca",
+        "Muzzarella",
+        "Choclitos en conserva",
+        "Pochoclos con caramelo salado",
+        "Choclo asado",
+        "Emulsión de pimentón"
+      ],
+      "descripcion": "Pizza con base de choclo con manteca, muzzarella, choclitos en conserva, pochoclos con caramelo salado, choclo asado y emulsión de pimentón.",
+      "precio": 19000,
+      "fuentes": [
+        "web_db"
+      ],
+      "fecha_maps": null,
+      "fecha_web_art": "2026-12-03 20:25:36",
+      "db_id": 87,
+      "image_url": "/Uploads/pizza-o-granone-arrabbiata-d3dc48.webp",
+      "notas": null,
+      "numero_semana_jue_dom_2026": 49
+    },
+    {
+      "semana_inicio": "2026-12-10",
+      "semana_fin": "2026-12-13",
+      "nombre": "Pizza Desayuno Americano",
+      "ingredientes": [
+        "Muzzarella",
+        "Panceta ahumada",
+        "Huevo revuelto",
+        "Hash brown de papa",
+        "Tomillo",
+        "Jarabe de arce"
+      ],
+      "descripcion": "Pizza con base de muzza, panceta ahumada, huevo revuelto, hash brown de papa, tomillo y jarabe de arce.",
+      "precio": 19000,
+      "fuentes": [
+        "web_db"
+      ],
+      "fecha_maps": null,
+      "fecha_web_art": "2026-12-10 20:49:53",
+      "db_id": 88,
+      "image_url": "/Uploads/pizza-desayuno-americano-arrabbiata-2b7000.webp",
+      "notas": "Pizza vigente al 13/12/2026",
+      "numero_semana_jue_dom_2026": 50
+    }
+  ],
+  "semanas_faltantes": [
+    {
+      "numero_semana_jue_dom_2026": 1,
+      "semana_inicio": "2026-01-01",
+      "semana_fin": "2026-01-04",
+      "rango_legible": "Jue 01/01 al Dom 04/01/2026",
+      "motivo_conocido": "Cerrado por vacaciones (aviso en Maps del 29/12/2025 al 22/01/2026)"
+    },
+    {
+      "numero_semana_jue_dom_2026": 2,
+      "semana_inicio": "2026-01-08",
+      "semana_fin": "2026-01-11",
+      "rango_legible": "Jue 08/01 al Dom 11/01/2026",
+      "motivo_conocido": "Cerrado por vacaciones (aviso en Maps del 29/12/2025 al 22/01/2026)"
+    },
+    {
+      "numero_semana_jue_dom_2026": 3,
+      "semana_inicio": "2026-01-15",
+      "semana_fin": "2026-01-18",
+      "rango_legible": "Jue 15/01 al Dom 18/01/2026",
+      "motivo_conocido": "Cerrado por vacaciones (aviso en Maps del 29/12/2025 al 22/01/2026)"
+    },
+    {
+      "numero_semana_jue_dom_2026": 15,
+      "semana_inicio": "2026-04-09",
+      "semana_fin": "2026-04-12",
+      "rango_legible": "Jue 09/04 al Dom 12/04/2026",
+      "motivo_conocido": null
+    },
+    {
+      "numero_semana_jue_dom_2026": 28,
+      "semana_inicio": "2026-07-09",
+      "semana_fin": "2026-07-12",
+      "rango_legible": "Jue 09/07 al Dom 12/07/2026",
+      "motivo_conocido": null
+    }
+  ],
+  "semanas_restantes_2026": [
+    {
+      "numero_semana_jue_dom_2026": 51,
+      "semana_inicio": "2026-12-17",
+      "semana_fin": "2026-12-20",
+      "rango_legible": "Jue 17/12 al Dom 20/12/2026"
+    },
+    {
+      "numero_semana_jue_dom_2026": 52,
+      "semana_inicio": "2026-12-24",
+      "semana_fin": "2026-12-27",
+      "rango_legible": "Jue 24/12 al Dom 27/12/2026"
+    },
+    {
+      "numero_semana_jue_dom_2026": 53,
+      "semana_inicio": "2026-12-31",
+      "semana_fin": "2027-01-03",
+      "rango_legible": "Jue 31/12 al Dom 03/01/2027"
+    }
+  ]
+}
