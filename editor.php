@@ -843,6 +843,22 @@ function uploadHomeVideoSecure(array $file): array {
 }
 
 // ── Procesamiento de TODAS las acciones POST (protegidas por CSRF) ──────────
+// ── Plantilla JSON descargable para un año (tab Pizzas semana) ──
+if (isset($_GET['weekly_template'])) {
+    $ty = max(2022, (int)$_GET['weekly_template']);
+    $d = new DateTimeImmutable($ty . ($ty === 2022 ? '-09-01' : '-01-01'));
+    while ((int)$d->format('N') !== 4) $d = $d->modify('+1 day');
+    $rows = [];
+    for ($n = 1; (int)$d->format('Y') === $ty; $n++, $d = $d->modify('+7 days')) {
+        $rows[] = ['semana_inicio' => $d->format('Y-m-d'), 'semana_fin' => $d->modify('+3 days')->format('Y-m-d'), 'nombre' => '',
+            'ingredientes' => [], 'descripcion' => '', 'precio' => null, 'image_url' => null, 'notas' => ''];
+    }
+    header('Content-Type: application/json; charset=utf-8');
+    header('Content-Disposition: attachment; filename="pizzas_semana_' . $ty . '_plantilla.json"');
+    echo json_encode(['anio' => $ty, 'criterio_semana' => 'Jueves a Domingo', 'pizzas_de_la_semana' => $rows], JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
+    exit;
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     verifyCsrf();
     $action = (string)$_POST['action'];
@@ -1090,18 +1106,76 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             }
 
         } elseif ($action === 'weekly_board_upload_json') {
+            // Importador por año: JSON (+ ZIP opcional de fotos). Modo: merge (por semana_inicio) o replace.
+            $impYear = (int)($_POST['year'] ?? 0);
+            $mode    = (($_POST['mode'] ?? 'merge') === 'replace') ? 'replace' : 'merge';
             $tmp = $_FILES['json_file']['tmp_name'] ?? '';
             $dec = ($tmp !== '' && is_uploaded_file($tmp)) ? json_decode((string)file_get_contents($tmp), true) : null;
-            if (!is_array($dec) || !is_array($dec['pizzas_de_la_semana'] ?? null)) {
+            if ($impYear < 2022) {
+                $errors[] = 'Año inválido.';
+            } elseif (!is_array($dec) || !is_array($dec['pizzas_de_la_semana'] ?? null)) {
                 $errors[] = 'JSON inválido: falta "pizzas_de_la_semana".';
             } else {
+                $valid = []; $skipped = 0; $warn = [];
+                foreach ($dec['pizzas_de_la_semana'] as $p) {
+                    $thu = (string)($p['semana_inicio'] ?? '');
+                    $nm  = trim((string)($p['nombre'] ?? ''));
+                    if ($nm === '') { $skipped++; continue; } // filas vacías de la plantilla
+                    $ts  = preg_match('/^\d{4}-\d{2}-\d{2}$/', $thu) ? strtotime($thu . ' 12:00:00 UTC') : false;
+                    if (!$ts || (int)gmdate('Y', $ts) !== $impYear) { $warn[] = "«$nm» (semana_inicio inválida o de otro año: $thu)"; continue; }
+                    if ((int)gmdate('N', $ts) !== 4) { $warn[] = "«$nm» ($thu no es jueves)"; continue; }
+                    if (empty($p['semana_fin'])) $p['semana_fin'] = gmdate('Y-m-d', $ts + 3 * 86400);
+                    $valid[$thu . '|' . mb_strtolower($nm, 'UTF-8')] = $p;
+                }
                 $dir = __DIR__ . '/data';
                 if (!is_dir($dir)) @mkdir($dir, 0755, true);
-                $upYear = (int)($_POST['year'] ?? 0);
-                if ($upYear < 2022) $upYear = (int)($dec['anio'] ?? date('Y'));
-                $dest = $dir . '/pizzas_semana_' . $upYear . '.json';
-                file_put_contents($dest, json_encode($dec, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
-                $success[] = 'JSON actualizado (' . count($dec['pizzas_de_la_semana']) . ' pizzas).';
+                $dest = $dir . '/pizzas_semana_' . $impYear . '.json';
+                $cur  = is_file($dest) ? json_decode((string)file_get_contents($dest), true) : null;
+                $final = [];
+                if ($mode === 'merge' && is_array($cur['pizzas_de_la_semana'] ?? null)) {
+                    foreach ($cur['pizzas_de_la_semana'] as $p) $final[(string)$p['semana_inicio'] . '|' . mb_strtolower(trim((string)$p['nombre']), 'UTF-8')] = $p;
+                }
+                $before = count($final);
+                foreach ($valid as $k => $p) $final[$k] = $p;
+                $list = array_values($final);
+                usort($list, fn($x, $y) => strcmp((string)$x['semana_inicio'], (string)$y['semana_inicio']));
+                $out = is_array($cur) && $mode === 'merge' ? $cur : [];
+                $out = array_merge($out, array_diff_key($dec, ['pizzas_de_la_semana' => 1]));
+                $out['anio'] = $impYear;
+                $out['pizzas_de_la_semana'] = $list;
+                file_put_contents($dest, json_encode($out, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
+                $success[] = "Año $impYear ($mode): " . count($valid) . ' pizzas válidas importadas, ' . count($list) . ' en total' . ($skipped ? ", $skipped filas vacías ignoradas" : '') . '.';
+                if ($warn) $errors[] = 'Ignoradas: ' . implode('; ', array_slice($warn, 0, 8)) . (count($warn) > 8 ? '…' : '');
+
+                // ZIP opcional de fotos → Uploads/ (mismo nombre que referencia el JSON)
+                $ztmp = $_FILES['zip_file']['tmp_name'] ?? '';
+                if ($ztmp !== '' && is_uploaded_file($ztmp)) {
+                    if (!class_exists('ZipArchive')) {
+                        $errors[] = 'Este hosting no tiene ZipArchive: subí las fotos por FTP a /Uploads/.';
+                    } else {
+                        $zip = new ZipArchive();
+                        if ($zip->open($ztmp) === true) {
+                            $upDir = rtrim(UPLOAD_DIR, '/') . '/';
+                            if (!is_dir($upDir)) @mkdir($upDir, 0755, true);
+                            $saved = 0; $kept = 0; $bad = 0;
+                            for ($i = 0; $i < $zip->numFiles; $i++) {
+                                $en = $zip->getNameIndex($i);
+                                $bn = basename((string)$en);
+                                if ($bn === '' || substr($en, -1) === '/' || $bn[0] === '.' || strpos($en, '__MACOSX') !== false) continue;
+                                if (!preg_match('/^[A-Za-z0-9._-]+\.(webp|jpe?g|png|gif)$/i', $bn)) { $bad++; continue; }
+                                $data = $zip->getFromIndex($i);
+                                $tmpI = tempnam(sys_get_temp_dir(), 'zimg_'); file_put_contents($tmpI, (string)$data);
+                                $okImg = $data !== false && strlen($data) < 10 * 1024 * 1024 && @getimagesize($tmpI) !== false;
+                                @unlink($tmpI);
+                                if (!$okImg) { $bad++; continue; }
+                                if (is_file($upDir . $bn)) { $kept++; continue; } // no pisar fotos existentes
+                                file_put_contents($upDir . $bn, $data); $saved++;
+                            }
+                            $zip->close();
+                            $success[] = "Fotos del ZIP: $saved copiadas a /Uploads/" . ($kept ? ", $kept ya existían (no se pisaron)" : '') . ($bad ? ", $bad descartadas" : '') . '.';
+                        } else { $errors[] = 'No se pudo abrir el ZIP.'; }
+                    }
+                }
             }
 
         } elseif ($action === 'weekly_board_load') {

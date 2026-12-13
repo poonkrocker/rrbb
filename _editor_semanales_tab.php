@@ -62,6 +62,8 @@ foreach ($__wkList as $__i => $__p) {
     $__p['_img'] = ($__db['image_url'] ?? '') ?: ($__p['image_url'] ?? '');
     $__jImg = (string)($__p['image_url'] ?? '');
     $__p['_img_remote'] = preg_match('#^https?://#i', $__jImg) && (!$__db || !preg_match('#^/#', (string)$__db['image_url']));
+    $__loc = (string)($__p['_db']['image_url'] ?? $__jImg);
+    $__p['_img_missing'] = $__loc !== '' && $__loc[0] === '/' && !is_file(rtrim((string)$_SERVER['DOCUMENT_ROOT'], '/') . strtok($__loc, '?'));
     $__p['_meta_ok'] = $__db && (($weekly_pizza_meta[(string)$__db['id']]['week_start'] ?? '') === $thu);
     if (!isset($__weeks[$thu])) $__weeks[$thu] = ['n' => (int)($__p['numero_semana_jue_dom_2026'] ?? 0), 'thu' => $thu, 'sun' => $__p['semana_fin'] ?? $thu, 'entries' => []];
     $__weeks[$thu]['entries'][] = $__p;
@@ -190,6 +192,7 @@ $__tags = function (array $e) {
     if (!$e['_db']) return '<span class="wkb-tag red">No está en BD</span>';
     $t = $e['_img'] ? '<span class="wkb-tag grn">En BD · con foto</span>' : '<span class="wkb-tag yel">En BD · sin foto</span>';
     if (!$e['_meta_ok']) $t .= ' <span class="wkb-tag yel">Semana sin asignar</span>';
+    if (!empty($e['_img_missing'])) $t .= ' <span class="wkb-tag red">Foto local no encontrada</span>';
     if (!empty($e['_img_remote'])) $t .= ' <span class="wkb-tag yel">Foto remota</span>';
     return $t;
 };
@@ -241,15 +244,20 @@ $__thumb = fn($e) => $e['_img'] ? '<img src="' . $__h($e['_img']) . '" alt="" lo
 </table>
 </div>
 
-<details style="margin-top:20px">
-    <summary>⬆️ Reemplazar JSON de pizzas de <?php echo $__wkYear; ?></summary>
-    <form method="post" enctype="multipart/form-data" style="margin-top:8px">
+<details style="margin-top:20px" <?php echo !$__wkList ? 'open' : ''; ?>>
+    <summary><b>⬆️ Importar JSON de <?php echo $__wkYear; ?></b></summary>
+    <form method="post" enctype="multipart/form-data" style="margin-top:8px;display:grid;gap:8px;max-width:560px">
         <input type="hidden" name="csrf_token" value="<?php echo $__h($_SESSION['csrf_token']); ?>">
         <input type="hidden" name="active_tab" value="semanales">
         <input type="hidden" name="action" value="weekly_board_upload_json">
         <input type="hidden" name="year" value="<?php echo $__wkYear; ?>">
-        <input type="file" name="json_file" accept=".json,application/json" required>
-        <button class="wkb-btn">Subir</button>
+        <label>JSON del año <input type="file" name="json_file" accept=".json,application/json" required></label>
+        <label>ZIP de fotos (opcional; los nombres deben coincidir con <code>/Uploads/…</code> del JSON) <input type="file" name="zip_file" accept=".zip"></label>
+        <label><input type="radio" name="mode" value="merge" checked> Combinar (agrega/actualiza por semana + nombre, conserva el resto)</label>
+        <label><input type="radio" name="mode" value="replace"> Reemplazar todo el año</label>
+        <div><button class="wkb-btn">Importar</button>
+        <a class="wkb-btn" style="text-decoration:none" href="editor.php?weekly_template=<?php echo $__wkYear; ?>">📄 Descargar plantilla <?php echo $__wkYear; ?></a></div>
+        <small>Se validan fechas (jueves del año <?php echo $__wkYear; ?>). Las filas con <code>nombre</code> vacío se ignoran. Después usá «Cargar / sincronizar todas» para pasarlas a la BD.</small>
     </form>
 </details>
 </div>
