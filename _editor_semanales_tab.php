@@ -273,12 +273,55 @@ $__thumb = fn($e) => $e['_img'] ? '<img src="' . $__h($e['_img']) . '" alt="" lo
         <label>ZIP de fotos (opcional; los nombres deben coincidir con <code>/Uploads/…</code> del JSON) <input type="file" name="zip_file" accept=".zip"></label>
         <label><input type="radio" name="mode" value="merge" checked> Combinar (agrega/actualiza por semana + nombre, conserva el resto)</label>
         <label><input type="radio" name="mode" value="replace"> Reemplazar todo el año</label>
+        <label style="font-size:.8rem"><input type="checkbox" name="force" value="1"> Forzar importación (si hay semanas con más de 4 pizzas)</label>
         <div><button class="wkb-btn">Importar</button>
         <a class="wkb-btn" style="text-decoration:none" href="editor.php?weekly_template=<?php echo $__wkYear; ?>">📄 Descargar plantilla <?php echo $__wkYear; ?></a></div>
         <small>Se validan fechas (jueves del año <?php echo $__wkYear; ?>). Las filas con <code>nombre</code> vacío se ignoran. Después usá «Cargar / sincronizar todas» para pasarlas a la BD.</small>
     </form>
 </details>
 </div>
+<?php
+$__bks = array_reverse(glob(__DIR__ . '/data/backups/pizzas_semana_' . $__wkYear . '_*.json') ?: []);
+$__metaSnap = json_decode((string)getSetting($pdo, 'weekly_pizza_meta_backup', ''), true);
+$__postForm = function (string $action, string $label, string $confirm, string $extra = '') use ($__h, $__wkYear) { ?>
+    <form method="post" style="display:inline" onsubmit="return confirm('<?php echo $__h($confirm); ?>')">
+        <input type="hidden" name="csrf_token" value="<?php echo $__h($_SESSION['csrf_token']); ?>">
+        <input type="hidden" name="active_tab" value="semanales">
+        <input type="hidden" name="year" value="<?php echo $__wkYear; ?>">
+        <input type="hidden" name="action" value="<?php echo $__h($action); ?>">
+        <?php echo $extra; ?>
+        <button class="wkb-btn"><?php echo $label; ?></button>
+    </form>
+<?php }; ?>
+<details style="margin-top:12px">
+    <summary><b>🛟 Recuperación (<?php echo $__wkYear; ?>)</b></summary>
+    <div style="display:grid;gap:10px;margin-top:8px;max-width:640px;font-size:.85rem">
+        <div>
+            <b>1. JSON del año:</b> vaciar todas las pizzas cargadas (se guarda un respaldo antes).<br>
+            <?php $__postForm('weekly_board_clear_year', '🗑️ Vaciar JSON de ' . $__wkYear, '¿Vaciar todas las pizzas del JSON ' . $__wkYear . '? Se guarda un respaldo.'); ?>
+        </div>
+        <div>
+            <b>2. Restaurar una versión anterior del JSON</b> (cada importación guarda una):<br>
+            <?php if ($__bks): ?>
+            <form method="post" style="display:inline-flex;gap:6px" onsubmit="return confirm('¿Restaurar esta versión? El estado actual también se respalda.')">
+                <input type="hidden" name="csrf_token" value="<?php echo $__h($_SESSION['csrf_token']); ?>">
+                <input type="hidden" name="active_tab" value="semanales"><input type="hidden" name="year" value="<?php echo $__wkYear; ?>">
+                <input type="hidden" name="action" value="weekly_board_restore">
+                <select name="backup"><?php foreach ($__bks as $__b): ?><option value="<?php echo $__h(basename($__b)); ?>"><?php echo $__h(basename($__b)); ?></option><?php endforeach; ?></select>
+                <button class="wkb-btn">↩️ Restaurar</button>
+            </form>
+            <?php else: ?><i>No hay respaldos para este año todavía.</i><?php endif; ?>
+        </div>
+        <div>
+            <b>3. Base de datos:</b> si ya pulsaste «Cargar / sincronizar», las pizzas quedaron con semana asignada. Esto quita solo la semana asignada de las pizzas que caen en <?php echo $__wkYear; ?> (no borra productos).<br>
+            <?php $__postForm('weekly_board_clear_meta_year', '🧹 Quitar semanas asignadas de ' . $__wkYear, '¿Quitar la semana asignada a las pizzas de ' . $__wkYear . '? No se borran productos.'); ?>
+        </div>
+        <div>
+            <b>4. Restaurar asignaciones</b> al estado previo a la última carga/limpieza<?php echo !empty($__metaSnap['ts']) ? ' (' . $__h($__metaSnap['ts']) . ': ' . $__h($__metaSnap['why'] ?? '') . ')' : ' — aún no hay respaldo'; ?>.<br>
+            <?php if (!empty($__metaSnap['meta'])) $__postForm('weekly_board_meta_restore', '↩️ Restaurar asignaciones', '¿Restaurar las asignaciones de semana previas?'); ?>
+        </div>
+    </div>
+</details>
 <div id="wkb-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:3000;align-items:center;justify-content:center;padding:12px">
   <div style="position:relative;background:#fff;border-radius:14px;max-width:460px;width:100%;max-height:92vh;overflow:auto;padding:18px">
     <a id="wkb-m-edit" class="wkb-btn" title="Editar pizza" aria-label="Editar pizza" style="position:absolute;top:10px;right:52px;text-decoration:none;display:none">✏️</a>

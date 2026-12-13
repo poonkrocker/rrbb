@@ -688,6 +688,24 @@ function uploadImageFromBase64(string $base64data, string $target_dir, string $p
     }
 }
 
+// ── Respaldo previo de data/pizzas_semana_AAAA.json (tab Pizzas semana) ──
+function rrbbWeeklyBackupFile(int $year): ?string {
+    $f = __DIR__ . '/data/pizzas_semana_' . $year . '.json';
+    if (!is_file($f)) return null;
+    $bd = __DIR__ . '/data/backups';
+    if (!is_dir($bd)) @mkdir($bd, 0755, true);
+    @file_put_contents($bd . '/.htaccess', "Require all denied\n");
+    $dest = $bd . '/pizzas_semana_' . $year . '_' . date('Ymd_His') . '.json';
+    return @copy($f, $dest) ? basename($dest) : null;
+}
+// Respaldo de asignaciones de semana en BD (weekly_pizza_meta) antes de modificarlas masivamente
+function rrbbWeeklyMetaSnapshot(PDO $pdo, string $why): void {
+    $snap = json_encode(['ts' => date('Y-m-d H:i:s'), 'why' => $why, 'meta' => rrbbGetWeeklyPizzaMeta($pdo)], JSON_UNESCAPED_UNICODE);
+    try {
+        $pdo->prepare("INSERT INTO site_settings (setting_key, setting_value) VALUES ('weekly_pizza_meta_backup', ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)")->execute([$snap]);
+    } catch (Throwable $e) { error_log('weekly meta snapshot: ' . $e->getMessage()); }
+}
+
 // ── Copia una imagen remota (https) al hosting (Uploads/, WebP). Devuelve URL local, o '' si falla ──
 function rrbbLocalizeImage(string $url, string $name, array &$fail): string {
     $url = trim($url);
@@ -1105,6 +1123,48 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     : "Producto restaurado a tu lista activa (oculto al público por ahora).";
             }
 
+        } elseif ($action === 'weekly_board_clear_year') {
+            $y = (int)($_POST['year'] ?? 0);
+            $f = __DIR__ . '/data/pizzas_semana_' . $y . '.json';
+            if ($y >= 2022 && is_file($f)) {
+                $bk = rrbbWeeklyBackupFile($y);
+                $cur = json_decode((string)file_get_contents($f), true) ?: [];
+                $cur['pizzas_de_la_semana'] = [];
+                file_put_contents($f, json_encode($cur, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
+                $success[] = "Año $y vaciado (respaldo: " . ($bk ?: 'no disponible') . ').';
+            } else { $errors[] = 'No hay datos para vaciar.'; }
+
+        } elseif ($action === 'weekly_board_restore') {
+            $y  = (int)($_POST['year'] ?? 0);
+            $bn = basename((string)($_POST['backup'] ?? ''));
+            $src = __DIR__ . '/data/backups/' . $bn;
+            if ($y >= 2022 && preg_match('/^pizzas_semana_' . $y . '_\d{8}_\d{6}\.json$/', $bn) && is_file($src)) {
+                $bk = rrbbWeeklyBackupFile($y); // respaldar el estado actual antes de restaurar
+                copy($src, __DIR__ . '/data/pizzas_semana_' . $y . '.json');
+                $success[] = "Restaurado $bn" . ($bk ? " (estado anterior guardado como $bk)" : '') . '.';
+            } else { $errors[] = 'Respaldo inválido.'; }
+
+        } elseif ($action === 'weekly_board_clear_meta_year') {
+            // Quita SOLO la semana asignada (week_start) de las pizzas cuyo jueves cae en ese año. No borra productos.
+            $y = (int)($_POST['year'] ?? 0);
+            if ($y >= 2022) {
+                rrbbWeeklyMetaSnapshot($pdo, 'limpiar semanas ' . $y);
+                $meta = rrbbGetWeeklyPizzaMeta($pdo); $n = 0;
+                foreach ($meta as $k => $m) {
+                    if (strpos((string)($m['week_start'] ?? ''), $y . '-') === 0) { unset($meta[$k]['week_start']); $n++; }
+                }
+                rrbbSaveWeeklyPizzaMeta($pdo, $meta);
+                $success[] = "Se quitó la semana asignada a $n productos del $y (los productos no se borraron). Podés deshacerlo con «Restaurar asignaciones».";
+            }
+
+        } elseif ($action === 'weekly_board_meta_restore') {
+            $snap = json_decode(getSetting($pdo, 'weekly_pizza_meta_backup', ''), true);
+            if (is_array($snap['meta'] ?? null)) {
+                rrbbWeeklyMetaSnapshot($pdo, 'antes de restaurar');
+                rrbbSaveWeeklyPizzaMeta($pdo, $snap['meta']);
+                $success[] = 'Asignaciones de semana restauradas al estado del ' . ($snap['ts'] ?? '?') . ' (' . ($snap['why'] ?? '') . ').';
+            } else { $errors[] = 'No hay respaldo de asignaciones.'; }
+
         } elseif ($action === 'weekly_board_upload_json') {
             // Importador por año: JSON (+ ZIP opcional de fotos). Modo: merge (por semana_inicio) o replace.
             $impYear = (int)($_POST['year'] ?? 0);
@@ -1127,10 +1187,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     if (empty($p['semana_fin'])) $p['semana_fin'] = gmdate('Y-m-d', $ts + 3 * 86400);
                     $valid[$thu . '|' . mb_strtolower($nm, 'UTF-8')] = $p;
                 }
+                $perWeek = [];
+                foreach ($valid as $p) $perWeek[$p['semana_inicio']] = ($perWeek[$p['semana_inicio']] ?? 0) + 1;
+                if ($perWeek && max($perWeek) > 4 && empty($_POST['force'])) {
+                    $errors[] = 'Importación CANCELADA: hay semanas con más de 4 pizzas (máx. ' . max($perWeek) . ' en una semana, ' . count($valid) . ' en total). Parece un volcado histórico y no pizzas de la semana. Si es correcto, marcá «Forzar importación».';
+                    $valid = null;
+                }
+            }
+            if (is_array($valid ?? null)) {
                 $dir = __DIR__ . '/data';
                 if (!is_dir($dir)) @mkdir($dir, 0755, true);
                 $dest = $dir . '/pizzas_semana_' . $impYear . '.json';
                 $cur  = is_file($dest) ? json_decode((string)file_get_contents($dest), true) : null;
+                $bk   = rrbbWeeklyBackupFile($impYear);
+                if ($bk) $success[] = "Respaldo previo guardado: $bk (podés restaurarlo desde «Recuperación»).";
                 $final = [];
                 if ($mode === 'merge' && is_array($cur['pizzas_de_la_semana'] ?? null)) {
                     foreach ($cur['pizzas_de_la_semana'] as $p) $final[(string)$p['semana_inicio'] . '|' . mb_strtolower(trim((string)$p['nombre']), 'UTF-8')] = $p;
@@ -1198,6 +1268,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             if ($catId <= 0 || !$targets) {
                 $errors[] = 'Categoría o pizza inválida.';
             } else {
+                rrbbWeeklyMetaSnapshot($pdo, 'carga ' . $wkYear . ' idx=' . $idxRaw);
                 $arch = getArchivedItemIds($pdo);
                 foreach ($targets as $t) {
                     $p = $list[$t];
