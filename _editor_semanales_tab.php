@@ -25,7 +25,7 @@ $__norm = function (string $s): string {
 };
 
 // Items de la BD
-$__dbItems = $pdo->query("SELECT id, name, price, image_url, category_id FROM menu_items")->fetchAll(PDO::FETCH_ASSOC);
+$__dbItems = $pdo->query("SELECT id, name, price, image_url, category_id, description FROM menu_items")->fetchAll(PDO::FETCH_ASSOC);
 $__byId = []; $__byName = [];
 foreach ($__dbItems as $__r) {
     $__byId[(int)$__r['id']] = $__r;
@@ -58,12 +58,14 @@ foreach ($__wkList as $__i => $__p) {
         if ($m) $__db = $m[0];
     }
     $__p['_idx'] = $__i;
+    $__p['_key'] = 'j' . $__i;
     $__p['_db']  = $__db;
     $__p['_img'] = ($__db['image_url'] ?? '') ?: ($__p['image_url'] ?? '');
     $__jImg = (string)($__p['image_url'] ?? '');
     $__p['_img_remote'] = preg_match('#^https?://#i', $__jImg) && (!$__db || !preg_match('#^/#', (string)$__db['image_url']));
     $__loc = (string)($__p['_db']['image_url'] ?? $__jImg);
     $__p['_img_missing'] = $__loc !== '' && $__loc[0] === '/' && !is_file(rtrim((string)$_SERVER['DOCUMENT_ROOT'], '/') . strtok($__loc, '?'));
+    $__p['_db_noimg'] = $__db && trim((string)$__db['image_url']) === '' && $__jImg !== '';
     $__p['_meta_ok'] = $__db && (($weekly_pizza_meta[(string)$__db['id']]['week_start'] ?? '') === $thu);
     if (!isset($__weeks[$thu])) $__weeks[$thu] = ['n' => (int)($__p['numero_semana_jue_dom_2026'] ?? 0), 'thu' => $thu, 'sun' => $__p['semana_fin'] ?? $thu, 'entries' => []];
     $__weeks[$thu]['entries'][] = $__p;
@@ -79,7 +81,7 @@ foreach ($weekly_pizza_meta as $__id => $__m) {
     if ($dup) continue;
     $__r = $__byId[(int)$__id];
     $__weeks[$thu]['entries'][] = ['nombre' => $__r['name'], 'ingredientes' => [], 'precio' => $__r['price'], '_idx' => -1,
-        '_db' => $__r, '_img' => $__r['image_url'], '_meta_ok' => true, '_img_remote' => false, 'notas' => 'Solo en BD (no está en el JSON)'];
+        '_db' => $__r, '_img' => $__r['image_url'], '_meta_ok' => true, '_img_remote' => false, '_db_noimg' => false, '_key' => 'd' . (int)$__id, 'notas' => 'Solo en BD (no está en el JSON)'];
 }
 ksort($__weeks);
 
@@ -89,14 +91,28 @@ foreach ($__weeks as $thu => &$__w) {
     if ($__w['entries']) {
         $__w['status'] = 'ok'; $__stat['ok']++;
         foreach ($__w['entries'] as $__e) {
-            if (!empty($__e['_img_remote'])) $__stat['remote']++;
+            if ((!empty($__e['_img_remote']) || !empty($__e['_db_noimg']))) $__stat['remote']++;
             if (!$__e['_db']) $__stat['nodb']++;
-            elseif (!$__e['_img']) $__stat['noimg']++;
+            elseif (trim((string)$__e['_db']['image_url']) === '') $__stat['noimg']++;
         }
     } elseif ($thu > $__today) { $__w['status'] = 'futuro'; $__stat['futuro']++; }
     else { $__w['status'] = 'falta'; $__stat['falta']++; }
 }
 unset($__w);
+$__pzData = [];
+foreach ($__weeks as $__w) foreach ($__w['entries'] as $__e) {
+    $__pzData[$__e['_key']] = [
+        'name' => (string)$__e['nombre'],
+        'img'  => (string)$__e['_img'],
+        'ing'  => array_values($__e['ingredientes'] ?? []),
+        'desc' => (string)(($__e['descripcion'] ?? '') ?: ($__e['_db']['description'] ?? '')),
+        'price'=> ($__e['precio'] ?? ($__e['_db']['price'] ?? null)),
+        'week' => 'Jue ' . date('d/m/Y', strtotime($__w['thu'])) . ' – Dom ' . date('d/m/Y', strtotime($__w['sun'])),
+        'notes'=> (string)($__e['notas'] ?? ''),
+        'src'  => array_values($__e['fuentes'] ?? []),
+        'dbid' => $__e['_db']['id'] ?? null,
+    ];
+}
 $__months = ['', 'Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 $__h = fn($s) => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
 $__fmt = fn($ymd) => date('d/m', strtotime($ymd));
@@ -174,7 +190,7 @@ $__fmt = fn($ymd) => date('d/m', strtotime($ymd));
 // Render de una pizza (card/fila)
 $__pzAction = function (array $e, int $catDefault) use ($__h): string {
     if ($e['_idx'] < 0) return '';
-    $needs = !$e['_db'] || !$e['_meta_ok'] || !empty($e['_img_remote']);
+    $needs = !$e['_db'] || !$e['_meta_ok'] || !empty($e['_img_remote']) || !empty($e['_db_noimg']);
     if (!$needs) return '';
     ob_start(); ?>
     <form method="post" style="display:inline">
@@ -184,13 +200,15 @@ $__pzAction = function (array $e, int $catDefault) use ($__h): string {
         <input type="hidden" name="idx" value="<?php echo (int)$e['_idx']; ?>">
         <input type="hidden" name="year" value="<?php echo (int)$GLOBALS['__wkYear']; ?>">
         <input type="hidden" name="category_id" value="<?php echo $catDefault; ?>">
-        <button class="wkb-btn" style="padding:2px 8px;font-size:.7rem"><?php echo !$e['_db'] ? '📥 Cargar' : ($e['_meta_ok'] ? '🖼️ Copiar foto' : '🔗 Sincronizar'); ?></button>
+        <button class="wkb-btn" style="padding:2px 8px;font-size:.7rem"><?php echo !$e['_db'] ? '📥 Cargar' : ($e['_meta_ok'] ? '🖼️ Vincular foto' : '🔗 Sincronizar'); ?></button>
     </form>
     <?php return (string)ob_get_clean();
 };
 $__tags = function (array $e) {
     if (!$e['_db']) return '<span class="wkb-tag red">No está en BD</span>';
-    $t = $e['_img'] ? '<span class="wkb-tag grn">En BD · con foto</span>' : '<span class="wkb-tag yel">En BD · sin foto</span>';
+    $dbHas = trim((string)$e['_db']['image_url']) !== '';
+    $t = $dbHas ? '<span class="wkb-tag grn">En BD · con foto</span>'
+        : (!empty($e['_db_noimg']) ? '<span class="wkb-tag yel">Foto sin vincular a la BD</span>' : '<span class="wkb-tag yel">En BD · sin foto</span>');
     if (!$e['_meta_ok']) $t .= ' <span class="wkb-tag yel">Semana sin asignar</span>';
     if (!empty($e['_img_missing'])) $t .= ' <span class="wkb-tag red">Foto local no encontrada</span>';
     if (!empty($e['_img_remote'])) $t .= ' <span class="wkb-tag yel">Foto remota</span>';
@@ -204,7 +222,7 @@ $__thumb = fn($e) => $e['_img'] ? '<img src="' . $__h($e['_img']) . '" alt="" lo
     $m = (int)date('n', strtotime($thu));
     if ($m !== $__curM) { if ($__curM) echo '</div>'; $__curM = $m; echo '<div class="wkb-month">' . $__months[$m] . '</div><div class="wkb-grid">'; }
     $__pend = ($__w['status'] === 'falta');
-    foreach ($__w['entries'] as $__e) if (!$__e['_db'] || !$__e['_meta_ok'] || !empty($__e['_img_remote'])) $__pend = true;
+    foreach ($__w['entries'] as $__e) if (!$__e['_db'] || !$__e['_meta_ok'] || (!empty($__e['_img_remote']) || !empty($__e['_db_noimg']))) $__pend = true;
 ?>
     <div class="wkb-cell <?php echo $__w['status']; ?>" data-missing="<?php echo $__pend ? 1 : 0; ?>">
         <div class="wkb-head"><span>Sem <?php echo (int)$__w['n']; ?></span><span>Jue <?php echo $__fmt($__w['thu']); ?> – Dom <?php echo $__fmt($__w['sun']); ?></span></div>
@@ -213,7 +231,7 @@ $__thumb = fn($e) => $e['_img'] ? '<img src="' . $__h($e['_img']) . '" alt="" lo
                 <?php if (!empty($__wkNotes[$thu])): ?><span class="wkb-note"><?php echo $__h($__wkNotes[$thu]); ?></span><?php endif; ?></div>
         <?php endif; ?>
         <?php foreach ($__w['entries'] as $__e): ?>
-            <div class="wkb-pz"><?php echo $__thumb($__e); ?>
+            <div class="wkb-pz wkb-open" data-pz="<?php echo $__h($__e['_key']); ?>" role="button" tabindex="0" style="cursor:pointer"><?php echo $__thumb($__e); ?>
                 <div><b><?php echo $__h($__e['nombre']); ?></b><br><?php echo $__tags($__e); ?><br><?php echo $__pzAction($__e, $__defaultCat); ?></div></div>
         <?php endforeach; ?>
     </div>
@@ -230,10 +248,10 @@ $__thumb = fn($e) => $e['_img'] ? '<img src="' . $__h($e['_img']) . '" alt="" lo
         <tr class="<?php echo $pend ? 'falta' : ''; ?>" data-missing="<?php echo $pend ? 1 : 0; ?>"><td><?php echo (int)$__w['n']; ?></td><td><?php echo $range; ?></td>
             <td colspan="6"><?php echo $pend ? '❌ FALTA pizza' : '⏳ Por venir'; ?><?php if (!empty($__wkNotes[$thu])) echo ' — <i style="font-weight:400">' . $__h($__wkNotes[$thu]) . '</i>'; ?></td></tr>
         <?php else: foreach ($__w['entries'] as $__e):
-            $pend = !$__e['_db'] || !$__e['_meta_ok'] || !empty($__e['_img_remote']); ?>
+            $pend = !$__e['_db'] || !$__e['_meta_ok'] || (!empty($__e['_img_remote']) || !empty($__e['_db_noimg'])); ?>
         <tr data-missing="<?php echo $pend ? 1 : 0; ?>"><td><?php echo (int)$__w['n']; ?></td><td><?php echo $range; ?></td>
-            <td><?php echo $__thumb($__e); ?></td>
-            <td><b><?php echo $__h($__e['nombre']); ?></b><?php if (!empty($__e['notas'])): ?><span class="wkb-note"><?php echo $__h($__e['notas']); ?></span><?php endif; ?></td>
+            <td class="wkb-open" data-pz="<?php echo $__h($__e['_key']); ?>" style="cursor:pointer"><?php echo $__thumb($__e); ?></td>
+            <td class="wkb-open" data-pz="<?php echo $__h($__e['_key']); ?>" style="cursor:pointer"><b style="text-decoration:underline dotted"><?php echo $__h($__e['nombre']); ?></b><?php if (!empty($__e['notas'])): ?><span class="wkb-note"><?php echo $__h($__e['notas']); ?></span><?php endif; ?></td>
             <td><?php echo $__h(implode(', ', $__e['ingredientes'] ?? [])); ?></td>
             <td><?php $pr = $__e['precio'] ?? ($__e['_db']['price'] ?? null); echo $pr ? '$' . number_format((float)$pr, 0, ',', '.') : '—'; ?></td>
             <td><?php echo $__tags($__e); ?></td>
@@ -261,7 +279,49 @@ $__thumb = fn($e) => $e['_img'] ? '<img src="' . $__h($e['_img']) . '" alt="" lo
     </form>
 </details>
 </div>
+<div id="wkb-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:3000;align-items:center;justify-content:center;padding:12px">
+  <div style="position:relative;background:#fff;border-radius:14px;max-width:460px;width:100%;max-height:92vh;overflow:auto;padding:18px">
+    <a id="wkb-m-edit" class="wkb-btn" title="Editar pizza" aria-label="Editar pizza" style="position:absolute;top:10px;right:52px;text-decoration:none;display:none">✏️</a>
+    <button type="button" id="wkb-m-close" class="wkb-btn" aria-label="Cerrar" style="position:absolute;top:10px;right:10px">✕</button>
+    <img id="wkb-m-img" alt="" style="width:100%;max-height:260px;object-fit:cover;border-radius:10px;display:none;margin-top:30px">
+    <h3 id="wkb-m-name" style="margin:12px 0 2px"></h3>
+    <div id="wkb-m-week" style="font-size:.8rem;color:#666"></div>
+    <div id="wkb-m-price" style="font-weight:700;margin-top:4px"></div>
+    <h4 style="margin:12px 0 4px">Ingredientes</h4><ul id="wkb-m-ing" style="margin:0;padding-left:18px"></ul>
+    <h4 style="margin:12px 0 4px">Descripción</h4><p id="wkb-m-desc" style="margin:0"></p>
+    <p id="wkb-m-notes" style="font-size:.8rem;color:#777;margin-top:10px"></p>
+  </div>
+</div>
 <script>
+(function(){
+    var PZ=<?php echo json_encode($__pzData, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP); ?>;
+    var modal=document.getElementById('wkb-modal');
+    function $(id){return document.getElementById(id)}
+    function open(k){
+        var p=PZ[k]; if(!p) return;
+        $('wkb-m-name').textContent=p.name;
+        $('wkb-m-week').textContent=p.week;
+        $('wkb-m-price').textContent=p.price?'$'+Number(p.price).toLocaleString('es-AR'):'';
+        var im=$('wkb-m-img'); if(p.img){im.src=p.img;im.style.display='block'}else{im.style.display='none'}
+        var ul=$('wkb-m-ing'); ul.innerHTML=''; (p.ing||[]).forEach(function(x){var li=document.createElement('li');li.textContent=x;ul.appendChild(li)});
+        if(!(p.ing||[]).length){ul.innerHTML='<li style="list-style:none;color:#888">—</li>'}
+        $('wkb-m-desc').textContent=p.desc||'—';
+        $('wkb-m-notes').textContent=p.notes||'';
+        var ed=$('wkb-m-edit'); if(p.dbid){ed.href='editor.php?tab=carta&edit='+p.dbid;ed.style.display=''}else{ed.style.display='none'}
+        modal.style.display='flex';
+    }
+    function close(){modal.style.display='none'}
+    document.addEventListener('click',function(e){
+        if(e.target.closest('.wkb form, .wkb a, .wkb button, .wkb-btn')&&!e.target.closest('#wkb-modal')) return;
+        var el=e.target.closest('.wkb-open'); if(el){open(el.dataset.pz)}
+    });
+    document.addEventListener('keydown',function(e){
+        if(e.key==='Escape') close();
+        if((e.key==='Enter'||e.key===' ')&&e.target.classList&&e.target.classList.contains('wkb-open')){e.preventDefault();open(e.target.dataset.pz)}
+    });
+    $('wkb-m-close').addEventListener('click',close);
+    modal.addEventListener('click',function(e){if(e.target===modal)close()});
+})();
 (function(){
     var btns=document.querySelectorAll('.wkb-toolbar button[data-v]');
     btns.forEach(function(b){b.addEventListener('click',function(){

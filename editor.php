@@ -4124,6 +4124,12 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
             });
         });
 
+        // Apertura directa de la ficha desde otros paneles (?edit=ID), p. ej. Pizzas semana → ✏️
+        (function() {
+            const mm = location.search.match(/[?&]edit=(\d+)/);
+            if (mm) openModal(mm[1]);
+        })();
+
         // ── Filtro por categoría y búsqueda en «Editar productos existentes» ──
         (function() {
             const pillsWrap = document.getElementById('edit-cat-pills');
