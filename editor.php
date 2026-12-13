@@ -688,6 +688,40 @@ function uploadImageFromBase64(string $base64data, string $target_dir, string $p
     }
 }
 
+// ── Copia una imagen remota (https) al hosting (Uploads/, WebP). Devuelve URL local, o '' si falla ──
+function rrbbLocalizeImage(string $url, string $name, array &$fail): string {
+    $url = trim($url);
+    if ($url === '') return '';
+    if ($url[0] === '/') return $url;
+    $p = parse_url($url);
+    if (!$p || strtolower($p['scheme'] ?? '') !== 'https' || empty($p['host']) || filter_var($p['host'], FILTER_VALIDATE_IP)) { $fail[] = $name; return ''; }
+    $raw = false;
+    if (function_exists('curl_init')) {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 3,
+            CURLOPT_TIMEOUT => 20, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS, CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTPS,
+            CURLOPT_USERAGENT => 'Mozilla/5.0 (compatible; ArrabbiataEditor)']);
+        $raw = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        if ($code !== 200) $raw = false;
+    } else {
+        $raw = @file_get_contents($url, false, stream_context_create(['http' => ['timeout' => 20]]));
+    }
+    if ($raw === false || strlen($raw) < 100 || strlen($raw) > 10 * 1024 * 1024) { $fail[] = $name; return ''; }
+    $tmp = tempnam(sys_get_temp_dir(), 'rimg_');
+    file_put_contents($tmp, $raw);
+    try {
+        $mime = (new finfo(FILEINFO_MIME_TYPE))->file($tmp);
+        if (!in_array($mime, ['image/jpeg', 'image/png', 'image/webp', 'image/gif'], true)) { $fail[] = $name; return ''; }
+        return uploadImageSecure(['error' => UPLOAD_ERR_OK, 'tmp_name' => $tmp], 'Uploads/', $name);
+    } catch (Throwable $e) {
+        $fail[] = $name; return '';
+    } finally {
+        @unlink($tmp);
+    }
+}
+
 // ── Upload de fotos del Home (conserva proporción horizontal, máx 1600px, WebP) ──
 function uploadHomeImageSecure(array $file, string $label = 'home', bool $is_logo = false): array {
     $allowed_mime = ['image/jpeg', 'image/png', 'image/webp'];
@@ -1063,13 +1097,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             } else {
                 $dir = __DIR__ . '/data';
                 if (!is_dir($dir)) @mkdir($dir, 0755, true);
-                $dest = $dir . '/pizzas_semana_' . (int)($dec['anio'] ?? date('Y')) . '.json';
+                $upYear = (int)($_POST['year'] ?? 0);
+                if ($upYear < 2022) $upYear = (int)($dec['anio'] ?? date('Y'));
+                $dest = $dir . '/pizzas_semana_' . $upYear . '.json';
                 file_put_contents($dest, json_encode($dec, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
                 $success[] = 'JSON actualizado (' . count($dec['pizzas_de_la_semana']) . ' pizzas).';
             }
 
         } elseif ($action === 'weekly_board_load') {
-            $wkFile = __DIR__ . '/data/pizzas_semana_2026.json';
+            $wkYear = max(2022, (int)($_POST['year'] ?? date('Y')));
+            $wkFile = __DIR__ . '/data/pizzas_semana_' . $wkYear . '.json';
             $wk     = is_file($wkFile) ? json_decode((string)file_get_contents($wkFile), true) : null;
             $list   = is_array($wk['pizzas_de_la_semana'] ?? null) ? $wk['pizzas_de_la_semana'] : [];
             $idxRaw = (string)($_POST['idx'] ?? '');
@@ -1080,10 +1117,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $s = strtr($s, ['á'=>'a','é'=>'e','í'=>'i','ó'=>'o','ú'=>'u','ü'=>'u','ñ'=>'n']);
                 return trim(preg_replace('/[^a-z0-9]+/', ' ', $s));
             };
-            $existing = $pdo->query("SELECT id, name FROM menu_items")->fetchAll(PDO::FETCH_ASSOC);
-            $byName = []; $ids = [];
-            foreach ($existing as $r) { $byName[$normF((string)$r['name'])] ??= (int)$r['id']; $ids[(int)$r['id']] = true; }
-            $created = 0; $linked = 0;
+            $existing = $pdo->query("SELECT id, name, image_url FROM menu_items")->fetchAll(PDO::FETCH_ASSOC);
+            $byName = []; $ids = []; $curImg = [];
+            foreach ($existing as $r) { $curImg[(int)$r['id']] = (string)$r['image_url']; $byName[$normF((string)$r['name'])] ??= (int)$r['id']; $ids[(int)$r['id']] = true; }
+            $created = 0; $linked = 0; $imgOk = 0; $imgFail = [];
             if ($catId <= 0 || !$targets) {
                 $errors[] = 'Categoría o pizza inválida.';
             } else {
@@ -1096,7 +1133,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     if (!$id) {
                         $name = trim(preg_replace('/\s*\([^)]*\)\s*$/u', '', (string)$p['nombre']));
                         $price = (float)($p['precio'] ?? 0);
-                        $img = (string)($p['image_url'] ?? '');
+                        $img = rrbbLocalizeImage((string)($p['image_url'] ?? ''), $name, $imgFail);
                         $st = $pdo->prepare("INSERT INTO menu_items (name, price, secondary_price, category_id, image_url, description, is_visible, has_vegan_option, requires_pizza, is_weekly_special, weekly_special_text, visible_start_time, visible_end_time, visible_days, display_order, required_selections, is_secret_menu) VALUES (?, ?, NULL, ?, ?, ?, 0, 0, 0, 0, '¡Pizza de la semana!', NULL, NULL, NULL, 0, NULL, 0)");
                         $st->execute([$name, $price, $catId, $img, (string)($p['descripcion'] ?? '')]);
                         $id = (int)$pdo->lastInsertId();
@@ -1104,12 +1141,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                         $arch[$id] = true; // queda archivada/oculta: es histórica
                         $created++;
                     }
+                    // Foto: si la BD no tiene una local y el JSON trae una, copiarla al hosting
+                    $cur = $curImg[$id] ?? '';
+                    $jimg = (string)($p['image_url'] ?? '');
+                    if ($jimg !== '' && ($cur === '' || preg_match('#^https?://#i', $cur))) {
+                        $local = rrbbLocalizeImage($jimg, (string)$p['nombre'], $imgFail);
+                        if ($local !== '' && $local !== $cur) {
+                            $pdo->prepare("UPDATE menu_items SET image_url = ? WHERE id = ?")->execute([$local, $id]);
+                            $curImg[$id] = $local; $imgOk++;
+                        }
+                    }
                     rrbbRecordWeeklyPizzaWeek($pdo, $id, $thu, true);
                     $linked++;
                 }
                 saveArchivedItemIds($pdo, $arch);
                 touchSeoLastmod($pdo);
-                $success[] = "Panel semanal: $created pizzas creadas (archivadas, sin foto si no tenían) y $linked semanas asignadas.";
+                $success[] = "Panel semanal: $created pizzas creadas (archivadas), $linked semanas asignadas, $imgOk fotos copiadas al hosting.";
+                if ($imgFail) $errors[] = 'No se pudo copiar la foto de: ' . implode(', ', array_slice(array_unique($imgFail), 0, 10)) . '.';
             }
 
         } elseif ($action === 'save_weekly_pizza_week') {

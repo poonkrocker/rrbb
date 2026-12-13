@@ -4,10 +4,14 @@
  * Fuente: data/pizzas_semana_2026.json (reemplazable desde el propio panel).
  * Requiere en scope: $pdo, $weekly_pizza_meta, $archived_item_ids (opcional), $csrf.
  */
-$__wkFile = __DIR__ . '/data/pizzas_semana_2026.json';
+$__tzNow  = new DateTimeZone('America/Argentina/Cordoba');
+$__curYear = (int)(new DateTimeImmutable('now', $__tzNow))->format('Y');
+$__lastYear = max($__curYear, 2026);
+$__wkYear = (int)($_GET['year'] ?? $_POST['year'] ?? $__curYear);
+if ($__wkYear < 2022 || $__wkYear > $__lastYear) $__wkYear = min(max($__curYear, 2022), $__lastYear);
+$__wkFile = __DIR__ . '/data/pizzas_semana_' . $__wkYear . '.json';
 $__wk     = is_file($__wkFile) ? json_decode((string)file_get_contents($__wkFile), true) : null;
 $__wkList = is_array($__wk['pizzas_de_la_semana'] ?? null) ? $__wk['pizzas_de_la_semana'] : [];
-$__wkYear = (int)($__wk['anio'] ?? 2026);
 $__wkNotes = [];
 foreach (($__wk['semanas_faltantes'] ?? []) as $__f) {
     if (!empty($__f['motivo_conocido'])) $__wkNotes[$__f['semana_inicio']] = $__f['motivo_conocido'];
@@ -36,7 +40,7 @@ foreach ($__cats as $__c) {
 // Semanas (jueves) del año
 $__weeks = [];
 $__tz = new DateTimeZone('America/Argentina/Cordoba');
-$__d = new DateTimeImmutable($__wkYear . '-01-01', $__tz);
+$__d = new DateTimeImmutable($__wkYear . ($__wkYear === 2022 ? '-09-01' : '-01-01'), $__tz); // apertura: sept 2022
 while ((int)$__d->format('N') !== 4) $__d = $__d->modify('+1 day');
 for ($__n = 1; (int)$__d->format('Y') === $__wkYear; $__n++, $__d = $__d->modify('+7 days')) {
     $thu = $__d->format('Y-m-d');
@@ -55,7 +59,9 @@ foreach ($__wkList as $__i => $__p) {
     }
     $__p['_idx'] = $__i;
     $__p['_db']  = $__db;
-    $__p['_img'] = $__db['image_url'] ?? ($__p['image_url'] ?? '');
+    $__p['_img'] = ($__db['image_url'] ?? '') ?: ($__p['image_url'] ?? '');
+    $__jImg = (string)($__p['image_url'] ?? '');
+    $__p['_img_remote'] = preg_match('#^https?://#i', $__jImg) && (!$__db || !preg_match('#^/#', (string)$__db['image_url']));
     $__p['_meta_ok'] = $__db && (($weekly_pizza_meta[(string)$__db['id']]['week_start'] ?? '') === $thu);
     if (!isset($__weeks[$thu])) $__weeks[$thu] = ['n' => (int)($__p['numero_semana_jue_dom_2026'] ?? 0), 'thu' => $thu, 'sun' => $__p['semana_fin'] ?? $thu, 'entries' => []];
     $__weeks[$thu]['entries'][] = $__p;
@@ -71,16 +77,17 @@ foreach ($weekly_pizza_meta as $__id => $__m) {
     if ($dup) continue;
     $__r = $__byId[(int)$__id];
     $__weeks[$thu]['entries'][] = ['nombre' => $__r['name'], 'ingredientes' => [], 'precio' => $__r['price'], '_idx' => -1,
-        '_db' => $__r, '_img' => $__r['image_url'], '_meta_ok' => true, 'notas' => 'Solo en BD (no está en el JSON)'];
+        '_db' => $__r, '_img' => $__r['image_url'], '_meta_ok' => true, '_img_remote' => false, 'notas' => 'Solo en BD (no está en el JSON)'];
 }
 ksort($__weeks);
 
 $__today = (new DateTimeImmutable('now', $__tz))->format('Y-m-d');
-$__stat = ['ok' => 0, 'falta' => 0, 'pend' => 0, 'futuro' => 0, 'noimg' => 0, 'nodb' => 0];
+$__stat = ['ok' => 0, 'falta' => 0, 'pend' => 0, 'futuro' => 0, 'noimg' => 0, 'nodb' => 0, 'remote' => 0];
 foreach ($__weeks as $thu => &$__w) {
     if ($__w['entries']) {
         $__w['status'] = 'ok'; $__stat['ok']++;
         foreach ($__w['entries'] as $__e) {
+            if (!empty($__e['_img_remote'])) $__stat['remote']++;
             if (!$__e['_db']) $__stat['nodb']++;
             elseif (!$__e['_img']) $__stat['noimg']++;
         }
@@ -121,10 +128,16 @@ $__fmt = fn($ymd) => date('d/m', strtotime($ymd));
 .wkb-view{display:none}.wkb-view.on{display:block}
 </style>
 <div class="wkb">
-<h2>📅 Pizzas de la semana <?php echo $__wkYear; ?> <small style="font-weight:400">(Jueves a Domingo)</small></h2>
+<h2>📅 Pizzas de la semana <small style="font-weight:400">(Jueves a Domingo)</small></h2>
+<div class="wkb-toolbar" style="gap:4px">
+<?php for ($__y = 2022; $__y <= $__lastYear; $__y++): ?>
+    <a href="editor.php?tab=semanales&amp;year=<?php echo $__y; ?>" class="wkb-btn" style="text-decoration:none;<?php echo $__y === $__wkYear ? 'background:#222;color:#fff' : ''; ?>"><?php echo $__y; ?></a>
+<?php endfor; ?>
+<?php if ($__wkYear === 2022): ?><span style="font-size:.8rem;color:#777">Apertura: septiembre 2022</span><?php endif; ?>
+</div>
 
 <?php if (!$__wkList): ?>
-    <p class="error">No se encontró <code>data/pizzas_semana_<?php echo $__wkYear; ?>.json</code> o está vacío. Subilo abajo.</p>
+    <p class="error">No hay datos para <?php echo $__wkYear; ?> (<code>data/pizzas_semana_<?php echo $__wkYear; ?>.json</code>): todas las semanas figuran como faltantes. Podés subir el JSON abajo.</p>
 <?php endif; ?>
 
 <div class="wkb-stats">
@@ -132,6 +145,7 @@ $__fmt = fn($ymd) => date('d/m', strtotime($ymd));
     <span class="wkb-chip falta">⚠️ Semanas SIN pizza: <?php echo $__stat['falta']; ?></span>
     <span class="wkb-chip futuro">⏳ Por venir: <?php echo $__stat['futuro']; ?></span>
     <span class="wkb-chip warn">🖼️ En BD sin foto: <?php echo $__stat['noimg']; ?></span>
+    <span class="wkb-chip warn">🌐 Fotos por copiar a hosting: <?php echo $__stat['remote']; ?></span>
     <span class="wkb-chip warn">📥 Por cargar a la BD: <?php echo $__stat['nodb']; ?></span>
 </div>
 
@@ -144,12 +158,13 @@ $__fmt = fn($ymd) => date('d/m', strtotime($ymd));
         <input type="hidden" name="active_tab" value="semanales">
         <input type="hidden" name="action" value="weekly_board_load">
         <input type="hidden" name="idx" value="all">
+        <input type="hidden" name="year" value="<?php echo $__wkYear; ?>">
         <select name="category_id" title="Categoría para las pizzas nuevas">
             <?php foreach ($__cats as $__c): ?>
                 <option value="<?php echo (int)$__c['id']; ?>" <?php echo (int)$__c['id'] === $__defaultCat ? 'selected' : ''; ?>><?php echo $__h($__c['name']); ?></option>
             <?php endforeach; ?>
         </select>
-        <button type="submit" class="wkb-btn" onclick="return confirm('Se crearán en la BD (archivadas, sin foto) todas las pizzas que faltan y se asignará la semana a todas. ¿Continuar?')">📥 Cargar / sincronizar todas</button>
+        <button type="submit" class="wkb-btn" onclick="return confirm('Se crearán en la BD (archivadas) y se copiarán las fotos remotas a tu hosting para todas las pizzas que faltan y se asignará la semana a todas. ¿Continuar?')">📥 Cargar / sincronizar todas</button>
     </form>
 </div>
 
@@ -157,7 +172,7 @@ $__fmt = fn($ymd) => date('d/m', strtotime($ymd));
 // Render de una pizza (card/fila)
 $__pzAction = function (array $e, int $catDefault) use ($__h): string {
     if ($e['_idx'] < 0) return '';
-    $needs = !$e['_db'] || !$e['_meta_ok'];
+    $needs = !$e['_db'] || !$e['_meta_ok'] || !empty($e['_img_remote']);
     if (!$needs) return '';
     ob_start(); ?>
     <form method="post" style="display:inline">
@@ -165,8 +180,9 @@ $__pzAction = function (array $e, int $catDefault) use ($__h): string {
         <input type="hidden" name="active_tab" value="semanales">
         <input type="hidden" name="action" value="weekly_board_load">
         <input type="hidden" name="idx" value="<?php echo (int)$e['_idx']; ?>">
+        <input type="hidden" name="year" value="<?php echo (int)$GLOBALS['__wkYear']; ?>">
         <input type="hidden" name="category_id" value="<?php echo $catDefault; ?>">
-        <button class="wkb-btn" style="padding:2px 8px;font-size:.7rem"><?php echo $e['_db'] ? '🔗 Asignar semana' : '📥 Cargar'; ?></button>
+        <button class="wkb-btn" style="padding:2px 8px;font-size:.7rem"><?php echo !$e['_db'] ? '📥 Cargar' : ($e['_meta_ok'] ? '🖼️ Copiar foto' : '🔗 Sincronizar'); ?></button>
     </form>
     <?php return (string)ob_get_clean();
 };
@@ -174,6 +190,7 @@ $__tags = function (array $e) {
     if (!$e['_db']) return '<span class="wkb-tag red">No está en BD</span>';
     $t = $e['_img'] ? '<span class="wkb-tag grn">En BD · con foto</span>' : '<span class="wkb-tag yel">En BD · sin foto</span>';
     if (!$e['_meta_ok']) $t .= ' <span class="wkb-tag yel">Semana sin asignar</span>';
+    if (!empty($e['_img_remote'])) $t .= ' <span class="wkb-tag yel">Foto remota</span>';
     return $t;
 };
 $__thumb = fn($e) => $e['_img'] ? '<img src="' . $__h($e['_img']) . '" alt="" loading="lazy">' : '<div class="wkb-ph">sin foto</div>';
@@ -184,7 +201,7 @@ $__thumb = fn($e) => $e['_img'] ? '<img src="' . $__h($e['_img']) . '" alt="" lo
     $m = (int)date('n', strtotime($thu));
     if ($m !== $__curM) { if ($__curM) echo '</div>'; $__curM = $m; echo '<div class="wkb-month">' . $__months[$m] . '</div><div class="wkb-grid">'; }
     $__pend = ($__w['status'] === 'falta');
-    foreach ($__w['entries'] as $__e) if (!$__e['_db'] || !$__e['_meta_ok']) $__pend = true;
+    foreach ($__w['entries'] as $__e) if (!$__e['_db'] || !$__e['_meta_ok'] || !empty($__e['_img_remote'])) $__pend = true;
 ?>
     <div class="wkb-cell <?php echo $__w['status']; ?>" data-missing="<?php echo $__pend ? 1 : 0; ?>">
         <div class="wkb-head"><span>Sem <?php echo (int)$__w['n']; ?></span><span>Jue <?php echo $__fmt($__w['thu']); ?> – Dom <?php echo $__fmt($__w['sun']); ?></span></div>
@@ -210,7 +227,7 @@ $__thumb = fn($e) => $e['_img'] ? '<img src="' . $__h($e['_img']) . '" alt="" lo
         <tr class="<?php echo $pend ? 'falta' : ''; ?>" data-missing="<?php echo $pend ? 1 : 0; ?>"><td><?php echo (int)$__w['n']; ?></td><td><?php echo $range; ?></td>
             <td colspan="6"><?php echo $pend ? '❌ FALTA pizza' : '⏳ Por venir'; ?><?php if (!empty($__wkNotes[$thu])) echo ' — <i style="font-weight:400">' . $__h($__wkNotes[$thu]) . '</i>'; ?></td></tr>
         <?php else: foreach ($__w['entries'] as $__e):
-            $pend = !$__e['_db'] || !$__e['_meta_ok']; ?>
+            $pend = !$__e['_db'] || !$__e['_meta_ok'] || !empty($__e['_img_remote']); ?>
         <tr data-missing="<?php echo $pend ? 1 : 0; ?>"><td><?php echo (int)$__w['n']; ?></td><td><?php echo $range; ?></td>
             <td><?php echo $__thumb($__e); ?></td>
             <td><b><?php echo $__h($__e['nombre']); ?></b><?php if (!empty($__e['notas'])): ?><span class="wkb-note"><?php echo $__h($__e['notas']); ?></span><?php endif; ?></td>
@@ -225,11 +242,12 @@ $__thumb = fn($e) => $e['_img'] ? '<img src="' . $__h($e['_img']) . '" alt="" lo
 </div>
 
 <details style="margin-top:20px">
-    <summary>⬆️ Reemplazar JSON de pizzas</summary>
+    <summary>⬆️ Reemplazar JSON de pizzas de <?php echo $__wkYear; ?></summary>
     <form method="post" enctype="multipart/form-data" style="margin-top:8px">
         <input type="hidden" name="csrf_token" value="<?php echo $__h($_SESSION['csrf_token']); ?>">
         <input type="hidden" name="active_tab" value="semanales">
         <input type="hidden" name="action" value="weekly_board_upload_json">
+        <input type="hidden" name="year" value="<?php echo $__wkYear; ?>">
         <input type="file" name="json_file" accept=".json,application/json" required>
         <button class="wkb-btn">Subir</button>
     </form>
