@@ -885,7 +885,7 @@ if (isset($_GET['weekly_template'])) {
     $rows = [];
     for ($n = 1; (int)$d->format('Y') === $ty; $n++, $d = $d->modify('+7 days')) {
         $rows[] = ['semana_inicio' => $d->format('Y-m-d'), 'semana_fin' => $d->modify('+3 days')->format('Y-m-d'), 'nombre' => '',
-            'ingredientes' => [], 'descripcion' => '', 'precio' => null, 'image_url' => null, 'notas' => ''];
+            'ingredientes' => [], 'ingredientes_filtro' => [], 'descripcion' => '', 'precio' => null, 'image_url' => null, 'notas' => ''];
     }
     header('Content-Type: application/json; charset=utf-8');
     header('Content-Disposition: attachment; filename="pizzas_semana_' . $ty . '_plantilla.json"');

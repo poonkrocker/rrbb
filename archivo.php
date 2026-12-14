@@ -73,6 +73,7 @@ foreach ($pizzas as $pz) {
         'week_label'  => $pz['week_label'],
         'description' => $pz['description'],
         'ingredients' => $pz['ingredients'],
+        'ingredients_detail' => $pz['ingredients_detail'] ?? [],
         'img'         => $pz['img'],
         'img_srcset'  => $pz['img_srcset'],
         'img_alt'     => $pz['img_alt'],
@@ -302,6 +303,7 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
                 <div id="arch-modal-ings-wrap">
                     <div class="arch-modal-subhead">Ingredientes (tocá uno para filtrar)</div>
                     <div class="arch-card-ings" id="arch-modal-ings"></div>
+                    <p class="arch-modal-desc" id="arch-modal-ings-detail" style="font-size:.85rem;margin-top:8px" hidden></p>
                 </div>
                 <div class="arch-rating" id="arch-modal-rating"></div>
                 <div class="arch-modal-cta" id="arch-modal-cta" hidden>
@@ -371,6 +373,7 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
                 pz._ingSet[ing.slug] = true;
                 ingSearchParts.push(ing.label);
             });
+            (pz.ingredients_detail || []).forEach(function(t) { ingSearchParts.push(t); });
             pz._searchText = normText([pz.name, pz.description, pz.week_label, ingSearchParts.join(' ')].join(' '));
         });
 
@@ -1046,6 +1049,12 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
             elModalDesc.textContent = pz.description || 'Pizza especial semanal de Pizzería Arrabbiata.';
 
             elModalIngs.innerHTML = '';
+            var elIngDetail = document.getElementById('arch-modal-ings-detail');
+            if (elIngDetail) {
+                var det = pz.ingredients_detail || [];
+                elIngDetail.hidden = !det.length;
+                elIngDetail.textContent = det.length ? 'Lleva: ' + det.join(', ') : '';
+            }
             if (pz.ingredients && pz.ingredients.length) {
                 elModalIngsWrap.hidden = false;
                 pz.ingredients.forEach(function(ing) {

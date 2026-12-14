@@ -268,7 +268,8 @@ if (!function_exists('rrbbArchivoLoadCatalog')) {
             string $desc,
             array $rawIngs,
             string $rawImg,
-            ?array $dbRow
+            ?array $dbRow,
+            array $rawFilter = []
         ) use (
             $todayYmd,
             $docRoot,
@@ -297,7 +298,9 @@ if (!function_exists('rrbbArchivoLoadCatalog')) {
             }
 
             // Resolver ingredientes (JSON -> caché DeepSeek -> fallback local; sin llamadas de red)
-            $ingInput = $rawIngs;
+            // Si el JSON trae ingredientes_filtro (agrupacion generica), eso gobierna filtros y chips;
+            // la lista completa (ingredientes) queda como detalle de la ficha.
+            $ingInput = !empty($rawFilter) ? $rawFilter : $rawIngs;
             if (empty($ingInput) && $cleanDesc !== '') {
                 $hash = sha1(mb_strtolower($cleanDesc, 'UTF-8'));
                 if (!empty($ingCache[$hash]) && is_array($ingCache[$hash])) {
@@ -349,6 +352,9 @@ if (!function_exists('rrbbArchivoLoadCatalog')) {
                 'week_label'  => $dates['week_label'],
                 'description' => $cleanDesc,
                 'ingredients' => $ingList,
+                'ingredients_detail' => !empty($rawFilter)
+                    ? array_values(array_filter(array_map(static fn($v) => is_scalar($v) ? trim((string)$v) : '', $rawIngs), static fn($v) => $v !== ''))
+                    : [],
                 'img'         => $imgInfo['src'],
                 'img_srcset'  => $imgInfo['srcset'],
                 'img_alt'     => $imgAlt,
@@ -386,10 +392,11 @@ if (!function_exists('rrbbArchivoLoadCatalog')) {
                 $rawImg  = $dbImg !== '' ? $dbImg : $jsonImg;
 
                 $rawIngs = is_array($entry['ingredientes'] ?? null) ? $entry['ingredientes'] : [];
+                $rawFilter = is_array($entry['ingredientes_filtro'] ?? null) ? $entry['ingredientes_filtro'] : [];
                 $desc    = trim((string)($entry['descripcion'] ?? ''));
                 $weekEnd = trim((string)($entry['semana_fin'] ?? ''));
 
-                $registerEntry($name, $weekStart, $weekEnd, $desc, $rawIngs, $rawImg, $dbRow);
+                $registerEntry($name, $weekStart, $weekEnd, $desc, $rawIngs, $rawImg, $dbRow, $rawFilter);
             }
         }
 

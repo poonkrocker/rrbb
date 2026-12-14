@@ -105,6 +105,7 @@ foreach ($__weeks as $__w) foreach ($__w['entries'] as $__e) {
         'name' => (string)$__e['nombre'],
         'img'  => (string)$__e['_img'],
         'ing'  => array_values($__e['ingredientes'] ?? []),
+        'filt' => array_values($__e['ingredientes_filtro'] ?? []),
         'desc' => (string)(($__e['descripcion'] ?? '') ?: ($__e['_db']['description'] ?? '')),
         'price'=> ($__e['precio'] ?? ($__e['_db']['price'] ?? null)),
         'week' => 'Jue ' . date('d/m/Y', strtotime($__w['thu'])) . ' – Dom ' . date('d/m/Y', strtotime($__w['sun'])),
@@ -254,7 +255,7 @@ $__thumb = fn($e) => $e['_img'] ? '<img src="' . $__h($e['_img']) . '" alt="" lo
         <tr data-missing="<?php echo $pend ? 1 : 0; ?>"><td><?php echo (int)$__w['n']; ?></td><td><?php echo $range; ?></td>
             <td class="wkb-open" data-pz="<?php echo $__h($__e['_key']); ?>" style="cursor:pointer"><?php echo $__thumb($__e); ?></td>
             <td class="wkb-open" data-pz="<?php echo $__h($__e['_key']); ?>" style="cursor:pointer"><b style="text-decoration:underline dotted"><?php echo $__h($__e['nombre']); ?></b><?php if (!empty($__e['notas'])): ?><span class="wkb-note"><?php echo $__h($__e['notas']); ?></span><?php endif; ?></td>
-            <td><?php echo $__h(implode(', ', $__e['ingredientes'] ?? [])); ?></td>
+            <td><?php echo $__h(implode(', ', $__e['ingredientes'] ?? [])); ?><?php if (!empty($__e['ingredientes_filtro'])): ?><br><small style="color:#555">🏷️ Filtro: <?php echo $__h(implode(', ', $__e['ingredientes_filtro'])); ?></small><?php elseif ($__e['_idx'] >= 0): ?><br><small style="color:#a60">sin ingredientes_filtro</small><?php endif; ?></td>
             <td><?php $pr = $__e['precio'] ?? ($__e['_db']['price'] ?? null); echo $pr ? '$' . number_format((float)$pr, 0, ',', '.') : '—'; ?></td>
             <td><?php echo $__tags($__e); ?></td>
             <td><?php echo $__pzAction($__e, $__defaultCat); ?>
@@ -333,6 +334,7 @@ $__postForm = function (string $action, string $label, string $confirm, string $
     <div id="wkb-m-week" style="font-size:.8rem;color:#666"></div>
     <div id="wkb-m-price" style="font-weight:700;margin-top:4px"></div>
     <h4 style="margin:12px 0 4px">Ingredientes</h4><ul id="wkb-m-ing" style="margin:0;padding-left:18px"></ul>
+    <h4 style="margin:12px 0 4px">Ingredientes para filtro (archivo público)</h4><ul id="wkb-m-filt" style="margin:0;padding-left:18px"></ul>
     <h4 style="margin:12px 0 4px">Descripción</h4><p id="wkb-m-desc" style="margin:0"></p>
     <p id="wkb-m-notes" style="font-size:.8rem;color:#777;margin-top:10px"></p>
   </div>
@@ -349,6 +351,8 @@ $__postForm = function (string $action, string $label, string $confirm, string $
         $('wkb-m-price').textContent=p.price?'$'+Number(p.price).toLocaleString('es-AR'):'';
         var im=$('wkb-m-img'); if(p.img){im.src=p.img;im.style.display='block'}else{im.style.display='none'}
         var ul=$('wkb-m-ing'); ul.innerHTML=''; (p.ing||[]).forEach(function(x){var li=document.createElement('li');li.textContent=x;ul.appendChild(li)});
+        var fl=$('wkb-m-filt'); fl.innerHTML=''; (p.filt||[]).forEach(function(x){var li=document.createElement('li');li.textContent=x;fl.appendChild(li)});
+        if(!(p.filt||[]).length){fl.innerHTML='<li style="list-style:none;color:#888">sin filtro: el archivo usa los ingredientes completos</li>'}
         if(!(p.ing||[]).length){ul.innerHTML='<li style="list-style:none;color:#888">—</li>'}
         $('wkb-m-desc').textContent=p.desc||'—';
         $('wkb-m-notes').textContent=p.notes||'';
