@@ -100,8 +100,26 @@ foreach ($__weeks as $thu => &$__w) {
 }
 unset($__w);
 $__pzData = [];
+$__filtCounts = [];
+foreach (glob(__DIR__ . '/data/pizzas_semana_*.json') ?: [] as $__jf) {
+    $__jd = json_decode((string)@file_get_contents($__jf), true);
+    foreach (($__jd['pizzas_de_la_semana'] ?? []) as $__jp) {
+        if (!is_array($__jp) || !is_array($__jp['ingredientes_filtro'] ?? null)) continue;
+        foreach ($__jp['ingredientes_filtro'] as $__ft) {
+            if (!is_scalar($__ft)) continue;
+            $__ft = trim((string)$__ft);
+            if ($__ft === '') continue;
+            $__fk = mb_strtolower($__ft, 'UTF-8');
+            if (!isset($__filtCounts[$__fk])) $__filtCounts[$__fk] = ['label' => $__ft, 'count' => 0];
+            $__filtCounts[$__fk]['count']++;
+        }
+    }
+}
+usort($__filtCounts, fn($a, $b) => ($b['count'] <=> $a['count']) ?: strcasecmp($a['label'], $b['label']));
+$__allFilterTags = array_values(array_column($__filtCounts, 'label'));
 foreach ($__weeks as $__w) foreach ($__w['entries'] as $__e) {
     $__pzData[$__e['_key']] = [
+        'idx'  => (int)($__e['_idx'] ?? -1),
         'name' => (string)$__e['nombre'],
         'img'  => (string)$__e['_img'],
         'ing'  => array_values($__e['ingredientes'] ?? []),
@@ -145,6 +163,12 @@ $__fmt = fn($ymd) => date('d/m', strtotime($ymd));
 .wkb th,.wkb td{padding:6px 8px;border-bottom:1px solid #e4e4e4;text-align:left;vertical-align:middle}
 .wkb tr.falta td{background:#fde8e8;color:#b71c1c;font-weight:700}
 .wkb-view{display:none}.wkb-view.on{display:block}
+.wkb-filt-chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;max-height:140px;overflow:auto}
+.wkb-filt-chip{cursor:pointer;border:1px solid #bbb;background:#f7f7f7;color:#333;border-radius:999px;padding:2px 9px;font-size:.75rem;line-height:1.4}
+.wkb-filt-chip.on{background:#222;color:#fff;border-color:#222}
+.wkb-filt-status{font-size:.8rem;margin-left:8px}
+.wkb-filt-status.ok{color:#1b6b2f;font-weight:700}
+.wkb-filt-status.err{color:#b71c1c;font-weight:700}
 </style>
 <div class="wkb">
 <h2>📅 Pizzas de la semana <small style="font-weight:400">(Jueves a Domingo)</small></h2>
@@ -255,7 +279,7 @@ $__thumb = fn($e) => $e['_img'] ? '<img src="' . $__h($e['_img']) . '" alt="" lo
         <tr data-missing="<?php echo $pend ? 1 : 0; ?>"><td><?php echo (int)$__w['n']; ?></td><td><?php echo $range; ?></td>
             <td class="wkb-open" data-pz="<?php echo $__h($__e['_key']); ?>" style="cursor:pointer"><?php echo $__thumb($__e); ?></td>
             <td class="wkb-open" data-pz="<?php echo $__h($__e['_key']); ?>" style="cursor:pointer"><b style="text-decoration:underline dotted"><?php echo $__h($__e['nombre']); ?></b><?php if (!empty($__e['notas'])): ?><span class="wkb-note"><?php echo $__h($__e['notas']); ?></span><?php endif; ?></td>
-            <td><?php echo $__h(implode(', ', $__e['ingredientes'] ?? [])); ?><?php if (!empty($__e['ingredientes_filtro'])): ?><br><small style="color:#555">🏷️ Filtro: <?php echo $__h(implode(', ', $__e['ingredientes_filtro'])); ?></small><?php elseif ($__e['_idx'] >= 0): ?><br><small style="color:#a60">sin ingredientes_filtro</small><?php endif; ?></td>
+            <td><?php echo $__h(implode(', ', $__e['ingredientes'] ?? [])); ?><?php if ($__e['_idx'] >= 0): ?><br><span data-filt-cell="<?php echo $__h($__e['_key']); ?>"><?php if (!empty($__e['ingredientes_filtro'])): ?><small style="color:#555">🏷️ Filtro: <?php echo $__h(implode(', ', $__e['ingredientes_filtro'])); ?></small><?php else: ?><small style="color:#a60">sin ingredientes_filtro</small><?php endif; ?></span><?php endif; ?></td>
             <td><?php $pr = $__e['precio'] ?? ($__e['_db']['price'] ?? null); echo $pr ? '$' . number_format((float)$pr, 0, ',', '.') : '—'; ?></td>
             <td><?php echo $__tags($__e); ?></td>
             <td><?php echo $__pzAction($__e, $__defaultCat); ?>
@@ -335,6 +359,21 @@ $__postForm = function (string $action, string $label, string $confirm, string $
     <div id="wkb-m-price" style="font-weight:700;margin-top:4px"></div>
     <h4 style="margin:12px 0 4px">Ingredientes</h4><ul id="wkb-m-ing" style="margin:0;padding-left:18px"></ul>
     <h4 style="margin:12px 0 4px">Ingredientes para filtro (archivo público)</h4><ul id="wkb-m-filt" style="margin:0;padding-left:18px"></ul>
+    <form id="wkb-m-filt-form" method="post" style="margin-top:8px;display:none">
+      <input type="hidden" name="csrf_token" value="<?php echo $__h($_SESSION['csrf_token']); ?>">
+      <input type="hidden" name="active_tab" value="semanales">
+      <input type="hidden" name="action" value="weekly_board_save_filter">
+      <input type="hidden" name="year" value="<?php echo $__wkYear; ?>">
+      <input type="hidden" name="idx" id="wkb-m-filt-idx" value="-1">
+      <label style="display:block;font-size:.8rem;color:#444;margin-bottom:4px">Editar filtros (separados por coma):</label>
+      <input type="text" name="ingredientes_filtro" id="wkb-m-filt-input" placeholder="Ej: Salsa de tomate, Queso azul, Rúcula" style="width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid #aaa;border-radius:8px;font-size:.85rem">
+      <div id="wkb-m-filt-sugg" class="wkb-filt-chips"></div>
+      <div style="margin-top:8px;display:flex;align-items:center">
+        <button type="submit" id="wkb-m-filt-save" class="wkb-btn">💾 Guardar filtros</button>
+        <span id="wkb-m-filt-status" class="wkb-filt-status"></span>
+      </div>
+    </form>
+    <p id="wkb-m-filt-readonly" style="display:none;font-size:.78rem;color:#888;margin:6px 0 0">Esta pizza solo está en la BD (no figura en el JSON de <?php echo $__wkYear; ?>).</p>
     <h4 style="margin:12px 0 4px">Descripción</h4><p id="wkb-m-desc" style="margin:0"></p>
     <p id="wkb-m-notes" style="font-size:.8rem;color:#777;margin-top:10px"></p>
   </div>
@@ -342,17 +381,84 @@ $__postForm = function (string $action, string $label, string $confirm, string $
 <script>
 (function(){
     var PZ=<?php echo json_encode($__pzData, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP); ?>;
+    var ALL_FILT=<?php echo json_encode($__allFilterTags, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP); ?>;
+    var curKey=null;
+    function parseFilt(str){
+        var out=[], seen={};
+        String(str||'').split(/[,;\r\n]+/).forEach(function(s){
+            var v=s.replace(/\s+/g,' ').trim();
+            if(!v) return;
+            var k=v.toLowerCase();
+            if(seen[k]) return;
+            seen[k]=true;
+            out.push(v);
+        });
+        return out;
+    }
+    function renderFiltList(list){
+        var fl=$('wkb-m-filt'); fl.innerHTML='';
+        (list||[]).forEach(function(x){var li=document.createElement('li');li.textContent=x;fl.appendChild(li)});
+        if(!(list||[]).length){fl.innerHTML='<li style="list-style:none;color:#888">sin filtro: el archivo usa los ingredientes completos</li>'}
+    }
+    function renderFiltSugg(){
+        var box=$('wkb-m-filt-sugg'); if(!box) return;
+        box.innerHTML='';
+        var cur=parseFilt($('wkb-m-filt-input').value);
+        var curSet={}; cur.forEach(function(x){curSet[x.toLowerCase()]=true});
+        ALL_FILT.forEach(function(tag){
+            var b=document.createElement('button');
+            b.type='button';
+            b.className='wkb-filt-chip'+(curSet[tag.toLowerCase()]?' on':'');
+            b.textContent=tag;
+            b.addEventListener('click',function(){
+                var list=parseFilt($('wkb-m-filt-input').value);
+                var tl=tag.toLowerCase();
+                var idx=-1;
+                for(var i=0;i<list.length;i++){if(list[i].toLowerCase()===tl){idx=i;break;}}
+                if(idx>=0) list.splice(idx,1); else list.push(tag);
+                $('wkb-m-filt-input').value=list.join(', ');
+                renderFiltSugg();
+            });
+            box.appendChild(b);
+        });
+    }
+    function updateTableFiltCell(key, list){
+        var cell=document.querySelector('[data-filt-cell="'+key+'"]');
+        if(!cell) return;
+        if(list&&list.length){
+            cell.innerHTML='';
+            var sm=document.createElement('small');
+            sm.style.color='#555';
+            sm.textContent='🏷️ Filtro: '+list.join(', ');
+            cell.appendChild(sm);
+        }else{
+            cell.innerHTML='<small style="color:#a60">sin ingredientes_filtro</small>';
+        }
+    }
     var modal=document.getElementById('wkb-modal');
     function $(id){return document.getElementById(id)}
     function open(k){
         var p=PZ[k]; if(!p) return;
+        curKey=k;
         $('wkb-m-name').textContent=p.name;
         $('wkb-m-week').textContent=p.week;
         $('wkb-m-price').textContent=p.price?'$'+Number(p.price).toLocaleString('es-AR'):'';
         var im=$('wkb-m-img'); if(p.img){im.src=p.img;im.style.display='block'}else{im.style.display='none'}
         var ul=$('wkb-m-ing'); ul.innerHTML=''; (p.ing||[]).forEach(function(x){var li=document.createElement('li');li.textContent=x;ul.appendChild(li)});
-        var fl=$('wkb-m-filt'); fl.innerHTML=''; (p.filt||[]).forEach(function(x){var li=document.createElement('li');li.textContent=x;fl.appendChild(li)});
-        if(!(p.filt||[]).length){fl.innerHTML='<li style="list-style:none;color:#888">sin filtro: el archivo usa los ingredientes completos</li>'}
+        renderFiltList(p.filt||[]);
+        var ff=$('wkb-m-filt-form'), fr=$('wkb-m-filt-readonly'), fs=$('wkb-m-filt-status');
+        if(fs){fs.textContent='';fs.className='wkb-filt-status';}
+        if(typeof p.idx==='number'&&p.idx>=0){
+            ff.style.display='block';
+            fr.style.display='none';
+            $('wkb-m-filt-idx').value=String(p.idx);
+            $('wkb-m-filt-input').value=(p.filt||[]).join(', ');
+            renderFiltSugg();
+        }else{
+            ff.style.display='none';
+            fr.style.display='block';
+        }
+
         if(!(p.ing||[]).length){ul.innerHTML='<li style="list-style:none;color:#888">—</li>'}
         $('wkb-m-desc').textContent=p.desc||'—';
         $('wkb-m-notes').textContent=p.notes||'';
@@ -369,6 +475,41 @@ $__postForm = function (string $action, string $label, string $confirm, string $
         if((e.key==='Enter'||e.key===' ')&&e.target.classList&&e.target.classList.contains('wkb-open')){e.preventDefault();open(e.target.dataset.pz)}
     });
     $('wkb-m-close').addEventListener('click',close);
+    $('wkb-m-filt-input').addEventListener('input',renderFiltSugg);
+    $('wkb-m-filt-form').addEventListener('submit',function(e){
+        e.preventDefault();
+        if(!curKey||!PZ[curKey]||PZ[curKey].idx<0) return;
+        var form=this, btn=$('wkb-m-filt-save'), st=$('wkb-m-filt-status');
+        var fd=new FormData(form);
+        fd.append('ajax','1');
+        btn.disabled=true;
+        st.textContent='Guardando…';
+        st.className='wkb-filt-status';
+        fetch('editor.php',{method:'POST',body:fd,credentials:'same-origin'})
+            .then(function(r){return r.json().then(function(d){return {ok:r.ok,data:d}})})
+            .then(function(res){
+                if(!res.ok||!res.data||!res.data.ok){
+                    throw new Error((res.data&&res.data.error)||'Error al guardar.');
+                }
+                var list=Array.isArray(res.data.filtros)?res.data.filtros:[];
+                PZ[curKey].filt=list;
+                $('wkb-m-filt-input').value=list.join(', ');
+                list.forEach(function(tag){
+                    var exists=ALL_FILT.some(function(x){return x.toLowerCase()===tag.toLowerCase()});
+                    if(!exists) ALL_FILT.push(tag);
+                });
+                renderFiltList(list);
+                renderFiltSugg();
+                updateTableFiltCell(curKey,list);
+                st.textContent='Guardado ✓';
+                st.className='wkb-filt-status ok';
+            })
+            .catch(function(err){
+                st.textContent=err&&err.message?err.message:'Error al guardar.';
+                st.className='wkb-filt-status err';
+            })
+            .finally(function(){btn.disabled=false});
+    });
     modal.addEventListener('click',function(e){if(e.target===modal)close()});
 })();
 (function(){

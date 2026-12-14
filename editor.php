@@ -1150,6 +1150,55 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $success[] = "Año $y vaciado (respaldo: " . ($bk ?: 'no disponible') . ').';
             } else { $errors[] = 'No hay datos para vaciar.'; }
 
+        } elseif ($action === 'weekly_board_save_filter') {
+            $y      = (int)($_POST['year'] ?? 0);
+            $idx    = isset($_POST['idx']) ? (int)$_POST['idx'] : -1;
+            $isAjax = !empty($_POST['ajax']);
+            $raw    = (string)($_POST['ingredientes_filtro'] ?? '');
+            $f      = __DIR__ . '/data/pizzas_semana_' . $y . '.json';
+
+            $sendJson = static function (array $payload, int $status = 200): void {
+                http_response_code($status);
+                header('Content-Type: application/json; charset=utf-8');
+                echo json_encode($payload, JSON_UNESCAPED_UNICODE);
+                exit;
+            };
+
+            if ($y < 2022 || $y > 2100 || !is_file($f)) {
+                if ($isAjax) $sendJson(['ok' => false, 'error' => 'No existe el JSON para el año ' . $y . '.'], 404);
+                $errors[] = 'No existe el JSON para el año ' . $y . '.';
+            } else {
+                $cur = json_decode((string)file_get_contents($f), true);
+                if (!is_array($cur) || !is_array($cur['pizzas_de_la_semana'] ?? null) || !isset($cur['pizzas_de_la_semana'][$idx]) || !is_array($cur['pizzas_de_la_semana'][$idx])) {
+                    if ($isAjax) $sendJson(['ok' => false, 'error' => 'No se encontró la pizza en el JSON.'], 404);
+                    $errors[] = 'No se encontró la pizza en el JSON.';
+                } else {
+                    $parts = preg_split('/[,;\r\n]+/', $raw) ?: [];
+                    $clean = [];
+                    $seen  = [];
+                    foreach ($parts as $part) {
+                        $val = trim(preg_replace('/\s+/u', ' ', $part));
+                        if ($val === '') continue;
+                        $key = mb_strtolower($val, 'UTF-8');
+                        if (isset($seen[$key])) continue;
+                        $seen[$key] = true;
+                        $clean[] = $val;
+                    }
+                    $cur['pizzas_de_la_semana'][$idx]['ingredientes_filtro'] = $clean;
+                    $written = @file_put_contents($f, json_encode($cur, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+                    if ($written === false) {
+                        if ($isAjax) $sendJson(['ok' => false, 'error' => 'No se pudo escribir el archivo JSON (permisos).'], 500);
+                        $errors[] = 'No se pudo escribir el archivo JSON (permisos).';
+                    } else {
+                        $pName = (string)($cur['pizzas_de_la_semana'][$idx]['nombre'] ?? '');
+                        if ($isAjax) {
+                            $sendJson(['ok' => true, 'filtros' => $clean, 'nombre' => $pName]);
+                        }
+                        $success[] = "Filtros de «$pName» guardados (" . count($clean) . ').';
+                    }
+                }
+            }
+
         } elseif ($action === 'weekly_board_restore') {
             $y  = (int)($_POST['year'] ?? 0);
             $bn = basename((string)($_POST['backup'] ?? ''));
