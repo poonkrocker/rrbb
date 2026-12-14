@@ -861,6 +861,22 @@ function uploadHomeVideoSecure(array $file): array {
 }
 
 // ── Procesamiento de TODAS las acciones POST (protegidas por CSRF) ──────────
+// ── Exportar el JSON actual de un año (tab Pizzas semana) ──
+if (isset($_GET['weekly_export'])) {
+    $ey = (int)$_GET['weekly_export'];
+    $ef = __DIR__ . '/data/pizzas_semana_' . $ey . '.json';
+    if ($ey < 2022 || $ey > 2100 || !is_file($ef)) {
+        http_response_code(404);
+        echo 'No hay JSON para el año ' . $ey;
+        exit;
+    }
+    header('Content-Type: application/json; charset=utf-8');
+    header('Content-Disposition: attachment; filename="pizzas_semana_' . $ey . '_' . date('Ymd') . '.json"');
+    header('Content-Length: ' . filesize($ef));
+    readfile($ef);
+    exit;
+}
+
 // ── Plantilla JSON descargable para un año (tab Pizzas semana) ──
 if (isset($_GET['weekly_template'])) {
     $ty = max(2022, (int)$_GET['weekly_template']);

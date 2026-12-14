@@ -152,7 +152,8 @@ $__fmt = fn($ymd) => date('d/m', strtotime($ymd));
     <a href="editor.php?tab=semanales&amp;year=<?php echo $__y; ?>" class="wkb-btn" style="text-decoration:none;<?php echo $__y === $__wkYear ? 'background:#222;color:#fff' : ''; ?>"><?php echo $__y; ?></a>
 <?php endfor; ?>
 <?php if ($__wkYear === 2022): ?><span style="font-size:.8rem;color:#777">Apertura: septiembre 2022</span><?php endif; ?>
-<a href="archivo" target="_blank" rel="noopener" class="wkb-btn" style="text-decoration:none;margin-left:auto">👁️ Ver galería pública</a>
+<?php if ($__wkList): ?><a href="editor.php?weekly_export=<?php echo $__wkYear; ?>" class="wkb-btn" style="text-decoration:none;margin-left:auto">⬇️ Exportar JSON <?php echo $__wkYear; ?></a><?php endif; ?>
+    <a href="archivo" target="_blank" rel="noopener" class="wkb-btn" style="text-decoration:none;<?php echo $__wkList ? '' : 'margin-left:auto'; ?>">👁️ Ver galería pública</a>
 </div>
 
 <?php if (!$__wkList): ?>
