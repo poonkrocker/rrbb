@@ -27,6 +27,12 @@ RewriteRule ^carta\.php$ /carta/ [R=301,L,QSA]
 # --- Unificar tienda.php legado hacia /tienda/ ---
 RewriteRule ^tienda\.php$ /tienda/ [R=301,L,QSA]
 
+# --- Archivo público de Pizzas de la semana (/archivo y /archivo/) ---
+RewriteRule ^archivo/?$ archivo.php [L,QSA]
+
+# --- Bloquear acceso directo a JSONs internos en /data/ ---
+RewriteRule ^data(/|$) - [F,L]
+
 # --- editor.arrabbiata.com.ar → editor.php ---
 RewriteCond %{HTTP_HOST} ^editor\.arrabbiata\.com\.ar$ [NC,OR]
 RewriteCond %{HTTP_HOST} ^www\.editor\.arrabbiata\.com\.ar$ [NC]
@@ -50,7 +56,7 @@ RewriteRule .* - [F,L]
   Header always set X-Content-Type-Options "nosniff"
   Header always set X-Frame-Options "SAMEORIGIN"
   Header always set Referrer-Policy "strict-origin-when-cross-origin"
-  <FilesMatch "^(editor|login|logout|panel|panel_concurso|tienda_checkout|tienda_gracias|tienda_webhook|shipping_quote|reviews_proxy|track)\.php$|^(bib|csv|dni|rena|tools)\.html$">
+  <FilesMatch "^(editor|login|logout|panel|panel_concurso|tienda_checkout|tienda_gracias|tienda_webhook|shipping_quote|reviews_proxy|track|archivo_vote)\.php$|^(bib|csv|dni|rena|tools)\.html$">
     Header set X-Robots-Tag "noindex, nofollow"
   </FilesMatch>
   <FilesMatch "\.(woff2|woff|webp|png|jpe?g|gif|ico|svg|mp4|webm)$">

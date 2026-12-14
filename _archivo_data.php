@@ -1,0 +1,490 @@
+<?php
+/**
+ * _archivo_data.php — Carga y unifica el catálogo histórico de «Pizzas de la semana»
+ *                     combinando los archivos JSON por año (data/pizzas_semana_YYYY.json)
+ *                     con menu_items y weekly_pizza_meta para el archivo público (/archivo).
+ *
+ * Nunca expone notas internas de curación ni realiza llamadas HTTP externas en tiempo de carga.
+ */
+
+declare(strict_types=1);
+
+require_once __DIR__ . '/_weekly_pizza_helpers.php';
+require_once __DIR__ . '/_seo_helpers.php';
+
+if (!function_exists('rrbbArchivoNormName')) {
+    function rrbbArchivoNormName(string $s): string {
+        $s = mb_strtolower($s, 'UTF-8');
+        $s = preg_replace('/\([^)]*\)/u', '', $s) ?? $s;
+        $s = strtr($s, [
+            'á' => 'a', 'à' => 'a', 'ä' => 'a', 'â' => 'a', 'ã' => 'a',
+            'é' => 'e', 'è' => 'e', 'ë' => 'e', 'ê' => 'e',
+            'í' => 'i', 'ì' => 'i', 'ï' => 'i', 'î' => 'i',
+            'ó' => 'o', 'ò' => 'o', 'ö' => 'o', 'ô' => 'o', 'õ' => 'o',
+            'ú' => 'u', 'ù' => 'u', 'ü' => 'u', 'û' => 'u',
+            'ñ' => 'n', 'ç' => 'c',
+        ]);
+        $s = preg_replace('/[^a-z0-9]+/', ' ', $s) ?? '';
+        return trim($s);
+    }
+}
+
+if (!function_exists('rrbbArchivoCanonIngredient')) {
+    function rrbbArchivoCanonIngredient(string $raw): array {
+        $clean = trim($raw, " \t\n\r\0\x0B.,;•-*\"'¡!¿?()");
+        $clean = preg_replace('/\s+/', ' ', $clean) ?? '';
+        if ($clean === '' || mb_strlen($clean, 'UTF-8') < 2) {
+            return ['slug' => '', 'label' => ''];
+        }
+
+        $low = mb_strtolower($clean, 'UTF-8');
+        $norm = strtr($low, [
+            'á' => 'a', 'à' => 'a', 'ä' => 'a', 'â' => 'a', 'ã' => 'a',
+            'é' => 'e', 'è' => 'e', 'ë' => 'e', 'ê' => 'e',
+            'í' => 'i', 'ì' => 'i', 'ï' => 'i', 'î' => 'i',
+            'ó' => 'o', 'ò' => 'o', 'ö' => 'o', 'ô' => 'o', 'õ' => 'o',
+            'ú' => 'u', 'ù' => 'u', 'ü' => 'u', 'û' => 'u',
+            'ñ' => 'n', 'ç' => 'c',
+        ]);
+        $norm = preg_replace('/\bmozzarella\b/u', 'muzzarella', $norm) ?? $norm;
+        $norm = preg_replace('/\byogurt\b/u', 'yogur', $norm) ?? $norm;
+        $slug = rrbbSlugify($norm, '');
+        if ($slug === '') {
+            return ['slug' => '', 'label' => ''];
+        }
+
+        $first = mb_strtoupper(mb_substr($clean, 0, 1, 'UTF-8'), 'UTF-8');
+        $rest  = mb_substr($clean, 1, null, 'UTF-8');
+        $label = $first . $rest;
+
+        return [
+            'slug'  => $slug,
+            'label' => $label,
+        ];
+    }
+}
+
+if (!function_exists('rrbbArchivoBuildPizzaKey')) {
+    function rrbbArchivoBuildPizzaKey(string $weekStart, string $name): string {
+        $slug = rrbbSlugify($name, 'pizza');
+        return substr($weekStart . '_' . $slug, 0, 96);
+    }
+}
+
+if (!function_exists('rrbbArchivoResolveImage')) {
+    function rrbbArchivoResolveImage(string $rawUrl, string $docRoot = ''): array {
+        $rawUrl = trim($rawUrl);
+        if ($rawUrl === '') {
+            return ['src' => '', 'srcset' => '', 'has_photo' => false];
+        }
+
+        if (preg_match('#^https?://#i', $rawUrl)) {
+            return ['src' => $rawUrl, 'srcset' => '', 'has_photo' => true];
+        }
+
+        $cleanUrl = strtok($rawUrl, '?');
+        $relPath  = '/' . ltrim((string)$cleanUrl, '/');
+        if ($relPath === '/') {
+            return ['src' => '', 'srcset' => '', 'has_photo' => false];
+        }
+
+        $dr = $docRoot !== ''
+            ? rtrim(str_replace('\\', '/', $docRoot), '/')
+            : rtrim(str_replace('\\', '/', (string)($_SERVER['DOCUMENT_ROOT'] ?? '')), '/');
+
+        $candidates = [];
+        foreach ([$dr, $dr !== '' ? dirname($dr) : '', str_replace('\\', '/', __DIR__), str_replace('\\', '/', dirname(__DIR__))] as $b) {
+            if ($b !== '' && !in_array($b, $candidates, true)) {
+                $candidates[] = $b;
+            }
+        }
+
+        $hasUploadsDir = false;
+        $foundFile     = false;
+        foreach ($candidates as $base) {
+            if (@is_dir($base . '/Uploads')) {
+                $hasUploadsDir = true;
+            }
+            if (!$foundFile && @is_file($base . $relPath)) {
+                $foundFile = true;
+            }
+        }
+
+        if (stripos($relPath, '/Uploads/') === 0 && $hasUploadsDir && !$foundFile) {
+            return ['src' => '', 'srcset' => '', 'has_photo' => false];
+        }
+
+        $srcset = '';
+        if (preg_match('/^(\/Uploads\/[a-zA-Z0-9_\-\.]+)\.webp$/i', $relPath, $m)) {
+            $relThumb = $m[1] . '-400.webp';
+            foreach ($candidates as $base) {
+                if (@is_file($base . $relThumb)) {
+                    $srcset = $relThumb . ' 400w, ' . $relPath . ' 800w';
+                    break;
+                }
+            }
+        }
+
+        return [
+            'src'       => $relPath,
+            'srcset'    => $srcset,
+            'has_photo' => true,
+        ];
+    }
+}
+
+if (!function_exists('rrbbArchivoFormatDates')) {
+    function rrbbArchivoFormatDates(string $weekStart, string $weekEnd = ''): array {
+        $tz = new DateTimeZone('America/Argentina/Cordoba');
+        $shortMonths = ['', 'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+        $longMonths  = ['', 'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+
+        try {
+            $dStart = new DateTimeImmutable($weekStart . ' 12:00:00', $tz);
+        } catch (Throwable $e) {
+            return ['week_end' => $weekStart, 'week_short' => $weekStart, 'week_label' => $weekStart];
+        }
+
+        $dEnd = null;
+        if ($weekEnd !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $weekEnd)) {
+            try {
+                $dEnd = new DateTimeImmutable($weekEnd . ' 12:00:00', $tz);
+            } catch (Throwable $e) {
+                $dEnd = null;
+            }
+        }
+        if ($dEnd === null) {
+            $dEnd = $dStart->modify('+3 days');
+        }
+
+        $sDay   = (int)$dStart->format('j');
+        $sMonth = (int)$dStart->format('n');
+        $sYear  = (int)$dStart->format('Y');
+
+        $eDay   = (int)$dEnd->format('j');
+        $eMonth = (int)$dEnd->format('n');
+        $eYear  = (int)$dEnd->format('Y');
+
+        if ($sYear === $eYear && $sMonth === $eMonth) {
+            $weekShort = $sDay . '–' . $eDay . ' ' . $shortMonths[$eMonth] . ' ' . $eYear;
+            $weekLabel = 'Jue ' . $sDay . ' al Dom ' . $eDay . ' de ' . $longMonths[$eMonth] . ' de ' . $eYear;
+        } elseif ($sYear === $eYear) {
+            $weekShort = $sDay . ' ' . $shortMonths[$sMonth] . '–' . $eDay . ' ' . $shortMonths[$eMonth] . ' ' . $eYear;
+            $weekLabel = 'Jue ' . $sDay . ' de ' . $longMonths[$sMonth] . ' al Dom ' . $eDay . ' de ' . $longMonths[$eMonth] . ' de ' . $eYear;
+        } else {
+            $weekShort = $sDay . ' ' . $shortMonths[$sMonth] . ' ' . $sYear . '–' . $eDay . ' ' . $shortMonths[$eMonth] . ' ' . $eYear;
+            $weekLabel = 'Jue ' . $sDay . ' de ' . $longMonths[$sMonth] . ' de ' . $sYear
+                . ' al Dom ' . $eDay . ' de ' . $longMonths[$eMonth] . ' de ' . $eYear;
+        }
+
+        return [
+            'week_end'   => $dEnd->format('Y-m-d'),
+            'week_short' => $weekShort,
+            'week_label' => $weekLabel,
+        ];
+    }
+}
+
+if (!function_exists('rrbbArchivoLoadCatalog')) {
+    function rrbbArchivoLoadCatalog(PDO $pdo, ?string $dataDir = null, string $docRoot = ''): array {
+        $dirCandidates = [];
+        if ($dataDir !== null && $dataDir !== '') {
+            $dirCandidates[] = rtrim($dataDir, '/\\');
+        } else {
+            $dirCandidates[] = __DIR__ . '/data';
+            $dirCandidates[] = dirname(__DIR__) . '/data';
+        }
+
+        $jsonFiles = [];
+        foreach ($dirCandidates as $candDir) {
+            if (!is_dir($candDir)) continue;
+            $found = glob($candDir . '/pizzas_semana_*.json') ?: [];
+            $matched = [];
+            foreach ($found as $path) {
+                $bn = basename($path);
+                if (preg_match('/^pizzas_semana_(\d{4})\.json$/', $bn, $ym)) {
+                    $yr = (int)$ym[1];
+                    if ($yr >= 2022) {
+                        $matched[$yr] = $path;
+                    }
+                }
+            }
+            if (!empty($matched)) {
+                $jsonFiles = $matched;
+                break;
+            }
+        }
+        krsort($jsonFiles);
+
+        // Consultar menu_items (compatible con o sin columna image_alt)
+        $dbItems = [];
+        try {
+            $st = $pdo->query("
+                SELECT id, name, description, image_url, image_alt, is_visible, has_vegan_option, is_weekly_special, weekly_special_text
+                FROM menu_items
+            ");
+            $dbItems = $st ? $st->fetchAll(PDO::FETCH_ASSOC) : [];
+        } catch (Throwable $e) {
+            try {
+                $st = $pdo->query("
+                    SELECT id, name, description, image_url, is_visible, has_vegan_option, is_weekly_special, weekly_special_text
+                    FROM menu_items
+                ");
+                $dbItems = $st ? $st->fetchAll(PDO::FETCH_ASSOC) : [];
+            } catch (Throwable $e2) {
+                $dbItems = [];
+            }
+        }
+
+        $byId   = [];
+        $byName = [];
+        foreach ($dbItems as $row) {
+            $id = (int)($row['id'] ?? 0);
+            if ($id <= 0) continue;
+            $byId[$id] = $row;
+            $nk = rrbbArchivoNormName((string)($row['name'] ?? ''));
+            if ($nk !== '') {
+                $byName[$nk][] = $row;
+            }
+        }
+
+        $weeklyMeta = rrbbGetWeeklyPizzaMeta($pdo);
+        $ingCache   = rrbbLoadIngredientCache($pdo);
+
+        $tz          = new DateTimeZone('America/Argentina/Cordoba');
+        $todayDt     = new DateTimeImmutable('today', $tz);
+        $todayYmd    = $todayDt->format('Y-m-d');
+        $maxStartYmd = $todayDt->modify('+3 days')->format('Y-m-d');
+
+        $pizzas         = [];
+        $coveredKeys    = [];
+        $coveredDbWeeks = [];
+        $ingStats       = []; // slug => ['count' => int, 'labels' => [label => count]]
+
+        $registerEntry = static function (
+            string $name,
+            string $weekStart,
+            string $weekEnd,
+            string $desc,
+            array $rawIngs,
+            string $rawImg,
+            ?array $dbRow
+        ) use (
+            $todayYmd,
+            $docRoot,
+            &$ingCache,
+            &$pizzas,
+            &$coveredKeys,
+            &$coveredDbWeeks,
+            &$ingStats
+        ): void {
+            $pizzaKey = rrbbArchivoBuildPizzaKey($weekStart, $name);
+            if (isset($coveredKeys[$pizzaKey])) {
+                return;
+            }
+
+            $dbId = $dbRow ? (int)$dbRow['id'] : null;
+            if ($dbId !== null) {
+                $coveredDbWeeks[$dbId][$weekStart] = true;
+            }
+
+            $dates = rrbbArchivoFormatDates($weekStart, $weekEnd);
+            $imgInfo = rrbbArchivoResolveImage($rawImg, $docRoot);
+
+            $cleanDesc = trim($desc);
+            if ($cleanDesc === '' && $dbRow) {
+                $cleanDesc = trim((string)($dbRow['description'] ?? ''));
+            }
+
+            // Resolver ingredientes (JSON -> caché DeepSeek -> fallback local; sin llamadas de red)
+            $ingInput = $rawIngs;
+            if (empty($ingInput) && $cleanDesc !== '') {
+                $hash = sha1(mb_strtolower($cleanDesc, 'UTF-8'));
+                if (!empty($ingCache[$hash]) && is_array($ingCache[$hash])) {
+                    $ingInput = $ingCache[$hash];
+                } else {
+                    $ingInput = rrbbExtractIngredientsFallback($cleanDesc);
+                }
+            }
+
+            $ingList = [];
+            $seenSlug = [];
+            foreach ($ingInput as $rawIng) {
+                if (!is_string($rawIng) && !is_numeric($rawIng)) continue;
+                $canon = rrbbArchivoCanonIngredient((string)$rawIng);
+                $slug  = $canon['slug'];
+                $label = $canon['label'];
+                if ($slug === '' || isset($seenSlug[$slug])) continue;
+                $seenSlug[$slug] = true;
+                $ingList[] = ['slug' => $slug, 'label' => $label];
+
+                if (!isset($ingStats[$slug])) {
+                    $ingStats[$slug] = ['count' => 0, 'labels' => []];
+                }
+                $ingStats[$slug]['count']++;
+                $ingStats[$slug]['labels'][$label] = ($ingStats[$slug]['labels'][$label] ?? 0) + 1;
+            }
+
+            $isCurrent = ($todayYmd >= $weekStart && $todayYmd <= $dates['week_end']);
+            if (!$isCurrent && $dbRow) {
+                $wtxt = mb_strtolower(trim((string)($dbRow['weekly_special_text'] ?? '')), 'UTF-8');
+                if (!empty($dbRow['is_visible']) && !empty($dbRow['is_weekly_special']) && strpos($wtxt, 'semana') !== false) {
+                    $isCurrent = true;
+                }
+            }
+
+            $imgAlt = ($dbRow && trim((string)($dbRow['image_alt'] ?? '')) !== '')
+                ? trim((string)$dbRow['image_alt'])
+                : rrbbBuildItemAlt(['name' => $name, 'description' => $cleanDesc, 'image_alt' => ''], 'Pizzas de la semana');
+
+            $coveredKeys[$pizzaKey] = true;
+            $pizzas[] = [
+                'key'         => $pizzaKey,
+                'db_id'       => $dbId,
+                'name'        => $name,
+                'year'        => (int)substr($weekStart, 0, 4),
+                'week_start'  => $weekStart,
+                'week_end'    => $dates['week_end'],
+                'week_short'  => $dates['week_short'],
+                'week_label'  => $dates['week_label'],
+                'description' => $cleanDesc,
+                'ingredients' => $ingList,
+                'img'         => $imgInfo['src'],
+                'img_srcset'  => $imgInfo['srcset'],
+                'img_alt'     => $imgAlt,
+                'has_photo'   => $imgInfo['has_photo'],
+                'has_vegan'   => $dbRow ? !empty($dbRow['has_vegan_option']) : false,
+                'is_current'  => $isCurrent,
+            ];
+        };
+
+        // 1. Procesar JSONs por año
+        foreach ($jsonFiles as $fileYear => $filePath) {
+            $decoded = json_decode((string)@file_get_contents($filePath), true);
+            $list    = is_array($decoded['pizzas_de_la_semana'] ?? null) ? $decoded['pizzas_de_la_semana'] : [];
+            foreach ($list as $entry) {
+                if (!is_array($entry)) continue;
+                $name      = trim((string)($entry['nombre'] ?? ''));
+                $weekStart = trim((string)($entry['semana_inicio'] ?? ''));
+                if ($name === '' || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $weekStart)) continue;
+                $entryYear = (int)substr($weekStart, 0, 4);
+                if ($entryYear < 2022 || $weekStart > $maxStartYmd) continue;
+
+                $dbRow = null;
+                $jsonDbId = (int)($entry['db_id'] ?? 0);
+                if ($jsonDbId > 0 && isset($byId[$jsonDbId])) {
+                    $dbRow = $byId[$jsonDbId];
+                } else {
+                    $matches = $byName[rrbbArchivoNormName($name)] ?? [];
+                    if (!empty($matches)) {
+                        $dbRow = $matches[0];
+                    }
+                }
+
+                $dbImg   = $dbRow ? trim((string)($dbRow['image_url'] ?? '')) : '';
+                $jsonImg = trim((string)($entry['image_url'] ?? ''));
+                $rawImg  = $dbImg !== '' ? $dbImg : $jsonImg;
+
+                $rawIngs = is_array($entry['ingredientes'] ?? null) ? $entry['ingredientes'] : [];
+                $desc    = trim((string)($entry['descripcion'] ?? ''));
+                $weekEnd = trim((string)($entry['semana_fin'] ?? ''));
+
+                $registerEntry($name, $weekStart, $weekEnd, $desc, $rawIngs, $rawImg, $dbRow);
+            }
+        }
+
+        // 2. Completar con pizzas registradas en weekly_pizza_meta que no figuren en los JSONs
+        foreach ($weeklyMeta as $idStr => $meta) {
+            $id = (int)$idStr;
+            if ($id <= 0 || !isset($byId[$id]) || !is_array($meta)) continue;
+            $thu = trim((string)($meta['week_start'] ?? ''));
+            if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $thu)) continue;
+            if ((int)substr($thu, 0, 4) < 2022 || $thu > $maxStartYmd) continue;
+            if (!empty($coveredDbWeeks[$id][$thu])) continue;
+
+            $dbRow = $byId[$id];
+            $name  = trim((string)($dbRow['name'] ?? ''));
+            if ($name === '') continue;
+
+            $registerEntry(
+                $name,
+                $thu,
+                '',
+                (string)($dbRow['description'] ?? ''),
+                [],
+                (string)($dbRow['image_url'] ?? ''),
+                $dbRow
+            );
+        }
+
+        // Ordenar cronológicamente más reciente primero; luego alfabético
+        usort($pizzas, static function (array $a, array $b): int {
+            $cmp = strcmp($b['week_start'], $a['week_start']);
+            if ($cmp !== 0) return $cmp;
+            return strcasecmp($a['name'], $b['name']);
+        });
+
+        // Elegir mejor etiqueta legible por ingrediente (prioriza grafía con tildes y mayor frecuencia)
+        $bestLabelBySlug = [];
+        $ingredients     = [];
+        foreach ($ingStats as $slug => $st) {
+            $labels = $st['labels'];
+            uksort($labels, static function (string $la, string $lb) use ($labels): int {
+                $accA = preg_match('/[áéíóúüñÁÉÍÓÚÜÑ]/u', $la) ? 1 : 0;
+                $accB = preg_match('/[áéíóúüñÁÉÍÓÚÜÑ]/u', $lb) ? 1 : 0;
+                if ($accA !== $accB) return $accB <=> $accA;
+                $cntCmp = ($labels[$lb] ?? 0) <=> ($labels[$la] ?? 0);
+                if ($cntCmp !== 0) return $cntCmp;
+                return strcasecmp($la, $lb);
+            });
+            $bestLabel = (string)array_key_first($labels);
+            $bestLabelBySlug[$slug] = $bestLabel;
+            $ingredients[] = [
+                'slug'  => $slug,
+                'label' => $bestLabel,
+                'count' => (int)$st['count'],
+            ];
+        }
+
+        // Unificar las etiquetas de cada pizza al label canónico elegido
+        foreach ($pizzas as &$pz) {
+            foreach ($pz['ingredients'] as &$ing) {
+                if (isset($bestLabelBySlug[$ing['slug']])) {
+                    $ing['label'] = $bestLabelBySlug[$ing['slug']];
+                }
+            }
+            unset($ing);
+        }
+        unset($pz);
+
+        usort($ingredients, static function (array $a, array $b): int {
+            $cmp = $b['count'] <=> $a['count'];
+            if ($cmp !== 0) return $cmp;
+            return strcasecmp($a['label'], $b['label']);
+        });
+
+        $yearsMap  = [];
+        $withPhoto = 0;
+        foreach ($pizzas as $pz) {
+            $yearsMap[(int)$pz['year']] = true;
+            if (!empty($pz['has_photo'])) {
+                $withPhoto++;
+            }
+        }
+        $years = array_keys($yearsMap);
+        rsort($years, SORT_NUMERIC);
+
+        return [
+            'pizzas'      => $pizzas,
+            'ingredients' => $ingredients,
+            'years'       => $years,
+            'stats'       => [
+                'total_pizzas'      => count($pizzas),
+                'total_with_photo'  => $withPhoto,
+                'total_ingredients' => count($ingredients),
+                'year_min'          => !empty($years) ? min($years) : null,
+                'year_max'          => !empty($years) ? max($years) : null,
+            ],
+        ];
+    }
+}

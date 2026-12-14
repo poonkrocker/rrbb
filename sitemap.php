@@ -61,6 +61,15 @@ if ($hasStore) {
     ];
 }
 
+if (is_file(__DIR__ . '/archivo.php')) {
+    $urls[] = [
+        'loc'        => 'https://arrabbiata.com.ar/archivo',
+        'lastmod'    => $lastmod,
+        'changefreq' => 'weekly',
+        'priority'   => '0.8',
+    ];
+}
+
 echo '<?xml version="1.0" encoding="UTF-8"?>' . "\n";
 ?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">

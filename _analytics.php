@@ -50,7 +50,9 @@ $__a_source = $analytics_source ?? 'carta';
 $__t_url    = $track_endpoint ?? 'carta/track.php';
 $__skip_vw  = !empty($analytics_skip_auto_view);
 $__defer_3p = !empty($analytics_defer_third_party);
-$__is_staging_dir = (strpos((string)($_SERVER['REQUEST_URI'] ?? ''), '/github') === 0);
+$__req_uri_staging = (string)($_SERVER['REQUEST_URI'] ?? '');
+$__host_staging    = (string)($_SERVER['HTTP_HOST'] ?? '');
+$__is_staging_dir  = (strpos($__req_uri_staging, '/github') === 0 || strpos($__req_uri_staging, '/rdi') === 0 || stripos($__host_staging, 'rdi.') === 0);
 ?>
 <?php if ($__is_staging_dir): ?>
     <meta name="robots" content="noindex, nofollow">
