@@ -463,6 +463,22 @@ textarea:focus-visible {
   overflow: hidden;
 }
 
+.store-nodelivery-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #EFF6FF;
+  border: 1px solid #BFDBFE;
+  color: #1D4ED8;
+  font-size: .73rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
 .store-stock-note {
   font-size: .74rem;
   font-weight: 700;
@@ -774,6 +790,7 @@ textarea:focus-visible {
 .store-cart-item:first-child { padding-top: 0; }
 .store-cart-item:last-child  { border-bottom: none; padding-bottom: 0; }
 .store-cart-item .sci-name   { flex: 1; font-weight: 600; color: var(--marron); line-height: 1.3; }
+.store-cart-item .sci-subtag { display: block; font-size: .72rem; font-weight: 700; color: #1D4ED8; margin-top: 2px; }
 .store-cart-item.store-shipping-row .sci-name { color: var(--azul-elec); }
 
 .store-cart-modal .qty-controls {
@@ -892,6 +909,27 @@ textarea:focus-visible {
   border: 1px solid #FDE68A;
   font-size: .8rem;
   color: #92400E;
+  line-height: 1.4;
+}
+
+.store-nodelivery-banner {
+  background: #EFF6FF;
+  border: 1px solid #BFDBFE;
+  color: #1E3A8A;
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: .84rem;
+  line-height: 1.45;
+}
+
+.store-mixed-delivery-hint {
+  margin-bottom: 9px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: #EFF6FF;
+  border: 1px solid #BFDBFE;
+  color: #1E3A8A;
+  font-size: .79rem;
   line-height: 1.4;
 }
 

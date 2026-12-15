@@ -48,8 +48,9 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
             </div>
 
             <!-- 2. Modo de entrega -->
-            <div class="cart-section-card">
+            <div class="cart-section-card" id="storeDeliverySection">
                 <div class="cart-section-label"><span>¿Cómo lo recibís?</span></div>
+                <div id="storeMixedDeliveryHint" class="store-mixed-delivery-hint" style="display:none;">ℹ️ Elegí la entrega solo para los productos físicos; los ítems marcados «Sin retiro ni envío» quedan registrados sin entrega.</div>
                 <div class="delivery-toggle">
                     <button type="button" class="delivery-btn active" id="storeBtnRetiro" onclick="setStoreDelivery('retiro')">🏪 Retiro en local</button>
                     <button type="button" class="delivery-btn" id="storeBtnEnvio" onclick="setStoreDelivery('envio')">🛵 Envío a domicilio</button>
@@ -75,6 +76,13 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
                     <?php else: ?>
                         🛵 El costo del envío no está incluido en este total y se coordina por WhatsApp luego de la compra.
                     <?php endif; ?>
+                </div>
+            </div>
+
+            <div class="cart-section-card" id="storeNoDeliverySection" style="display:none;">
+                <div class="cart-section-label"><span>Entrega</span></div>
+                <div class="store-nodelivery-banner">
+                    🎟️ <strong>No requiere retiro ni envío.</strong> Tu compra queda registrada a tu nombre con los datos que completes abajo.
                 </div>
             </div>
 
@@ -245,12 +253,13 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
         }
     }
 
-    function addStoreItem(id, name, price, image, variantId = '') {
+    function addStoreItem(id, name, price, image, variantId = '', noDelivery = false) {
         const cart = getStoreCart();
         const key  = String(id) + '::' + String(variantId || '');
         const existing = cart.find(i => storeCartLineKey(i) === key);
         if (existing) {
             existing.quantity = (Number(existing.quantity) || 1) + 1;
+            existing.noDelivery = Boolean(noDelivery);
         } else {
             cart.push({
                 id: String(id),
@@ -258,6 +267,7 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
                 name: name,
                 price: Number(price) || 0,
                 image: image || '',
+                noDelivery: Boolean(noDelivery),
                 quantity: 1
             });
         }
@@ -287,7 +297,8 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
             variantId = activeVar.dataset.variantId ? ('v' + activeVar.dataset.variantId) : '';
             if (vName) itemName = `${itemName} — ${vName}`;
         }
-        addStoreItem(card.dataset.itemId, itemName, itemPrice, card.dataset.itemImage || '', variantId);
+        const noDelivery = (card.dataset.noDelivery === 'true');
+        addStoreItem(card.dataset.itemId, itemName, itemPrice, card.dataset.itemImage || '', variantId, noDelivery);
         const toast = card.querySelector('.added-toast');
         if (toast) {
             toast.classList.add('show');
@@ -330,6 +341,53 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
         if (cart.length === 0) closeStoreCart();
     }
 
+    function isStoreCartItemNoDelivery(item) {
+        if (!item) return false;
+        const cards = document.querySelectorAll('.store-card[data-item-id]');
+        for (let i = 0; i < cards.length; i++) {
+            if (String(cards[i].dataset.itemId) === String(item.id)) {
+                return cards[i].dataset.noDelivery === 'true';
+            }
+        }
+        return Boolean(item.noDelivery);
+    }
+
+    function getStoreCartDeliveryState(cart) {
+        let hasPhysical   = false;
+        let hasNoDelivery = false;
+        (cart || []).forEach(it => {
+            if (isStoreCartItemNoDelivery(it)) {
+                hasNoDelivery = true;
+            } else {
+                hasPhysical = true;
+            }
+        });
+        return {
+            hasPhysical: hasPhysical,
+            hasNoDelivery: hasNoDelivery,
+            needsDelivery: hasPhysical,
+            isMixed: hasPhysical && hasNoDelivery,
+            isOnlyNoDelivery: (cart || []).length > 0 && !hasPhysical
+        };
+    }
+
+    function syncStoreDeliveryUI(cart) {
+        const state     = getStoreCartDeliveryState(cart);
+        const delivSec  = document.getElementById('storeDeliverySection');
+        const noDelSec  = document.getElementById('storeNoDeliverySection');
+        const mixedHint = document.getElementById('storeMixedDeliveryHint');
+        if (state.isOnlyNoDelivery) {
+            if (delivSec)  delivSec.style.display  = 'none';
+            if (noDelSec)  noDelSec.style.display  = 'block';
+            if (mixedHint) mixedHint.style.display = 'none';
+        } else {
+            if (delivSec)  delivSec.style.display  = 'block';
+            if (noDelSec)  noDelSec.style.display  = 'none';
+            if (mixedHint) mixedHint.style.display = state.isMixed ? 'block' : 'none';
+        }
+        return state;
+    }
+
     function syncStoreCardBadges(cart) {
         const qtyById = {};
         cart.forEach(it => {
@@ -365,6 +423,7 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
         if (!count || !totalEl || !itemsEl || !container) return;
 
         syncStoreCardBadges(cart);
+        const deliveryState = syncStoreDeliveryUI(cart);
 
         let total = 0, itemCount = 0;
         itemsEl.innerHTML = '';
@@ -377,6 +436,7 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
             const qty       = Math.max(1, Number(item.quantity) || 1);
             const lineTotal = (Number(item.price) || 0) * qty;
             const lineKey   = storeCartLineKey(item);
+            const isNoDeliv = isStoreCartItemNoDelivery(item);
             total += lineTotal;
             itemCount += qty;
 
@@ -402,6 +462,12 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
             const sciName = document.createElement('span');
             sciName.className = 'sci-name';
             sciName.textContent = item.name;
+            if (isNoDeliv) {
+                const subTag = document.createElement('span');
+                subTag.className = 'sci-subtag';
+                subTag.textContent = '🎟️ Sin retiro ni envío';
+                sciName.appendChild(subTag);
+            }
 
             const priceSpan = document.createElement('span');
             priceSpan.style.fontWeight = '700';
@@ -412,7 +478,7 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
             itemsEl.appendChild(row);
         });
 
-        if (cart.length > 0 && storeDeliveryType === 'envio') {
+        if (cart.length > 0 && deliveryState.needsDelivery && storeDeliveryType === 'envio') {
             const effShip = STORE_DYNAMIC_SHIPPING
                 ? (storeShippingQuote && storeShippingQuote.ok ? Number(storeShippingQuote.cost || 0) : 0)
                 : STORE_SHIPPING_COST;
@@ -434,7 +500,11 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
         count.textContent = itemCount;
         if (barTotal) barTotal.textContent = fmtTot;
         totalEl.textContent = fmtTot;
-        if (countLabel) countLabel.textContent = itemCount === 1 ? '1 producto' : `${itemCount} productos`;
+        if (countLabel) {
+            countLabel.textContent = deliveryState.isOnlyNoDelivery
+                ? (itemCount === 1 ? '1 ítem' : `${itemCount} ítems`)
+                : (itemCount === 1 ? '1 producto' : `${itemCount} productos`);
+        }
         if (continueBtn && !continueBtn.disabled) {
             continueBtn.textContent = `Continuar al pago · $${fmtTot} →`;
         }
@@ -485,8 +555,9 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
         if (typeof window.rrbbTrack === 'function') {
             const cart = getStoreCart();
             if (cart.length > 0) {
+                const { needsDelivery } = getStoreCartDeliveryState(cart);
                 const sub   = cart.reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.quantity) || 1), 0);
-                const ship  = (storeDeliveryType === 'envio')
+                const ship  = (needsDelivery && storeDeliveryType === 'envio')
                     ? (STORE_DYNAMIC_SHIPPING ? (storeShippingQuote && storeShippingQuote.ok ? Number(storeShippingQuote.cost || 0) : 0) : STORE_SHIPPING_COST)
                     : 0;
                 const count = cart.reduce((s, i) => s + (Number(i.quantity) || 1), 0);
@@ -605,6 +676,9 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
             return;
         }
 
+        const { needsDelivery } = getStoreCartDeliveryState(cart);
+        const effectiveDeliveryType = needsDelivery ? storeDeliveryType : 'sin_entrega';
+
         const nameEl  = document.getElementById('storeName');
         const emailEl = document.getElementById('storeEmail');
         const phoneEl = document.getElementById('storePhone');
@@ -614,10 +688,10 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
         const name    = nameEl ? nameEl.value.trim() : '';
         const email   = emailEl ? emailEl.value.trim() : '';
         const phone   = phoneEl ? phoneEl.value.trim() : '';
-        const address = addrEl ? addrEl.value.trim() : '';
-        const floor   = floorEl ? floorEl.value.trim() : '';
+        const address = (effectiveDeliveryType === 'envio' && addrEl) ? addrEl.value.trim() : '';
+        const floor   = (effectiveDeliveryType === 'envio' && floorEl) ? floorEl.value.trim() : '';
 
-        if (storeDeliveryType === 'envio' && !address) {
+        if (effectiveDeliveryType === 'envio' && !address) {
             rrbbTrackStoreEvent('checkout_error', 'missing_address');
             showStoreError('Ingresá la dirección completa de entrega.', addrEl);
             return;
@@ -638,7 +712,7 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
             return;
         }
 
-        if (storeDeliveryType === 'envio' && STORE_DYNAMIC_SHIPPING) {
+        if (effectiveDeliveryType === 'envio' && STORE_DYNAMIC_SHIPPING) {
             if (!storeShippingQuote || !storeShippingQuote.ok || storeShippingQuote.address !== address) {
                 const q = await quoteStoreShipping();
                 if (!q || !q.ok) {
@@ -653,8 +727,10 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
             localStorage.setItem('rrbb_customer_name', name);
             localStorage.setItem('rrbb_customer_email', email);
             localStorage.setItem('rrbb_customer_phone', phone);
-            if (address) localStorage.setItem('rrbb_customer_address', address);
-            localStorage.setItem('rrbb_customer_floor', floor);
+            if (effectiveDeliveryType === 'envio') {
+                if (address) localStorage.setItem('rrbb_customer_address', address);
+                localStorage.setItem('rrbb_customer_floor', floor);
+            }
         } catch (e) {}
 
         const payload = {
@@ -666,7 +742,11 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
                 quantity: i.quantity
             })),
             customer: { name, email, phone },
-            delivery: { type: storeDeliveryType, address, floor }
+            delivery: {
+                type: effectiveDeliveryType,
+                address: effectiveDeliveryType === 'envio' ? address : '',
+                floor: effectiveDeliveryType === 'envio' ? floor : ''
+            }
         };
 
         const btn = document.getElementById('storeContinueBtn');
@@ -696,10 +776,15 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
                 if (refEl)  refEl.textContent  = '#' + (data.reference || '');
                 if (totEl)  totEl.textContent  = fmtStoreArs(data.total || 0);
                 if (metaEl) {
-                    const addrDisplay = floor ? (address + ' — ' + floor) : address;
-                    metaEl.textContent = storeDeliveryType === 'envio'
-                        ? ('🛵 Envío a ' + addrDisplay)
-                        : '🏪 Retiro en local (27 de abril 798)';
+                    const resolvedType = data.delivery_type || effectiveDeliveryType;
+                    const addrDisplay  = floor ? (address + ' — ' + floor) : address;
+                    if (resolvedType === 'sin_entrega') {
+                        metaEl.textContent = '🎟️ Sin retiro ni envío · Confirmación a tu nombre';
+                    } else if (resolvedType === 'envio') {
+                        metaEl.textContent = '🛵 Envío a ' + addrDisplay;
+                    } else {
+                        metaEl.textContent = '🏪 Retiro en local (27 de abril 798)';
+                    }
                 }
                 if (linkEl) linkEl.href = data.checkout_url;
 

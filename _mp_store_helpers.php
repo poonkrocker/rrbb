@@ -87,6 +87,25 @@ if (!function_exists('ensureStoreOrdersSchema')) {
     }
 }
 
+if (!function_exists('ensureMenuItemNoDeliveryColumn')) {
+    function ensureMenuItemNoDeliveryColumn(PDO $pdo): bool {
+        static $cache = null;
+        if ($cache !== null) return $cache;
+        try {
+            $col = $pdo->query("SHOW COLUMNS FROM menu_items LIKE 'no_delivery'")->fetch(PDO::FETCH_ASSOC);
+            if (!$col) {
+                $pdo->exec("ALTER TABLE menu_items ADD COLUMN no_delivery TINYINT(1) NOT NULL DEFAULT 0");
+            }
+            $cache = true;
+            return true;
+        } catch (Throwable $e) {
+            error_log('menu_items.no_delivery migration: ' . $e->getMessage());
+            $cache = false;
+            return false;
+        }
+    }
+}
+
 if (!function_exists('ensureOrderEventsTableForStore')) {
     function ensureOrderEventsTableForStore(PDO $pdo): void {
         $pdo->exec("

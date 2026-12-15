@@ -40,14 +40,16 @@ $has_featured_ribbon  = (!$soldout && !empty($item['is_weekly_special']));
 $featured_ribbon_text = $has_featured_ribbon
     ? (trim((string)($item['weekly_special_text'] ?? '')) ?: '¡Destacado!')
     : '';
+$no_delivery          = !empty($item['no_delivery']);
 ?>
 <article id="<?php echo htmlspecialchars($prodAnchor, ENT_QUOTES, 'UTF-8'); ?>"
-         class="pizza-item store-card <?php echo $soldout ? 'store-soldout' : ''; ?> <?php echo $has_variants ? 'has-variants' : ''; ?> <?php echo $has_featured_ribbon ? 'is-pizza-semana' : ''; ?>"
+         class="pizza-item store-card <?php echo $soldout ? 'store-soldout' : ''; ?> <?php echo $has_variants ? 'has-variants' : ''; ?> <?php echo $has_featured_ribbon ? 'is-pizza-semana' : ''; ?> <?php echo $no_delivery ? 'store-no-delivery' : ''; ?>"
          data-item-id="<?php echo (int)$item['id']; ?>"
          data-item-name="<?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?>"
          data-item-price="<?php echo (float)$item['price']; ?>"
          data-item-image="<?php echo htmlspecialchars($imgUrl, ENT_QUOTES, 'UTF-8'); ?>"
-         data-has-variants="<?php echo $has_variants ? 'true' : 'false'; ?>">
+         data-has-variants="<?php echo $has_variants ? 'true' : 'false'; ?>"
+         data-no-delivery="<?php echo $no_delivery ? 'true' : 'false'; ?>">
 
     <div class="added-toast" aria-live="polite">✓ Agregado</div>
 
@@ -82,6 +84,9 @@ $featured_ribbon_text = $has_featured_ribbon
             <<?php echo $__store_htag; ?>><?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?></<?php echo $__store_htag; ?>>
             <?php if (trim((string)($item['description'] ?? '')) !== ''): ?>
                 <p class="item-desc"><?php echo nl2br(htmlspecialchars((string)$item['description'], ENT_QUOTES, 'UTF-8')); ?></p>
+            <?php endif; ?>
+            <?php if ($no_delivery): ?>
+                <span class="store-nodelivery-note">🎟️ No requiere retiro ni envío</span>
             <?php endif; ?>
             <?php if ($stock_left !== null && $stock_left <= 5): ?>
                 <span class="store-stock-note">Quedan <?php echo $stock_left; ?> en stock</span>
