@@ -9,6 +9,7 @@
         box-shadow: 0 2px 10px rgba(43, 26, 10, .06); padding: 12px; display: flex; flex-direction: column;
         gap: 10px; cursor: pointer; text-align: left;
     }
+    #tienda .store-card.is-pizza-semana { border-color: #E2A39C; background: #FFFDFB; }
     #tienda .store-card.in-cart { border-color: var(--rojo, #CC1414); }
     #tienda .store-card.store-soldout { opacity: .58; pointer-events: none; }
     #tienda .card-main-row { display: flex; gap: 12px; align-items: flex-start; }
@@ -30,6 +31,15 @@
         font-size: .66rem; font-weight: 700; padding: 3px 7px; border-radius: 6px;
     }
     #tienda .store-soldout-label { background: #475569; }
+    #tienda .pizza-semana-ribbon {
+        display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%;
+        padding: 5px 10px; margin-bottom: 3px; border-radius: 8px;
+        background: linear-gradient(90deg, var(--rojo-d, #A50E0E) 0%, var(--rojo, #CC1414) 50%, #D92B20 100%);
+        color: #fff; font-family: var(--font-body); font-size: .76rem; font-weight: 800;
+        letter-spacing: .04em; text-transform: uppercase; line-height: 1.2; text-align: center;
+        box-shadow: 0 2px 8px rgba(204, 20, 20, .22);
+    }
+    #tienda .pizza-semana-ribbon .psr-star { color: var(--amarillo, #FDB740); font-size: .82rem; line-height: 1; }
     #tienda .card-qty-pill {
         position: absolute; bottom: 6px; right: 6px; z-index: 2; display: none; min-width: 24px; height: 22px;
         padding: 0 6px; border-radius: 999px; background: var(--rojo, #CC1414); color: #fff; font-size: .72rem; font-weight: 700;
