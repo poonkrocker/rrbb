@@ -197,6 +197,10 @@ try {
         ]);
         if ($oldOutput !== '' && $oldOutput !== $outRel) {
             rrbbMarketingSafeDeleteManagedFile($oldOutput);
+            $oldJson = preg_replace('#/[^/]+-([0-9]{8}-[0-9]{6}-[a-f0-9]{6})\.(png|jpg)$#i', '/creative-$1.json', $oldOutput);
+            if (is_string($oldJson) && $oldJson !== $oldOutput) {
+                rrbbMarketingSafeDeleteManagedFile($oldJson);
+            }
         }
         $savedId = $creativeId;
     } else {

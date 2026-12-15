@@ -42,6 +42,10 @@ RewriteRule ^(.*)$ https://arrabbiata.com.ar/editor.php [R=301,L]
 RewriteCond %{REQUEST_URI} ^/Uploads/.*\.(php\d?|phtml|phar|shtml|cgi|pl|svg)$ [NC]
 RewriteRule .* - [F,L]
 
+# --- Bloquear acceso directo a metadatos internos de marketing ---
+RewriteCond %{REQUEST_URI} ^/Uploads/marketing/.*\.json$ [NC]
+RewriteRule .* - [F,L]
+
 # --- Archivos sensibles, backups y diagnósticos ---
 <FilesMatch "(\.(log|sql|bak|env|md|zip|tar|gz|lk)$|^error_log\.txt$|^info\.php$|^genhash\.php$|^diag.*\.php$|\-old\.(php|css|html)$|\.BKP)">
   Require all denied

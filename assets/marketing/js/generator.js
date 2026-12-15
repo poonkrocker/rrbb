@@ -414,31 +414,51 @@
       });
   }
 
-  function buildDownloadFilename(ext) {
+  function buildDownloadFilename(ext, fmtOverride) {
+    var fmt = fmtOverride || state.format;
     var slug = String((currentPizza && currentPizza.entry_key) || 'pizza')
       .toLowerCase()
       .replace(/[^a-z0-9\-_]+/g, '-');
-    return 'arrabbiata-' + slug + '-' + state.format + '-' + state.template_id + '.' + ext;
+    return 'arrabbiata-' + slug + '-' + fmt + '-' + state.template_id + '.' + ext;
   }
 
-  function downloadExport(mime) {
+  function downloadExport(mime, fmtOverride) {
     var ext = mime === 'image/jpeg' ? 'jpg' : 'png';
-    showStatus('Generando archivo ' + ext.toUpperCase() + ' en resolución completa…', 'info');
-    return window.RRBBRenderer.exportBlob(state, assets, mime, state.jpg_quality)
+    var targetFmt = fmtOverride || state.format;
+    var renderState = fmtOverride ? Object.assign({}, state, { format: fmtOverride }) : state;
+    showStatus('Generando ' + targetFmt.toUpperCase() + ' (' + ext.toUpperCase() + ') en resolución completa…', 'info');
+    return window.RRBBRenderer.exportBlob(renderState, assets, mime, state.jpg_quality)
       .then(function (blob) {
         var url = URL.createObjectURL(blob);
         var a = document.createElement('a');
         a.href = url;
-        a.download = buildDownloadFilename(ext);
+        a.download = buildDownloadFilename(ext, targetFmt);
         document.body.appendChild(a);
         a.click();
         a.remove();
         setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
-        showStatus('Descarga lista (' + ext.toUpperCase() + ' · ' + Math.round(blob.size / 1024) + ' KB).', 'ok');
+        showStatus('Descarga lista (' + targetFmt.toUpperCase() + ' · ' + ext.toUpperCase() + ' · ' + Math.round(blob.size / 1024) + ' KB).', 'ok');
       })
       .catch(function (err) {
         showStatus(err.message || 'Error al exportar.', 'err');
       });
+  }
+
+  function downloadAllFormats() {
+    var btn = $('mkt-btn-dl-pack');
+    if (btn) btn.disabled = true;
+    var fmts = ['story', 'feed', 'square'];
+    var chain = Promise.resolve();
+    fmts.forEach(function (fmt) {
+      chain = chain.then(function () {
+        return downloadExport('image/png', fmt);
+      }).then(function () {
+        return new Promise(function (r) { setTimeout(r, 250); });
+      });
+    });
+    chain
+      .then(function () { showStatus('Se descargaron los 3 formatos (Story, Feed 4:5 y Cuadrado) ✓', 'ok'); })
+      .finally(function () { if (btn) btn.disabled = false; });
   }
 
   function saveCreative(overwriteExisting) {
@@ -446,7 +466,9 @@
       showStatus('Esta edición no tiene clave histórica válida.', 'err');
       return;
     }
-    var mime = 'image/png';
+    var saveMimeEl = $('mkt-save-mime');
+    var mime = (saveMimeEl && saveMimeEl.value === 'image/jpeg') ? 'image/jpeg' : 'image/png';
+    var ext  = mime === 'image/jpeg' ? 'jpg' : 'png';
     var saveBtn = $('mkt-btn-save');
     var ovBtn = $('mkt-btn-overwrite');
     if (saveBtn) saveBtn.disabled = true;
@@ -472,7 +494,7 @@
           effects: state.effects,
           photo_url: state.photo_source === 'upload' ? '' : state.photo_url
         }));
-        fd.append('output_file', blob, 'creative.png');
+        fd.append('output_file', blob, 'creative.' + ext);
 
         if (overwriteExisting && currentSavedId > 0) {
           fd.append('creative_id', String(currentSavedId));
@@ -628,6 +650,32 @@
       loadPhoto(objUrl);
     });
 
+    // Logo personalizado opcional
+    var logoUploadEl = $('mkt-logo-upload');
+    var logoResetEl  = $('mkt-reset-logo');
+    if (logoUploadEl) {
+      logoUploadEl.addEventListener('change', function () {
+        var f = this.files && this.files[0];
+        if (!f) return;
+        if (f.size > 5 * 1024 * 1024) {
+          showStatus('El logo supera el máximo permitido (5 MB).', 'err');
+          return;
+        }
+        var objUrl = URL.createObjectURL(f);
+        state.logo_url = objUrl;
+        if (logoResetEl) logoResetEl.style.display = 'inline-flex';
+        loadLogo(objUrl);
+      });
+    }
+    if (logoResetEl) {
+      logoResetEl.addEventListener('click', function () {
+        if (logoUploadEl) logoUploadEl.value = '';
+        state.logo_url = MANIFEST.defaultLogo || '/Uploads/logolindo.png';
+        logoResetEl.style.display = 'none';
+        loadLogo(state.logo_url);
+      });
+    }
+
     // Textos
     function bindText(id, setter) {
       $(id).addEventListener('input', function () {
@@ -713,6 +761,8 @@
     // Acciones
     $('mkt-btn-dl-png').addEventListener('click', function () { downloadExport('image/png'); });
     $('mkt-btn-dl-jpg').addEventListener('click', function () { downloadExport('image/jpeg'); });
+    var packBtn = $('mkt-btn-dl-pack');
+    if (packBtn) packBtn.addEventListener('click', downloadAllFormats);
     $('mkt-btn-save').addEventListener('click', function () { saveCreative(false); });
     $('mkt-btn-overwrite').addEventListener('click', function () {
       if (window.confirm('¿Sobrescribir la versión guardada seleccionada?')) {

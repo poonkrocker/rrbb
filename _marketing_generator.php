@@ -81,6 +81,11 @@ $__mktCsrf     = (string)($_SESSION['csrf_token'] ?? '');
               <input type="file" id="mkt-photo-upload" accept="image/jpeg,image/png,image/webp,image/gif">
             </div>
             <div class="mkt-field">
+              <label for="mkt-logo-upload">Cambiar logo (opcional)</label>
+              <input type="file" id="mkt-logo-upload" accept="image/png,image/webp,image/jpeg,image/gif">
+              <button type="button" id="mkt-reset-logo" class="mkt-btn mkt-btn-sm" style="margin-top:4px;display:none">↺ Volver al logo oficial</button>
+            </div>
+            <div class="mkt-field">
               <label for="mkt-zoom">Zoom <span id="mkt-zoom-val">100%</span></label>
               <input type="range" id="mkt-zoom" min="1" max="3.2" step="0.02" value="1">
             </div>
@@ -195,6 +200,7 @@ $__mktCsrf     = (string)($_SESSION['csrf_token'] ?? '');
           <h4>Descargar pieza</h4>
           <button type="button" id="mkt-btn-dl-png" class="mkt-btn mkt-btn-primary">⬇️ Descargar PNG</button>
           <button type="button" id="mkt-btn-dl-jpg" class="mkt-btn mkt-btn-dark">⬇️ Descargar JPG</button>
+          <button type="button" id="mkt-btn-dl-pack" class="mkt-btn">📦 Descargar los 3 formatos (PNG)</button>
           <div class="mkt-field">
             <label for="mkt-jpg-quality">Calidad JPG <span id="mkt-jpg-quality-val">92%</span></label>
             <input type="range" id="mkt-jpg-quality" min="60" max="100" step="1" value="92">
@@ -203,6 +209,13 @@ $__mktCsrf     = (string)($_SESSION['csrf_token'] ?? '');
 
         <div class="mkt-action-card">
           <h4>Guardar en historial</h4>
+          <div class="mkt-field">
+            <label for="mkt-save-mime">Formato al guardar</label>
+            <select id="mkt-save-mime">
+              <option value="image/png">PNG (máxima calidad)</option>
+              <option value="image/jpeg">JPG (archivo más liviano)</option>
+            </select>
+          </div>
           <button type="button" id="mkt-btn-save" class="mkt-btn">💾 Guardar nueva versión</button>
           <button type="button" id="mkt-btn-overwrite" class="mkt-btn mkt-btn-sm" style="display:none">↻ Actualizar versión abierta</button>
           <small style="font-size:.72rem;color:#5B4331">Congela una copia independiente de la fotografía. No modifica los JSON históricos ni el menú.</small>

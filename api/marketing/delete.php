@@ -42,6 +42,10 @@ try {
 
     if ($outputPath !== '') {
         rrbbMarketingSafeDeleteManagedFile($outputPath);
+        $jsonPath = preg_replace('#/[^/]+-([0-9]{8}-[0-9]{6}-[a-f0-9]{6})\.(png|jpg)$#i', '/creative-$1.json', $outputPath);
+        if (is_string($jsonPath) && $jsonPath !== $outputPath) {
+            rrbbMarketingSafeDeleteManagedFile($jsonPath);
+        }
     }
 
     // Borrar la copia congelada de la fuente solo si ninguna otra versión la referencia

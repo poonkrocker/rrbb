@@ -291,7 +291,7 @@ $__thumb = fn($e) => $e['_img'] ? '<img src="' . $__h($e['_img']) . '" alt="" lo
             <td><?php echo $__h(implode(', ', $__e['ingredientes'] ?? [])); ?><?php if ($__e['_idx'] >= 0): ?><br><span data-filt-cell="<?php echo $__h($__e['_key']); ?>"><?php if (!empty($__e['ingredientes_filtro'])): ?><small style="color:#555">🏷️ Filtro: <?php echo $__h(implode(', ', $__e['ingredientes_filtro'])); ?></small><?php else: ?><small style="color:#a60">sin ingredientes_filtro</small><?php endif; ?></span><?php endif; ?></td>
             <td><?php $pr = $__e['precio'] ?? ($__e['_db']['price'] ?? null); echo $pr ? '$' . number_format((float)$pr, 0, ',', '.') : '—'; ?></td>
             <td><?php echo $__tags($__e); ?></td>
-            <td><?php echo $__pzAction($__e, $__defaultCat); ?>
+            <td><button type="button" class="wkb-btn wkb-open-ig" data-pz="<?php echo $__h($__e['_key']); ?>" style="font-size:.7rem;padding:2px 8px;background:#CC1414;color:#F8F6F2;border-color:#CC1414" title="Abrir generador de Instagram">📸 IG</button> <?php echo $__pzAction($__e, $__defaultCat); ?>
                 <?php if ($__e['_db']): ?><a class="wkb-btn" style="text-decoration:none;font-size:.7rem" href="editor.php?tab=carta#item-<?php echo (int)$__e['_db']['id']; ?>">✏️ Editar</a><?php endif; ?></td></tr>
         <?php endforeach; endif; endforeach; ?>
     </tbody>
@@ -479,6 +479,8 @@ $__postForm = function (string $action, string $label, string $confirm, string $
     }
     function close(){modal.style.display='none'}
     document.addEventListener('click',function(e){
+        var igQuick=e.target.closest('.wkb-open-ig');
+        if(igQuick&&window.RRBBMarketing&&PZ[igQuick.dataset.pz]){window.RRBBMarketing.open(PZ[igQuick.dataset.pz]);return;}
         if(e.target.closest('.wkb form, .wkb a, .wkb button, .wkb-btn')&&!e.target.closest('#wkb-modal')) return;
         var el=e.target.closest('.wkb-open'); if(el){open(el.dataset.pz)}
     });
