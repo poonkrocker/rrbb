@@ -4,6 +4,7 @@
  * Fuente: data/pizzas_semana_2026.json (reemplazable desde el propio panel).
  * Requiere en scope: $pdo, $weekly_pizza_meta, $archived_item_ids (opcional), $csrf.
  */
+require_once __DIR__ . '/_archivo_data.php';
 $__tzNow  = new DateTimeZone('America/Argentina/Cordoba');
 $__curYear = (int)(new DateTimeImmutable('now', $__tzNow))->format('Y');
 $__lastYear = max($__curYear, 2026);
@@ -118,18 +119,26 @@ foreach (glob(__DIR__ . '/data/pizzas_semana_*.json') ?: [] as $__jf) {
 usort($__filtCounts, fn($a, $b) => ($b['count'] <=> $a['count']) ?: strcasecmp($a['label'], $b['label']));
 $__allFilterTags = array_values(array_column($__filtCounts, 'label'));
 foreach ($__weeks as $__w) foreach ($__w['entries'] as $__e) {
+    $__entryKey = rrbbArchivoBuildPizzaKey((string)$__w['thu'], (string)$__e['nombre']);
     $__pzData[$__e['_key']] = [
-        'idx'  => (int)($__e['_idx'] ?? -1),
-        'name' => (string)$__e['nombre'],
-        'img'  => (string)$__e['_img'],
-        'ing'  => array_values($__e['ingredientes'] ?? []),
-        'filt' => array_values($__e['ingredientes_filtro'] ?? []),
-        'desc' => (string)(($__e['descripcion'] ?? '') ?: ($__e['_db']['description'] ?? '')),
-        'price'=> ($__e['precio'] ?? ($__e['_db']['price'] ?? null)),
-        'week' => 'Jue ' . date('d/m/Y', strtotime($__w['thu'])) . ' – Dom ' . date('d/m/Y', strtotime($__w['sun'])),
-        'notes'=> (string)($__e['notas'] ?? ''),
-        'src'  => array_values($__e['fuentes'] ?? []),
-        'dbid' => $__e['_db']['id'] ?? null,
+        'idx'        => (int)($__e['_idx'] ?? -1),
+        'entry_key'  => $__entryKey,
+        'year'       => (int)substr((string)$__w['thu'], 0, 4),
+        'week_start' => (string)$__w['thu'],
+        'week_end'   => (string)$__w['sun'],
+        'week_num'   => (int)($__w['n'] ?? 0),
+        'name'       => (string)$__e['nombre'],
+        'img'        => (string)$__e['_img'],
+        'img_db'     => trim((string)($__e['_db']['image_url'] ?? '')),
+        'img_json'   => trim((string)($__e['image_url'] ?? '')),
+        'ing'        => array_values($__e['ingredientes'] ?? []),
+        'filt'       => array_values($__e['ingredientes_filtro'] ?? []),
+        'desc'       => (string)(($__e['descripcion'] ?? '') ?: ($__e['_db']['description'] ?? '')),
+        'price'      => ($__e['precio'] ?? ($__e['_db']['price'] ?? null)),
+        'week'       => 'Jue ' . date('d/m/Y', strtotime($__w['thu'])) . ' – Dom ' . date('d/m/Y', strtotime($__w['sun'])),
+        'notes'      => (string)($__e['notas'] ?? ''),
+        'src'        => array_values($__e['fuentes'] ?? []),
+        'dbid'       => $__e['_db']['id'] ?? null,
     ];
 }
 $__months = ['', 'Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
@@ -357,6 +366,9 @@ $__postForm = function (string $action, string $label, string $confirm, string $
     <h3 id="wkb-m-name" style="margin:12px 0 2px"></h3>
     <div id="wkb-m-week" style="font-size:.8rem;color:#666"></div>
     <div id="wkb-m-price" style="font-weight:700;margin-top:4px"></div>
+    <div style="margin-top:10px">
+      <button type="button" id="wkb-m-ig-open" class="wkb-btn" style="background:#CC1414;color:#F8F6F2;border-color:#CC1414;font-weight:700;width:100%">📸 Publicaciones para Instagram</button>
+    </div>
     <h4 style="margin:12px 0 4px">Ingredientes</h4><ul id="wkb-m-ing" style="margin:0;padding-left:18px"></ul>
     <h4 style="margin:12px 0 4px">Ingredientes para filtro (archivo público)</h4><ul id="wkb-m-filt" style="margin:0;padding-left:18px"></ul>
     <form id="wkb-m-filt-form" method="post" style="margin-top:8px;display:none">
@@ -475,6 +487,15 @@ $__postForm = function (string $action, string $label, string $confirm, string $
         if((e.key==='Enter'||e.key===' ')&&e.target.classList&&e.target.classList.contains('wkb-open')){e.preventDefault();open(e.target.dataset.pz)}
     });
     $('wkb-m-close').addEventListener('click',close);
+    var igBtn=$('wkb-m-ig-open');
+    if(igBtn){
+        igBtn.addEventListener('click',function(){
+            if(curKey&&PZ[curKey]&&window.RRBBMarketing&&typeof window.RRBBMarketing.open==='function'){
+                close();
+                window.RRBBMarketing.open(PZ[curKey]);
+            }
+        });
+    }
     $('wkb-m-filt-input').addEventListener('input',renderFiltSugg);
     $('wkb-m-filt-form').addEventListener('submit',function(e){
         e.preventDefault();
@@ -527,3 +548,4 @@ $__postForm = function (string $action, string $label, string $confirm, string $
     });
 })();
 </script>
+<?php include __DIR__ . '/_marketing_generator.php'; ?>
