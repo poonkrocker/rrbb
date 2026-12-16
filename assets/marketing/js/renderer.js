@@ -376,7 +376,7 @@
     // Bloque inferior (calculado desde abajo hacia arriba)
     var textCol = (state.color_variant === 'cream' && scrimAlpha > 0.4) ? '#2B1A0A' : '#F8F6F2';
     var mutedCol = (state.color_variant === 'cream' && scrimAlpha > 0.4) ? '#4A3423' : '#F0E6D0';
-    var cursorY = H - (isStory ? 118 : 66);
+    var cursorY = H - (isStory ? 148 : 82);
 
     // Footer CTA + precio
     if (state.show.cta || (state.show.price && state.text.price)) {

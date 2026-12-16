@@ -17,6 +17,9 @@
 
   var modal = document.getElementById('mkt-modal');
   if (!modal || !window.RRBBRenderer || !window.RRBBPhotoControls) return;
+  if (modal.parentNode !== document.body) {
+    document.body.appendChild(modal);
+  }
 
   var canvas   = document.getElementById('mkt-preview-canvas');
   var statusEl = document.getElementById('mkt-status');
