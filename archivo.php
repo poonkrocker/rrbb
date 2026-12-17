@@ -244,62 +244,9 @@ if ($viewMode === 'detail' && $detailPizza) {
 
 $headSchemas = [];
 if ($viewMode === 'gallery') {
-    $headSchemas[] = [
-        '@context'    => 'https://schema.org',
-        '@type'       => 'CollectionPage',
-        'name'        => 'Archivo de Pizzas de la Semana — Pizzería Arrabbiata',
-        'description' => 'Galería histórica de las pizzas especiales de cada semana en Pizzería Arrabbiata (Alberdi, Córdoba). Filtrá por ingredientes y puntuá tus favoritas.',
-        'url'         => $canonicalUrl,
-        'inLanguage'  => 'es-AR',
-        'isPartOf'    => [
-            '@type' => 'WebSite',
-            'name'  => 'Pizzería Arrabbiata',
-            'url'   => 'https://arrabbiata.com.ar/',
-        ],
-    ];
-    $headSchemas[] = [
-        '@context'        => 'https://schema.org',
-        '@type'           => 'BreadcrumbList',
-        'itemListElement' => [
-            [
-                '@type'    => 'ListItem',
-                'position' => 1,
-                'name'     => 'Pizzería Arrabbiata',
-                'item'     => 'https://arrabbiata.com.ar/',
-            ],
-            [
-                '@type'    => 'ListItem',
-                'position' => 2,
-                'name'     => 'Archivo de Pizzas',
-                'item'     => $canonicalUrl,
-            ],
-        ],
-    ];
+    $headSchemas = rrbbBuildArchivoCollectionSchemas($pizzas);
 } elseif ($viewMode === 'detail' && $detailPizza) {
-    $headSchemas[] = [
-        '@context'        => 'https://schema.org',
-        '@type'           => 'BreadcrumbList',
-        'itemListElement' => [
-            [
-                '@type'    => 'ListItem',
-                'position' => 1,
-                'name'     => 'Pizzería Arrabbiata',
-                'item'     => 'https://arrabbiata.com.ar/',
-            ],
-            [
-                '@type'    => 'ListItem',
-                'position' => 2,
-                'name'     => 'Archivo de Pizzas',
-                'item'     => 'https://arrabbiata.com.ar/archivo',
-            ],
-            [
-                '@type'    => 'ListItem',
-                'position' => 3,
-                'name'     => $detailPizza['name'],
-                'item'     => $canonicalUrl,
-            ],
-        ],
-    ];
+    $headSchemas = rrbbBuildArchivoPizzaSchemas($detailPizza);
 }
 
 $jsonFlags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;

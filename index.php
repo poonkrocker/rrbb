@@ -9,24 +9,6 @@ if (!defined('CARTA_URL')) {
     define('CARTA_URL', 'https://carta.arrabbiata.com.ar/');
 }
 
-// ===========================================================
-// Construcción del Schema.org (JSON-LD) — Referencia liviana a /carta/#menu
-// ===========================================================
-$opening_hours_schema = buildOpeningHoursSchema($all_hours);
-$restaurant_schema    = rrbbBuildRestaurantSchema($opening_hours_schema, [], true);
-
-$website_schema = [
-    '@context'   => 'https://schema.org',
-    '@type'      => 'WebSite',
-    '@id'        => 'https://arrabbiata.com.ar/#website',
-    'name'       => 'Pizzería Arrabbiata',
-    'url'        => 'https://arrabbiata.com.ar/',
-    'inLanguage' => 'es-AR',
-    'publisher'  => ['@id' => 'https://arrabbiata.com.ar/#restaurant'],
-];
-
-$json_flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT;
-
 // ---- Configuración editable del Home (desde la pestaña Home de editor.php) ----
 $home_cfg        = rrbbGetHomeConfig($pdo);
 $home_hidden_map = array_fill_keys($home_cfg['hidden_sections'] ?? [], true);
@@ -41,6 +23,26 @@ $has_weekly_carousel = !empty($home_weekly_carousel['items']) && empty($home_hid
 require __DIR__ . '/_store_data.php';
 $has_store_products   = ($store_total_items > 0) && empty($home_hidden_map['tienda']);
 $home_show_sticky_bar = !$has_store_products && !empty($home_cfg['sticky_cta']['enabled']);
+
+// ===========================================================
+// Construcción del Schema.org (JSON-LD) alineado al contenido visible
+// ===========================================================
+$opening_hours_schema = buildOpeningHoursSchema($all_hours);
+$home_rating          = rrbbGetAggregateRating();
+$include_home_rating  = empty($home_hidden_map['resenas']) && ($home_rating !== null);
+$restaurant_schema    = rrbbBuildRestaurantSchema($opening_hours_schema, [], true, $include_home_rating);
+
+$website_schema = [
+    '@context'   => 'https://schema.org',
+    '@type'      => 'WebSite',
+    '@id'        => 'https://arrabbiata.com.ar/#website',
+    'name'       => 'Pizzería Arrabbiata',
+    'url'        => 'https://arrabbiata.com.ar/',
+    'inLanguage' => 'es-AR',
+    'publisher'  => ['@id' => 'https://arrabbiata.com.ar/#restaurant'],
+];
+
+$json_flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
 
 // ---- Datos de negocio derivados de la misma fuente del JSON-LD (sin hardcodear) ----
 $biz_phone_raw = (string)($restaurant_schema['telephone'] ?? '');
@@ -58,7 +60,6 @@ $biz_addr_txt = trim(
     . ', barrio Alberdi, '
     . (string)($biz_addr['addressLocality'] ?? '') . ' Capital'
 );
-$home_rating  = rrbbGetAggregateRating();
 
 // ---- Chip de estado abierto/cerrado (usa lógica y zona horaria de _carta_data.php) ----
 $hero_status_text = $is_open ? 'Abierto ahora' : 'Cerrado ahora';
@@ -117,7 +118,7 @@ $analytics_defer_third_party = true;
     <link rel="canonical" href="https://arrabbiata.com.ar/">
 <?php require __DIR__ . '/_analytics.php'; ?>
     <!-- Open Graph -->
-    <meta property="og:type" content="restaurant.restaurant">
+    <meta property="og:type" content="website">
     <meta property="og:locale" content="es_AR">
     <meta property="og:site_name" content="Pizzería Arrabbiata">
     <meta property="og:title" content="Pizzería Arrabbiata — La mejor pizza de Alberdi, Córdoba">
@@ -403,7 +404,7 @@ $analytics_defer_third_party = true;
             <div class="home-social-card">
                 <div class="home-social-meta">
                     <span class="home-social-stars" aria-hidden="true">★</span>
-                    <span><strong><?php echo htmlspecialchars(str_replace('.', ',', (string)$home_rating['ratingValue']), ENT_QUOTES, 'UTF-8'); ?> en Google</strong> · <?php echo number_format((int)$home_rating['reviewCount'], 0, ',', '.'); ?> reseñas</span>
+                    <span><strong><?php echo htmlspecialchars(str_replace('.', ',', (string)$home_rating['ratingValue']), ENT_QUOTES, 'UTF-8'); ?> en Google</strong> · <?php echo number_format((int)($home_rating['ratingCount'] ?? $home_rating['reviewCount'] ?? 0), 0, ',', '.'); ?> reseñas</span>
                 </div>
                 <?php if ($biz_maps_url !== ''): ?>
                     <a class="home-social-link" href="<?php echo htmlspecialchars($biz_maps_url, ENT_QUOTES, 'UTF-8'); ?>" target="_blank" rel="noopener"><?php echo htmlspecialchars((string)$home_cfg['resenas']['cta_text'], ENT_QUOTES, 'UTF-8'); ?></a>

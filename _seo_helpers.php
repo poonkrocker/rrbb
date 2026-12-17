@@ -120,14 +120,19 @@ if (!function_exists('rrbbGetAggregateRating')) {
         $data = json_decode($raw, true);
         if (!is_array($data)) return null;
 
+        // Validar coincidencia de lugar oficial cuando place_id está presente
+        if (isset($data['place_id']) && (string)$data['place_id'] !== '' && (string)$data['place_id'] !== 'ChIJL1mOXwKZMpQRnHgmkrj6BKI') {
+            return null;
+        }
+
         $rating = isset($data['rating']) ? round((float)$data['rating'], 1) : 0.0;
         $count  = isset($data['count'])  ? (int)$data['count'] : 0;
-        if ($rating <= 0 || $rating > 5 || $count <= 0) return null;
+        if ($rating < 1.0 || $rating > 5.0 || $count <= 0) return null;
 
         return [
             '@type'       => 'AggregateRating',
-            'ratingValue' => (string)$rating,
-            'reviewCount' => $count,
+            'ratingValue' => number_format($rating, 1, '.', ''),
+            'ratingCount' => $count,
             'bestRating'  => '5',
             'worstRating' => '1',
         ];
@@ -253,7 +258,7 @@ if (!function_exists('rrbbBuildMenuSchemaSections')) {
 }
 
 if (!function_exists('rrbbBuildRestaurantSchema')) {
-    function rrbbBuildRestaurantSchema(array $opening_hours_schema, array $menu_sections = [], bool $menuRefOnly = false): array {
+    function rrbbBuildRestaurantSchema(array $opening_hours_schema, array $menu_sections = [], bool $menuRefOnly = false, bool $includeAggregateRating = false): array {
         $schema = [
             '@context'            => 'https://schema.org',
             '@type'               => 'Restaurant',
@@ -295,16 +300,21 @@ if (!function_exists('rrbbBuildRestaurantSchema')) {
                 ['@type' => 'Place', 'name' => 'Barrio Alberdi, Córdoba'],
             ],
             'hasMap'              => 'https://maps.app.goo.gl/8QyHubKUr5CT2bC68',
-            'openingHoursSpecification' => $opening_hours_schema,
             'sameAs'              => [
                 'https://www.instagram.com/arrabbiata.pizza',
                 'https://maps.app.goo.gl/8QyHubKUr5CT2bC68',
             ],
         ];
 
-        $rating = rrbbGetAggregateRating();
-        if ($rating !== null) {
-            $schema['aggregateRating'] = $rating;
+        if (!empty($opening_hours_schema)) {
+            $schema['openingHoursSpecification'] = $opening_hours_schema;
+        }
+
+        if ($includeAggregateRating) {
+            $rating = rrbbGetAggregateRating();
+            if ($rating !== null) {
+                $schema['aggregateRating'] = $rating;
+            }
         }
 
         if ($menuRefOnly) {
@@ -532,4 +542,165 @@ if (!function_exists('rrbbBuildSitemapUrls')) {
         return $urls;
     }
 }
+
+if (!function_exists('rrbbBuildArchivoCollectionSchemas')) {
+    /**
+     * Genera JSON-LD para la galería /archivo: CollectionPage, BreadcrumbList e ItemList de fichas indexables.
+     */
+    function rrbbBuildArchivoCollectionSchemas(array $pizzas, string $baseUrl = 'https://arrabbiata.com.ar'): array {
+        $base       = rtrim($baseUrl, '/');
+        $archivoUrl = $base . '/archivo';
+
+        $collection = [
+            '@context'    => 'https://schema.org',
+            '@type'       => 'CollectionPage',
+            'name'        => 'Archivo de Pizzas de la Semana — Pizzería Arrabbiata',
+            'description' => 'Galería histórica de las pizzas especiales de cada semana en Pizzería Arrabbiata (Alberdi, Córdoba). Filtrá por ingredientes y puntuá tus favoritas.',
+            'url'         => $archivoUrl,
+            'inLanguage'  => 'es-AR',
+            'isPartOf'    => [
+                '@type' => 'WebSite',
+                'name'  => 'Pizzería Arrabbiata',
+                'url'   => $base . '/',
+            ],
+        ];
+
+        $breadcrumb = [
+            '@context'        => 'https://schema.org',
+            '@type'           => 'BreadcrumbList',
+            'itemListElement' => [
+                [
+                    '@type'    => 'ListItem',
+                    'position' => 1,
+                    'name'     => 'Pizzería Arrabbiata',
+                    'item'     => $base . '/',
+                ],
+                [
+                    '@type'    => 'ListItem',
+                    'position' => 2,
+                    'name'     => 'Archivo de Pizzas',
+                    'item'     => $archivoUrl,
+                ],
+            ],
+        ];
+
+        $elements = [];
+        $pos      = 1;
+        foreach ($pizzas as $pz) {
+            if (!is_array($pz)) continue;
+            if (function_exists('rrbbArchivoIsIndexablePizza') && !rrbbArchivoIsIndexablePizza($pz)) {
+                continue;
+            }
+            $uPath = trim((string)($pz['url_path'] ?? ''));
+            if ($uPath === '') continue;
+            $elements[] = [
+                '@type'    => 'ListItem',
+                'position' => $pos++,
+                'name'     => (string)$pz['name'],
+                'url'      => $base . $uPath,
+            ];
+            if (count($elements) >= 24) break;
+        }
+
+        $schemas = [$collection, $breadcrumb];
+        if (!empty($elements)) {
+            $schemas[] = [
+                '@context'        => 'https://schema.org',
+                '@type'           => 'ItemList',
+                'name'            => 'Ediciones destacadas del Archivo de Pizzas de la Semana',
+                'url'             => $archivoUrl,
+                'numberOfItems'   => count($elements),
+                'itemListElement' => $elements,
+            ];
+        }
+
+        return $schemas;
+    }
+}
+
+if (!function_exists('rrbbBuildArchivoPizzaSchemas')) {
+    /**
+     * Genera JSON-LD para una ficha individual /archivo/{año}/{slug}:
+     * WebPage (con mainEntity MenuItem real, sin ofertas ni ratings inventados) y BreadcrumbList.
+     */
+    function rrbbBuildArchivoPizzaSchemas(array $pizza, string $baseUrl = 'https://arrabbiata.com.ar'): array {
+        $base       = rtrim($baseUrl, '/');
+        $archivoUrl = $base . '/archivo';
+        $uPath      = trim((string)($pizza['url_path'] ?? ''));
+        $pageUrl    = ($uPath !== '') ? ($base . $uPath) : $archivoUrl;
+        $name       = trim((string)($pizza['name'] ?? 'Pizza de la semana'));
+        $desc       = trim((string)($pizza['description'] ?? ''));
+
+        $menuItem = [
+            '@type' => 'MenuItem',
+            'name'  => $name,
+            'url'   => $pageUrl,
+        ];
+        if ($desc !== '') {
+            $menuItem['description'] = $desc;
+        }
+        if (!empty($pizza['has_photo']) && !empty($pizza['img'])) {
+            $absImg = rrbbNormalizeAbsUrl((string)$pizza['img']);
+            if ($absImg !== '') {
+                $menuItem['image'] = $absImg;
+            }
+        }
+        if (!empty($pizza['has_vegan'])) {
+            $menuItem['suitableForDiet'] = 'https://schema.org/VeganDiet';
+        } elseif (!empty($pizza['is_vegetarian'])) {
+            $menuItem['suitableForDiet'] = 'https://schema.org/VegetarianDiet';
+        }
+
+        $webPage = [
+            '@context'      => 'https://schema.org',
+            '@type'         => 'WebPage',
+            'name'          => $name . ' (' . (int)($pizza['year'] ?? 0) . ') — Archivo Pizzería Arrabbiata',
+            'url'           => $pageUrl,
+            'inLanguage'    => 'es-AR',
+            'isPartOf'      => [
+                '@type' => 'WebSite',
+                'name'  => 'Pizzería Arrabbiata',
+                'url'   => $base . '/',
+            ],
+            'mainEntity'    => $menuItem,
+        ];
+        if ($desc !== '') {
+            $webPage['description'] = $desc;
+        }
+        if (!empty($pizza['lastmod']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$pizza['lastmod'])) {
+            $webPage['dateModified'] = (string)$pizza['lastmod'];
+        }
+        if (!empty($pizza['week_start']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$pizza['week_start'])) {
+            $webPage['datePublished'] = (string)$pizza['week_start'];
+        }
+
+        $breadcrumb = [
+            '@context'        => 'https://schema.org',
+            '@type'           => 'BreadcrumbList',
+            'itemListElement' => [
+                [
+                    '@type'    => 'ListItem',
+                    'position' => 1,
+                    'name'     => 'Pizzería Arrabbiata',
+                    'item'     => $base . '/',
+                ],
+                [
+                    '@type'    => 'ListItem',
+                    'position' => 2,
+                    'name'     => 'Archivo de Pizzas',
+                    'item'     => $archivoUrl,
+                ],
+                [
+                    '@type'    => 'ListItem',
+                    'position' => 3,
+                    'name'     => $name,
+                    'item'     => $pageUrl,
+                ],
+            ],
+        ];
+
+        return [$webPage, $breadcrumb];
+    }
+}
+
 

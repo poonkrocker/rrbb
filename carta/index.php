@@ -11,7 +11,7 @@ $schema_menu_sections = rrbbBuildMenuSchemaSections(
     $secret_category_ids,
     $variants_by_item ?? []
 );
-$local_schema = rrbbBuildRestaurantSchema($opening_hours_schema, $schema_menu_sections);
+$local_schema = rrbbBuildRestaurantSchema($opening_hours_schema, $schema_menu_sections, false, false);
 
 $breadcrumb_schema = [
     '@context'        => 'https://schema.org',
@@ -31,7 +31,7 @@ $breadcrumb_schema = [
         ],
     ],
 ];
-$json_flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT;
+$json_flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
 
 // Estado abierto/cerrado compacto (misma lógica exacta que el Home)
 $carta_status_text = $is_open ? 'Abierto ahora · Pedí para ahora o programá' : 'Cerrado ahora · Podés dejar tu pedido programado';
@@ -75,7 +75,7 @@ $analytics_defer_third_party = true;
     <link rel="icon" type="image/png" href="favicon.png"/>
 <?php require dirname(__DIR__) . '/_analytics.php'; ?>
     <!-- Open Graph -->
-    <meta property="og:type" content="restaurant.menu">
+    <meta property="og:type" content="website">
     <meta property="og:locale" content="es_AR">
     <meta property="og:site_name" content="Pizzería Arrabbiata">
     <meta property="og:title" content="Nuestra Carta — Pizzería Arrabbiata (Alberdi, Córdoba)">
