@@ -711,7 +711,16 @@ $__pl_linked = is_array($pizzalog_map ?? null) ? count($pizzalog_map) : 0;
         </div>
     <?php endif; ?>
 
-    <form method="POST" action="editor.php?tab=ajustes" onsubmit="return confirm('¿Publicar ahora los archivos desde /github hacia public_html, /carta y /tienda? (Tus fotos en /Uploads, config.php y otras carpetas no se tocan)');" style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-top:8px;">
+    <?php if (!empty($deploy_status['rejected'])): ?>
+        <p style="font-size:0.84rem;font-weight:700;color:#991b1b;margin-top:6px;">Archivos ignorados por seguridad (symlinks / rutas no permitidas):</p>
+        <div class="deploy-pill-list">
+            <?php foreach ($deploy_status['rejected'] as $rf): ?>
+                <span class="deploy-pill obs">⚠ <?php echo htmlspecialchars($rf, ENT_QUOTES, 'UTF-8'); ?></span>
+            <?php endforeach; ?>
+        </div>
+    <?php endif; ?>
+
+    <form method="POST" action="editor.php?tab=ajustes" onsubmit="return confirm('¿Publicar ahora los archivos desde /github hacia public_html, /carta, /tienda, /api/marketing y /migrations? Se creará un snapshot previo en .deploy_backups/.');" style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-top:8px;">
         <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($__csrf, ENT_QUOTES, 'UTF-8'); ?>">
         <input type="hidden" name="action" value="deploy_from_github">
         <input type="hidden" name="active_tab" value="ajustes">
@@ -724,10 +733,72 @@ $__pl_linked = is_array($pizzalog_map ?? null) ? count($pizzalog_map) : 0;
                 <span>Eliminar también los <?php echo $obsCount; ?> archivo(s) viejos/inseguros listados arriba</span>
             </label>
         <?php endif; ?>
+        <label class="ae-check" style="font-size:13px;">
+            <input type="checkbox" name="confirm_deploy" value="1" required>
+            <span>Confirmo publicar desde <code>/github</code> generando snapshot de respaldo previo</span>
+        </label>
         <button type="submit" class="btn-deploy-now">
             <?php echo ($pendingCount > 0 || $obsCount > 0) ? '🚀 Publicar cambios a Producción ahora' : '🔄 Re-sincronizar todos los archivos'; ?>
         </button>
     </form>
+
+    <?php if (!empty($deploy_backups)): ?>
+        <div style="margin-top:16px;padding-top:14px;border-top:1px solid #e2e8f0;">
+            <h4 style="margin:0 0 8px;font-size:13.5px;color:#0f172a;">⏪ Recuperación rápida (Snapshots en <code>.deploy_backups/</code>)</h4>
+            <form method="POST" action="editor.php?tab=ajustes" onsubmit="return confirm('¿Restaurar los archivos de producción al snapshot seleccionado?');" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
+                <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($__csrf, ENT_QUOTES, 'UTF-8'); ?>">
+                <input type="hidden" name="action" value="rollback_deploy">
+                <input type="hidden" name="active_tab" value="ajustes">
+                <select name="backup_id" required style="padding:7px 10px;border-radius:8px;border:1px solid #cbd5e1;font-size:12.5px;background:#fff;">
+                    <?php foreach ($deploy_backups as $bk): ?>
+                        <option value="<?php echo htmlspecialchars($bk['backup_id'], ENT_QUOTES, 'UTF-8'); ?>">
+                            <?php echo htmlspecialchars($bk['timestamp'] . ' · ' . $bk['backup_id'] . ' · ' . $bk['admin_username'] . ' (' . $bk['status'] . ')', ENT_QUOTES, 'UTF-8'); ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+                <label class="ae-check" style="font-size:12.5px;">
+                    <input type="checkbox" name="confirm_rollback" value="1" required>
+                    <span>Confirmo revertir archivos a este snapshot</span>
+                </label>
+                <button type="submit" style="padding:8px 14px;border-radius:8px;border:1px solid #b45309;background:#fffbeb;color:#92400e;font-weight:700;font-size:12.5px;cursor:pointer;">
+                    ⏪ Ejecutar Rollback
+                </button>
+            </form>
+        </div>
+    <?php endif; ?>
+
+    <?php if (!empty($deploy_audit_log)): ?>
+        <div style="margin-top:16px;padding-top:14px;border-top:1px solid #e2e8f0;">
+            <h4 style="margin:0 0 8px;font-size:13.5px;color:#0f172a;">Historial de publicaciones y recuperaciones</h4>
+            <table class="ae-audit-table">
+                <thead>
+                    <tr>
+                        <th>Fecha</th>
+                        <th>Acción</th>
+                        <th>Usuario</th>
+                        <th>Commit</th>
+                        <th>Archivos</th>
+                        <th>Snapshot / Estado</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php foreach (array_slice($deploy_audit_log, 0, 10) as $logItem): ?>
+                        <tr>
+                            <td><?php echo htmlspecialchars((string)($logItem['timestamp'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></td>
+                            <td><?php echo htmlspecialchars((string)($logItem['action'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></td>
+                            <td><?php echo htmlspecialchars((string)($logItem['admin_username'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></td>
+                            <td><code><?php echo htmlspecialchars((string)($logItem['git_hash'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></code></td>
+                            <td><?php echo (int)($logItem['copied_count'] ?? 0); ?> / -<?php echo (int)($logItem['deleted_count'] ?? 0); ?></td>
+                            <td>
+                                <code><?php echo htmlspecialchars((string)($logItem['backup_id'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></code>
+                                (<?php echo htmlspecialchars((string)($logItem['status'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>)
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+    <?php endif; ?>
     </div>
 </details>
 <?php endif; ?>

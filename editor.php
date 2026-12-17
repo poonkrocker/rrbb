@@ -16,6 +16,7 @@ require_once __DIR__ . '/_pizzalog_sync.php';
 require_once __DIR__ . '/_weekly_pizza_helpers.php';
 require_once __DIR__ . '/_archivo_data.php';
 require_once __DIR__ . '/_editor_maintenance.php';
+require_once __DIR__ . '/_deploy_helpers.php';
 
 define('UPLOAD_DIR', $_SERVER['DOCUMENT_ROOT'] . '/Uploads/');
 define('UPLOAD_URL', '/Uploads/');
@@ -194,236 +195,31 @@ $has_image_alt_col = rrbbHasMenuImageAltColumn($pdo);
 // Nota: la detección y limpieza de registros huérfanos en menu_item_variants y
 // menu_item_subproducts se gestiona de forma explícita y confirmada desde Ajustes.
 
-// ── Motor de Publicación 1-Click desde /github hacia public_html (sin FTP) ───
-function resolveDeployPaths(): array {
-    $here = rtrim(str_replace('\\', '/', __DIR__), '/');
-    if (strtolower(basename($here)) === 'github') {
-        return [
-            'is_running_in_github' => true,
-            'src'                  => $here,
-            'dst'                  => dirname($here),
-        ];
-    }
-    return [
-        'is_running_in_github' => false,
-        'src'                  => $here . '/github',
-        'dst'                  => $here,
-    ];
+// ── Motor de Publicación 1-Click desde /github hacia public_html (implementado en _deploy_helpers.php) ───
+function resolveDeployPaths(?string $baseDir = null): array {
+    return rrbbResolveDeployPaths($baseDir);
 }
 
 function getGitRepoMeta(string $srcDir): ?array {
-    $gitDir = $srcDir . '/.git';
-    if (!is_dir($gitDir)) return null;
-
-    $hash = '';
-    $msg  = '';
-    $date = '';
-
-    $logFile = $gitDir . '/logs/HEAD';
-    if (is_readable($logFile)) {
-        $lines = @file($logFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-        if (!empty($lines)) {
-            $last = end($lines);
-            if (preg_match('/^[0-9a-f]{40}\s+([0-9a-f]{40})\s+.*?\s+(\d{9,12})\s+[+\-]\d{4}\t(.*)$/i', (string)$last, $m)) {
-                $hash = substr($m[1], 0, 7);
-                $ts   = (int)$m[2];
-                $dt   = (new DateTime('@' . $ts))->setTimezone(new DateTimeZone('America/Argentina/Cordoba'));
-                $date = $dt->format('d/m/Y H:i');
-                $msg  = trim($m[3]);
-            }
-        }
-    }
-
-    if ($hash === '' && is_readable($gitDir . '/HEAD')) {
-        $head = trim((string)@file_get_contents($gitDir . '/HEAD'));
-        if (strpos($head, 'ref: ') === 0) {
-            $refPath = $gitDir . '/' . trim(substr($head, 5));
-            if (is_readable($refPath)) {
-                $hash = substr(trim((string)@file_get_contents($refPath)), 0, 7);
-            }
-        } else {
-            $hash = substr($head, 0, 7);
-        }
-    }
-
-    return [
-        'hash' => $hash ?: 'main',
-        'date' => $date,
-        'msg'  => $msg,
-    ];
+    return rrbbGetGitRepoMeta($srcDir);
 }
 
 function isDeployableRepoFile(string $filename): bool {
-    if ($filename === '' || $filename === '.' || $filename === '..') return false;
-    if ($filename === '.htaccess') return true;
-    if ($filename[0] === '.') return false;
-
-    $lower = strtolower($filename);
-    if ($lower === 'robots.txt') return true;
-    $never = [
-        'readme.md',
-        'config.php',
-        'error_log',
-        'error_log.txt',
-        // Archivos personales de biblioteca / UNC (no corresponden al sitio de Arrabbiata)
-        'bib.html',
-        'csv.html',
-        'dni.html',
-        'rena.html',
-        'tools.html',
-    ];
-    if (in_array($lower, $never, true)) return false;
-    if (preg_match('/(\.tmp_deploy$|\-old\.|\.(log|sql|bak|env|md|zip|tar|gz|bkp|lk)$)/i', $filename)) return false;
-
-    $ext = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
-    return in_array($ext, ['php', 'css', 'js', 'html', 'woff', 'woff2', 'png', 'webp', 'gif', 'ico', 'json'], true);
+    return rrbbIsDeployableRepoFile($filename);
 }
 
-function inspectDeployStatus(): array {
-    $paths  = resolveDeployPaths();
-    $srcDir = $paths['src'];
-    $dstDir = $paths['dst'];
-
-    if (!is_dir($srcDir) || !is_file($srcDir . '/index.php')) {
-        return [
-            'available'   => false,
-            'in_github'   => $paths['is_running_in_github'],
-            'src'         => $srcDir,
-            'dst'         => $dstDir,
-            'git'         => null,
-            'pending'     => [],
-            'obsolete'    => [],
-            'total_files' => 0,
-        ];
-    }
-
-    $candidates = [];
-    foreach (@scandir($srcDir) ?: [] as $f) {
-        if (!is_file($srcDir . '/' . $f) || !isDeployableRepoFile($f)) continue;
-        // No pisar caché viva de reseñas en producción si ya existe
-        if ($f === 'cache_google_reviews.json' && is_file($dstDir . '/' . $f)) continue;
-        $candidates[] = $f;
-    }
-
-    foreach (['carta', 'tienda'] as $subDir) {
-        if (is_dir($srcDir . '/' . $subDir)) {
-            foreach (@scandir($srcDir . '/' . $subDir) ?: [] as $cf) {
-                if (!is_file($srcDir . '/' . $subDir . '/' . $cf) || !isDeployableRepoFile($cf)) continue;
-                $candidates[] = $subDir . '/' . $cf;
-            }
-        }
-    }
-    sort($candidates);
-
-    $pending = [];
-    foreach ($candidates as $rel) {
-        $sFile = $srcDir . '/' . $rel;
-        $dFile = $dstDir . '/' . $rel;
-        if (!is_file($dFile)) {
-            $pending[] = ['file' => $rel, 'status' => 'nuevo'];
-        } elseif (@sha1_file($sFile) !== @sha1_file($dFile)) {
-            $pending[] = ['file' => $rel, 'status' => 'modificado'];
-        }
-    }
-
-    // Detectar archivos obsoletos / inseguros en producción (sin tocar Uploads ni carpetas ajenas)
-    $obsolete = [];
-    foreach (@scandir($dstDir) ?: [] as $df) {
-        if (!is_file($dstDir . '/' . $df)) continue;
-        if (in_array($df, ['carta.php', 'info.php', 'genhash.php', 'error_log.txt'], true)
-            || preg_match('/^(diag.*|.*\-old)\.(php|css|html)$/i', $df)
-            || preg_match('/\.(zip|tar\.gz|BKP)$/i', $df)
-        ) {
-            $obsolete[] = $df;
-        }
-    }
-    foreach (['carta', 'tienda'] as $subDir) {
-        if (is_dir($dstDir . '/' . $subDir)) {
-            foreach (@scandir($dstDir . '/' . $subDir) ?: [] as $cdf) {
-                if (!is_file($dstDir . '/' . $subDir . '/' . $cdf)) continue;
-                if (in_array($cdf, ['index_old.php', 'test.php'], true)
-                    || preg_match('/^(diag.*|.*\-old)\.(php|css|html)$/i', $cdf)
-                    || preg_match('/\.zip$/i', $cdf)
-                ) {
-                    $obsolete[] = $subDir . '/' . $cdf;
-                }
-            }
-        }
-    }
-    sort($obsolete);
-
-    return [
-        'available'   => true,
-        'in_github'   => $paths['is_running_in_github'],
-        'src'         => $srcDir,
-        'dst'         => $dstDir,
-        'git'         => getGitRepoMeta($srcDir),
-        'candidates'  => $candidates,
-        'pending'     => $pending,
-        'obsolete'    => $obsolete,
-        'total_files' => count($candidates),
-    ];
+function inspectDeployStatus(?string $baseDir = null): array {
+    return rrbbInspectDeployStatus($baseDir);
 }
 
-function executeDeployFromGithub(bool $cleanObsolete, bool $forceAll = false): array {
-    $plan = inspectDeployStatus();
-    if (!$plan['available']) {
-        throw new Exception("No se encontró el directorio del repositorio en {$plan['src']}. Verificá que el clon de Ferozo esté en /public_html/github.");
+function executeDeployFromGithub(bool $cleanObsolete, bool $forceAll = false, ?PDO $db = null, ?array $cfg = null, ?string $baseDir = null): array {
+    $db  = $db  ?? ($GLOBALS['pdo'] ?? null);
+    $cfg = $cfg ?? (isset($GLOBALS['config']) && is_array($GLOBALS['config']) ? $GLOBALS['config'] : null);
+    if (!$db instanceof PDO) {
+        throw new RuntimeException('Conexión a base de datos requerida para publicar.');
     }
-
-    $srcDir = $plan['src'];
-    $dstDir = $plan['dst'];
-
-    if (!is_dir($dstDir) || !is_writable($dstDir)) {
-        throw new Exception("El directorio de destino ({$dstDir}) no tiene permisos de escritura.");
-    }
-    foreach (['carta', 'tienda'] as $subDir) {
-        if (is_dir($srcDir . '/' . $subDir) && !is_dir($dstDir . '/' . $subDir) && !@mkdir($dstDir . '/' . $subDir, 0755, true)) {
-            throw new Exception("No se pudo crear la carpeta {$dstDir}/{$subDir}.");
-        }
-    }
-
-    $filesToCopy = $forceAll
-        ? $plan['candidates']
-        : array_column($plan['pending'], 'file');
-
-    $copied  = 0;
-    $deleted = 0;
-
-    foreach ($filesToCopy as $rel) {
-        $sFile   = $srcDir . '/' . $rel;
-        $dFile   = $dstDir . '/' . $rel;
-        $tmpFile = $dFile . '.tmp_deploy';
-
-        if (!@copy($sFile, $tmpFile)) {
-            throw new Exception("Error al copiar archivo temporal para {$rel}.");
-        }
-        if (!@rename($tmpFile, $dFile)) {
-            if (!@copy($sFile, $dFile)) {
-                @unlink($tmpFile);
-                throw new Exception("No se pudo reemplazar {$rel} en producción.");
-            }
-            @unlink($tmpFile);
-        }
-        @chmod($dFile, 0644);
-        if (function_exists('opcache_invalidate')) {
-            @opcache_invalidate($dFile, true);
-        }
-        $copied++;
-    }
-
-    if ($cleanObsolete && !empty($plan['obsolete'])) {
-        foreach ($plan['obsolete'] as $obsRel) {
-            // Doble control: jamás borrar fuera de raíz o carta/
-            if (strpos($obsRel, '..') !== false) continue;
-            $obsPath = $dstDir . '/' . $obsRel;
-            if (is_file($obsPath) && @unlink($obsPath)) {
-                $deleted++;
-            }
-        }
-    }
-
-    return ['copied' => $copied, 'deleted' => $deleted];
+    $adminInfo = rrbbAuthorizeDeployAdmin($db, $_SESSION ?? [], $cfg);
+    return rrbbExecuteDeploy($db, $adminInfo, $cleanObsolete, $forceAll, $baseDir);
 }
 
 // ── Horarios de Atención (unificados en una sola fila aunque crucen medianoche) ──
@@ -2203,14 +1999,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             }
 
         } elseif ($action === 'deploy_from_github') {
-            $cleanObs = !empty($_POST['clean_obsolete']);
-            $forceAll = !empty($_POST['force_all']);
-            $res = executeDeployFromGithub($cleanObs, $forceAll);
-            $msgParts = ["¡Publicación completada! {$res['copied']} archivo(s) sincronizados desde /github hacia public_html, /carta y /tienda"];
+            if (empty($_POST['confirm_deploy'])) {
+                throw new Exception("Marcá la casilla de confirmación antes de publicar cambios a producción.");
+            }
+            $deployAdmin = rrbbAuthorizeDeployAdmin($pdo, $_SESSION, isset($config) && is_array($config) ? $config : null);
+            $cleanObs    = !empty($_POST['clean_obsolete']);
+            $forceAll    = !empty($_POST['force_all']);
+            $res         = rrbbExecuteDeploy($pdo, $deployAdmin, $cleanObs, $forceAll);
+            $msgParts = ["¡Publicación completada por {$deployAdmin['admin_username']}! {$res['copied']} archivo(s) sincronizados (snapshot {$res['backup_id']})"];
             if ($res['deleted'] > 0) {
                 $msgParts[] = "{$res['deleted']} archivo(s) obsoleto(s) eliminado(s)";
             }
             $success[] = implode(' · ', $msgParts) . ". Tus fotos (/Uploads), config.php y demás subcarpetas no fueron tocadas.";
+
+        } elseif ($action === 'rollback_deploy') {
+            if (empty($_POST['confirm_rollback'])) {
+                throw new Exception("Marcá la casilla de confirmación antes de ejecutar un rollback.");
+            }
+            $deployAdmin = rrbbAuthorizeDeployAdmin($pdo, $_SESSION, isset($config) && is_array($config) ? $config : null);
+            $backupId    = trim((string)($_POST['backup_id'] ?? ''));
+            $rbRes       = rrbbExecuteDeployRollback($pdo, $deployAdmin, $backupId);
+            $success[]   = sprintf(
+                "Rollback completado por %s hacia %s: %d archivo(s) restaurado(s) y %d archivo(s) nuevo(s) removido(s).",
+                $deployAdmin['admin_username'],
+                $rbRes['backup_id'],
+                $rbRes['restored'],
+                $rbRes['removed']
+            );
         } elseif ($action === 'upload_home_media') {
             header('Content-Type: application/json; charset=utf-8');
             try {
@@ -2506,6 +2321,8 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
 $home_weekly_catalog = ($active_editor_tab === 'home') ? rrbbArchivoLoadCatalog($pdo) : ['pizzas' => [], 'years' => []];
 $orphan_diag       = ($active_editor_tab === 'ajustes') ? rrbbDiagnoseOrphanMenuRecords($pdo) : null;
 $maintenance_audit_log = ($active_editor_tab === 'ajustes') ? rrbbGetMaintenanceAuditLog($pdo) : [];
+$deploy_backups    = ($active_editor_tab === 'ajustes') ? rrbbListDeployBackups() : [];
+$deploy_audit_log  = ($active_editor_tab === 'ajustes') ? rrbbGetDeployAuditLog($pdo) : [];
 $weekly_veg_overrides = ($active_editor_tab === 'carta')
     ? rrbbLoadWeeklyVegetarianOverrides(__DIR__ . '/data')
     : ['by_id' => [], 'by_name' => []];

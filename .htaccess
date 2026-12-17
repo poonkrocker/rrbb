@@ -4,8 +4,12 @@
 Options -Indexes
 RewriteEngine On
 
-# --- Bloquear acceso a directorios .git ---
+# --- Bloquear acceso a directorios internos (.git, .deploy_backups, migrations, docs, tests) ---
 RewriteRule (^|/)\.git(/|$) - [F,L]
+RewriteRule (^|/)\.deploy_backups(/|$) - [F,L]
+RewriteRule ^migrations(/|$) - [F,L]
+RewriteRule ^docs(/|$) - [F,L]
+RewriteRule ^tests(/|$) - [F,L]
 
 # --- Unificar www -> sin www y forzar HTTPS (dominios principales) ---
 RewriteCond %{REQUEST_URI} !^/.well-known/acme-challenge/
