@@ -606,6 +606,11 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
     user-select: none;
 }
 .he-wk-picker-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
     font-size: 12px;
     color: #6b5340;
     margin-bottom: 8px;
@@ -919,7 +924,7 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
     <div class="he-card">
         <div class="he-card-head">
             <h3>4. Carrusel de Pizzas de la semana (con ficha sobreimpresa)</h3>
-            <p class="he-card-hint">Elegí qué pizzas históricas de la semana van al carrusel del Home y ordenalas como quieras. Cada foto muestra su ficha sobreimpresa (semana, título, descripción e ingredientes) y lleva directo al Archivo.</p>
+            <p class="he-card-hint">Elegí todas las pizzas históricas de la semana que quieras para el Home (sin límite). En cada visita a la página, el carrusel muestra hasta 9 al azar con su ficha sobreimpresa (semana, título, descripción e ingredientes) y lleva directo al Archivo.</p>
         </div>
 
         <div class="he-grid-2">
@@ -955,12 +960,12 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
             <div class="he-wk-sel-head">
                 <h4>
                     Pizzas elegidas para el carrusel del Home
-                    <span class="he-pill"><span id="heWeeklySelCount"><?php echo count($__selected_weekly); ?></span> / 24</span>
+                    <span class="he-pill"><span id="heWeeklySelCount"><?php echo count($__selected_weekly); ?></span> <span id="heWeeklySelUnit"><?php echo count($__selected_weekly) === 1 ? 'elegida' : 'elegidas'; ?></span> · hasta 9 al azar en Home</span>
                 </h4>
                 <button type="button" id="heWeeklyClearBtn" class="he-mini-btn he-mini-btn--danger" onclick="heClearWeeklyPizzas()" <?php echo empty($__selected_weekly) ? 'style="display:none;"' : ''; ?>>Vaciar selección</button>
             </div>
             <p id="heWeeklySelEmpty" class="he-wk-empty" <?php echo !empty($__selected_weekly) ? 'style="display:none;"' : ''; ?>>
-                No elegiste pizzas manualmente todavía: el Home muestra automáticamente las 6 pizzas de la semana más recientes con foto.
+                No elegiste pizzas manualmente todavía: en cada visita el Home muestra automáticamente hasta 9 pizzas de la semana al azar (priorizando las que tienen foto).
             </p>
             <div id="homeWeeklySelectedSortable" class="he-sortable-list he-wk-sel-list">
                 <?php foreach ($__selected_weekly as $__sw):
@@ -1027,6 +1032,7 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
             </div>
             <div class="he-wk-picker-meta">
                 <span id="heWeeklyPickerCount"></span>
+                <button type="button" id="heWeeklyAddAllBtn" class="he-mini-btn he-mini-btn--primary" onclick="heAddAllVisibleWeeklyPizzas()">➕ Sumar visibles</button>
             </div>
             <div id="heWeeklyPickerGrid" class="he-wk-picker-grid"></div>
         </div>
@@ -1184,7 +1190,7 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
     var HE_CSRF = <?php echo json_encode($__csrf, JSON_UNESCAPED_UNICODE); ?>;
     var HE_MEDIA = <?php echo json_encode($home_media_lib, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); ?>;
     var HE_WEEKLY_CATALOG = <?php echo json_encode($__wk_picker_data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); ?>;
-    var HE_WEEKLY_MAX = 24;
+    var heLastVisibleWeeklyKeys = [];
     var heUploadCtx = null;
     var heLibCtx = null;
     var heGalCounter = <?php echo count($__gal_photos) + 1; ?>;
@@ -1400,11 +1406,13 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
     function heSyncWeeklyState() {
         var box = document.getElementById('homeWeeklySelectedSortable');
         var cntEl = document.getElementById('heWeeklySelCount');
+        var unitEl = document.getElementById('heWeeklySelUnit');
         var empEl = document.getElementById('heWeeklySelEmpty');
         var clrEl = document.getElementById('heWeeklyClearBtn');
         var rows = box ? box.querySelectorAll('.he-wk-sel-item') : [];
         var count = rows.length;
         if (cntEl) cntEl.textContent = String(count);
+        if (unitEl) unitEl.textContent = (count === 1) ? 'elegida' : 'elegidas';
         if (empEl) empEl.style.display = count > 0 ? 'none' : '';
         if (clrEl) clrEl.style.display = count > 0 ? '' : 'none';
         heRenderWeeklyPicker();
@@ -1451,12 +1459,25 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
         if (!box || !p) return;
         var selected = heGetSelectedWeeklyKeys();
         if (selected[key]) return;
-        if (Object.keys(selected).length >= HE_WEEKLY_MAX) {
-            alert('Máximo ' + HE_WEEKLY_MAX + ' pizzas en el carrusel del Home.');
-            return;
-        }
         box.appendChild(heBuildSelectedWeeklyRow(p));
         heSyncWeeklyState();
+    };
+
+    window.heAddAllVisibleWeeklyPizzas = function() {
+        var box = document.getElementById('homeWeeklySelectedSortable');
+        if (!box || !heLastVisibleWeeklyKeys.length) return;
+        var selected = heGetSelectedWeeklyKeys();
+        var added = 0;
+        heLastVisibleWeeklyKeys.forEach(function(key) {
+            var p = heWkByKey[key];
+            if (!p || selected[key]) return;
+            selected[key] = true;
+            box.appendChild(heBuildSelectedWeeklyRow(p));
+            added++;
+        });
+        if (added > 0) {
+            heSyncWeeklyState();
+        }
     };
 
     window.heRemoveWeeklyPizza = function(btn) {
@@ -1491,6 +1512,7 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
     window.heRenderWeeklyPicker = function() {
         var grid = document.getElementById('heWeeklyPickerGrid');
         var cntEl = document.getElementById('heWeeklyPickerCount');
+        var addAllBtn = document.getElementById('heWeeklyAddAllBtn');
         if (!grid) return;
 
         var q = ((document.getElementById('heWeeklySearch') || {}).value || '').trim().toLowerCase();
@@ -1498,7 +1520,6 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
         var onlyPhoto = !!((document.getElementById('heWeeklyOnlyPhoto') || {}).checked);
         var onlyVeg = !!((document.getElementById('heWeeklyOnlyVeg') || {}).checked);
         var selected = heGetSelectedWeeklyKeys();
-        var selCount = Object.keys(selected).length;
 
         var items = (Array.isArray(HE_WEEKLY_CATALOG) ? HE_WEEKLY_CATALOG : []).filter(function(p) {
             if (!p || !p.key) return false;
@@ -1512,8 +1533,19 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
             return true;
         });
 
+        heLastVisibleWeeklyKeys = items.map(function(p) { return p.key; });
+
         if (cntEl) {
             cntEl.textContent = items.length + ' ' + (items.length === 1 ? 'pizza encontrada' : 'pizzas encontradas');
+        }
+        if (addAllBtn) {
+            var pendingCount = items.reduce(function(acc, p) {
+                return acc + (selected[p.key] ? 0 : 1);
+            }, 0);
+            addAllBtn.disabled = (pendingCount === 0);
+            addAllBtn.textContent = pendingCount > 0
+                ? ('➕ Sumar visibles (' + pendingCount + ')')
+                : (items.length ? '✓ Visibles sumadas' : '➕ Sumar visibles');
         }
 
         if (!items.length) {
@@ -1523,7 +1555,6 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
 
         var html = items.map(function(p) {
             var isSel = !!selected[p.key];
-            var atLimit = !isSel && selCount >= HE_WEEKLY_MAX;
             var thumb = p.img
                 ? '<img class="he-wk-thumb" src="' + heEsc(p.img) + '" alt="" loading="lazy">'
                 : '<span class="he-wk-thumb he-wk-thumb--empty">Sin foto</span>';
@@ -1531,7 +1562,7 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
             if (p.is_current) badges += ' <span class="he-wk-badge he-wk-badge--current">Actual</span>';
             if (p.is_vegetarian) badges += ' <span class="he-wk-badge he-wk-badge--veg">🥬 Veg</span>';
             var desc = (p.description || '').trim();
-            var btnLabel = isSel ? '✓ En el Home (quitar)' : (atLimit ? 'Máximo 24 alcanzadas' : '➕ Sumar al Home');
+            var btnLabel = isSel ? '✓ En el Home (quitar)' : '➕ Sumar al Home';
 
             return '<div class="he-wk-pick-card' + (isSel ? ' is-selected' : '') + '">' +
                 '<div>' +
@@ -1544,7 +1575,7 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
                     '</div>' +
                     (desc ? '<div class="he-wk-pick-desc" style="margin-top:6px;">' + heEsc(desc) + '</div>' : '') +
                 '</div>' +
-                '<button type="button" class="he-wk-pick-btn" data-wk-toggle="' + heEsc(p.key) + '"' + (atLimit ? ' disabled' : '') + '>' + btnLabel + '</button>' +
+                '<button type="button" class="he-wk-pick-btn" data-wk-toggle="' + heEsc(p.key) + '">' + btnLabel + '</button>' +
             '</div>';
         }).join('');
 

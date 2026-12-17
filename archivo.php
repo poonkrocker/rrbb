@@ -39,6 +39,7 @@ $basePrefix = $basePath . '/';
 
 $cssVer        = (int)(@filemtime(__DIR__ . '/archivo.css') ?: 1);
 $cartaUrl      = 'https://carta.arrabbiata.com.ar/';
+$tiendaUrl     = 'https://tienda.arrabbiata.com.ar/';
 $canonicalUrl  = 'https://arrabbiata.com.ar/archivo';
 $voteEndpoint  = $basePrefix . 'archivo_vote.php';
 
@@ -177,7 +178,7 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
         <ul>
             <li><a href="<?php echo $h($basePrefix); ?>">Inicio</a></li>
             <li><a href="<?php echo $h($basePrefix . 'archivo'); ?>" class="is-active" aria-current="page">Archivo</a></li>
-            <li><a href="<?php echo $h($cartaUrl); ?>">Carta</a></li>
+            <li><a href="<?php echo $h($tiendaUrl); ?>">Tienda</a></li>
             <li><a href="<?php echo $h($cartaUrl); ?>" class="arch-nav-cta" data-cta="pedir-archivo-nav">Pedir</a></li>
         </ul>
     </nav>
@@ -322,7 +323,7 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
             <div class="arch-footer-links">
                 <a href="<?php echo $h($basePrefix); ?>">Inicio</a>
                 <a href="<?php echo $h($cartaUrl); ?>">Nuestra Carta</a>
-                <a href="https://tienda.arrabbiata.com.ar/">Tienda</a>
+                <a href="<?php echo $h($tiendaUrl); ?>">Tienda</a>
             </div>
             <div class="arch-footer-social">
                 <a href="https://www.instagram.com/arrabbiata.pizza" target="_blank" rel="noopener" aria-label="Instagram de Pizzería Arrabbiata">

@@ -18,7 +18,7 @@ function rrbbHomeSectionDefinitions(): array {
         ],
         'semanales' => [
             'label' => 'Carrusel de Pizzas de la semana',
-            'desc'  => 'Carrusel con ficha sobreimpresa de las pizzas semanales que elijas desde el editor.',
+            'desc'  => 'Carrusel con ficha sobreimpresa: muestra hasta 9 al azar en cada visita de las pizzas semanales que elijas.',
             'nav'   => 'Semanales',
             'href'  => '#semanales',
         ],
@@ -243,7 +243,6 @@ function rrbbNormalizeHomeConfig(array $raw): array {
             if ($cleanKey === '' || strlen($cleanKey) > 96) continue;
             if (!in_array($cleanKey, $pizzaKeys, true)) {
                 $pizzaKeys[] = $cleanKey;
-                if (count($pizzaKeys) >= 24) break;
             }
         }
     }
@@ -393,7 +392,7 @@ function rrbbResetHomeConfig(PDO $pdo): void {
 }}
 
 if (!function_exists('rrbbResolveHomeWeeklyCarousel')) {
-function rrbbResolveHomeWeeklyCarousel(PDO $pdo, array $semanalesCfg, ?array $preloadedCatalog = null): array {
+function rrbbResolveHomeWeeklyCarousel(PDO $pdo, array $semanalesCfg, ?array $preloadedCatalog = null, int $maxItems = 9, bool $randomize = true): array {
     require_once __DIR__ . '/_archivo_data.php';
     $catalog = is_array($preloadedCatalog) ? $preloadedCatalog : rrbbArchivoLoadCatalog($pdo);
     $all     = is_array($catalog['pizzas'] ?? null) ? $catalog['pizzas'] : [];
@@ -404,18 +403,44 @@ function rrbbResolveHomeWeeklyCarousel(PDO $pdo, array $semanalesCfg, ?array $pr
         }
     }
 
-    $items      = [];
+    $shuffleItems = static function (array $list): array {
+        $n = count($list);
+        for ($i = $n - 1; $i > 0; $i--) {
+            $j = random_int(0, $i);
+            if ($j !== $i) {
+                $tmp      = $list[$i];
+                $list[$i] = $list[$j];
+                $list[$j] = $tmp;
+            }
+        }
+        return $list;
+    };
+
+    $pool       = [];
+    $seenKeys   = [];
     $wantedKeys = is_array($semanalesCfg['pizza_keys'] ?? null) ? $semanalesCfg['pizza_keys'] : [];
     foreach ($wantedKeys as $wk) {
         $wkStr = (string)$wk;
-        if (isset($byKey[$wkStr])) {
-            $items[] = $byKey[$wkStr];
+        if ($wkStr !== '' && isset($byKey[$wkStr]) && !isset($seenKeys[$wkStr])) {
+            $seenKeys[$wkStr] = true;
+            $pool[] = $byKey[$wkStr];
         }
     }
 
+    $items      = [];
+    $poolCount  = 0;
     $isFallback = false;
-    if (empty($items) && !empty($all)) {
+    $limit      = $maxItems > 0 ? $maxItems : 9;
+
+    if (!empty($pool)) {
+        $poolCount = count($pool);
+        $items     = ($randomize && $poolCount > 1) ? $shuffleItems($pool) : $pool;
+        if ($maxItems > 0 && count($items) > $maxItems) {
+            $items = array_slice($items, 0, $maxItems);
+        }
+    } elseif (!empty($all)) {
         $isFallback = true;
+        $poolCount  = count($all);
         $withPhoto  = [];
         $noPhoto    = [];
         foreach ($all as $pz) {
@@ -425,14 +450,19 @@ function rrbbResolveHomeWeeklyCarousel(PDO $pdo, array $semanalesCfg, ?array $pr
                 $noPhoto[] = $pz;
             }
         }
-        $items = array_slice($withPhoto, 0, 6);
-        if (count($items) < 6 && !empty($noPhoto)) {
-            $items = array_merge($items, array_slice($noPhoto, 0, 6 - count($items)));
+        if ($randomize) {
+            if (count($withPhoto) > 1) $withPhoto = $shuffleItems($withPhoto);
+            if (count($noPhoto) > 1) $noPhoto = $shuffleItems($noPhoto);
+        }
+        $items = array_slice($withPhoto, 0, $limit);
+        if (count($items) < $limit && !empty($noPhoto)) {
+            $items = array_merge($items, array_slice($noPhoto, 0, $limit - count($items)));
         }
     }
 
     return [
         'items'            => $items,
+        'pool_count'       => $poolCount,
         'is_auto_fallback' => $isFallback,
         'total_catalog'    => count($all),
     ];

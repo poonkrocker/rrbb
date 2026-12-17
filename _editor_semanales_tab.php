@@ -732,7 +732,7 @@ $__postForm = function (string $action, string $label, string $confirm, string $
                     syncHomeByEntryKey(res.data.pizza_key||reqEntryKey,!!res.data.in_home);
                     if(curKey&&PZ[curKey]) renderModalHome(PZ[curKey]);
                     if(hs){
-                        var c=typeof res.data.count==='number'?(' ('+res.data.count+'/24 en el Home)'):'';
+                        var c=typeof res.data.count==='number'?(' ('+res.data.count+' en el Home)'):'';
                         hs.textContent=(res.data.in_home?'Agregada al Home ✓':'Quitada del Home ✓')+c;
                         hs.className='wkb-filt-status ok';
                     }

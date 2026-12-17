@@ -1304,13 +1304,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $keys = is_array($cfg['semanales']['pizza_keys'] ?? null) ? $cfg['semanales']['pizza_keys'] : [];
                 if ($inHome) {
                     if (!in_array($pizzaKey, $keys, true)) {
-                        if (count($keys) >= 24) {
-                            if ($isAjax) $sendJson(['ok' => false, 'error' => 'Máximo 24 pizzas en el carrusel del Home.'], 400);
-                            $errors[] = 'Máximo 24 pizzas en el carrusel del Home.';
-                            $pizzaKey = '';
-                        } else {
-                            $keys[] = $pizzaKey;
-                        }
+                        $keys[] = $pizzaKey;
                     }
                 } else {
                     $keys = array_values(array_filter($keys, static fn(string $k): bool => $k !== $pizzaKey));
