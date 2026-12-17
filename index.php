@@ -31,6 +31,11 @@ $json_flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRIN
 $home_cfg        = rrbbGetHomeConfig($pdo);
 $home_hidden_map = array_fill_keys($home_cfg['hidden_sections'] ?? [], true);
 $home_sec_defs   = rrbbHomeSectionDefinitions();
+$home_weekly_carousel = ['items' => [], 'is_auto_fallback' => false, 'total_catalog' => 0];
+if (empty($home_hidden_map['semanales'])) {
+    $home_weekly_carousel = rrbbResolveHomeWeeklyCarousel($pdo, $home_cfg['semanales'] ?? []);
+}
+$has_weekly_carousel = !empty($home_weekly_carousel['items']) && empty($home_hidden_map['semanales']);
 
 // ---- Datos de la TIENDA (compartido con tienda/index.php) ----
 require __DIR__ . '/_store_data.php';
@@ -169,6 +174,7 @@ $analytics_defer_third_party = true;
                 <?php foreach ($home_cfg['section_order'] as $secKey):
                     if (!empty($home_hidden_map[$secKey])) continue;
                     if ($secKey === 'tienda' && !$has_store_products) continue;
+                    if ($secKey === 'semanales' && !$has_weekly_carousel) continue;
                     $def = $home_sec_defs[$secKey] ?? null;
                     if (!$def || $def['nav'] === '' || $def['href'] === '') continue;
                 ?>
@@ -259,6 +265,126 @@ $analytics_defer_third_party = true;
                         </div>
                         <?php endforeach; ?>
                     </div>
+                </div>
+                <?php endif; ?>
+            </div>
+        </section>
+
+        <?php elseif ($secKey === 'semanales' && $has_weekly_carousel):
+            $wk_cfg   = $home_cfg['semanales'];
+            $wk_items = $home_weekly_carousel['items'];
+            $wk_total = count($wk_items);
+        ?>
+        <!-- Carrusel de Pizzas de la semana -->
+        <section id="semanales" class="section home-section home-semanales" aria-label="Carrusel de Pizzas de la semana">
+            <div class="home-wrap">
+                <div class="home-section-head">
+                    <h2 class="home-section-title"><?php echo htmlspecialchars((string)$wk_cfg['title'], ENT_QUOTES, 'UTF-8'); ?></h2>
+                    <?php if (trim((string)$wk_cfg['subtitle']) !== ''): ?>
+                    <p class="home-section-sub"><?php echo htmlspecialchars((string)$wk_cfg['subtitle'], ENT_QUOTES, 'UTF-8'); ?></p>
+                    <?php endif; ?>
+                </div>
+
+                <div class="home-wk-carousel"
+                     data-autoplay="<?php echo !empty($wk_cfg['autoplay']) ? '1' : '0'; ?>"
+                     role="region"
+                     aria-roledescription="carrusel"
+                     aria-label="Pizzas de la semana destacadas">
+                    <?php if ($wk_total > 1): ?>
+                    <button type="button" class="home-wk-arrow home-wk-arrow--prev" aria-label="Pizza anterior">‹</button>
+                    <?php endif; ?>
+
+                    <div class="home-wk-track<?php echo $wk_total <= 2 ? ' home-wk-track--centered' : ''; ?>" tabindex="0">
+                        <?php foreach ($wk_items as $wkIdx => $pz):
+                            $pzKey     = (string)($pz['key'] ?? '');
+                            $pzName    = (string)($pz['name'] ?? '');
+                            $pzShort   = (string)($pz['week_short'] ?? '');
+                            $pzDesc    = trim((string)($pz['description'] ?? ''));
+                            $pzImg     = (string)($pz['img'] ?? '');
+                            $pzSrcset  = (string)($pz['img_srcset'] ?? '');
+                            $pzAlt     = (string)($pz['img_alt'] ?? $pzName);
+                            $pzIngs    = is_array($pz['ingredients'] ?? null) ? $pz['ingredients'] : [];
+                            $maxWkIngs = 4;
+                        ?>
+                        <article class="home-wk-slide" aria-roledescription="diapositiva" aria-label="<?php echo htmlspecialchars(($wkIdx + 1) . ' de ' . $wk_total . ': ' . $pzName, ENT_QUOTES, 'UTF-8'); ?>">
+                            <a class="home-wk-card"
+                               href="archivo?pizza=<?php echo rawurlencode($pzKey); ?>"
+                               data-cta="ver-semanal-home">
+                                <?php if (!empty($pz['has_photo']) && $pzImg !== ''): ?>
+                                <img class="home-wk-img"
+                                     src="<?php echo htmlspecialchars($pzImg, ENT_QUOTES, 'UTF-8'); ?>"
+                                     <?php if ($pzSrcset !== ''): ?>
+                                     srcset="<?php echo htmlspecialchars($pzSrcset, ENT_QUOTES, 'UTF-8'); ?>"
+                                     sizes="(max-width: 719px) 86vw, (max-width: 1023px) 46vw, 340px"
+                                     <?php endif; ?>
+                                     alt="<?php echo htmlspecialchars($pzAlt, ENT_QUOTES, 'UTF-8'); ?>"
+                                     width="640"
+                                     height="800"
+                                     loading="lazy"
+                                     decoding="async"
+                                     onerror="this.style.display='none'">
+                                <?php else: ?>
+                                <div class="home-wk-no-photo" aria-hidden="true">🍕</div>
+                                <?php endif; ?>
+                                <div class="home-wk-scrim" aria-hidden="true"></div>
+                                <div class="home-wk-top">
+                                    <span class="home-wk-date"><?php echo htmlspecialchars($pzShort, ENT_QUOTES, 'UTF-8'); ?></span>
+                                    <div class="home-wk-top-badges">
+                                        <?php if (!empty($pz['is_current'])): ?>
+                                        <span class="home-wk-pill home-wk-pill--current">¡Esta semana!</span>
+                                        <?php endif; ?>
+                                        <?php if (!empty($pz['is_vegetarian'])): ?>
+                                        <span class="home-wk-pill home-wk-pill--veg">🥬 Vegetariana</span>
+                                        <?php endif; ?>
+                                    </div>
+                                </div>
+                                <div class="home-wk-ficha">
+                                    <span class="home-wk-kicker"><?php echo !empty($pz['is_current']) ? 'En carta esta semana' : 'Edición semanal'; ?></span>
+                                    <h3 class="home-wk-name"><?php echo htmlspecialchars($pzName, ENT_QUOTES, 'UTF-8'); ?></h3>
+                                    <span class="home-wk-rule" aria-hidden="true"></span>
+                                    <?php if ($pzDesc !== ''): ?>
+                                    <p class="home-wk-desc"><?php echo htmlspecialchars($pzDesc, ENT_QUOTES, 'UTF-8'); ?></p>
+                                    <?php endif; ?>
+                                    <?php if (!empty($wk_cfg['show_ingredients']) && !empty($pzIngs)): ?>
+                                    <div class="home-wk-ings">
+                                        <?php foreach (array_slice($pzIngs, 0, $maxWkIngs) as $wkIng): ?>
+                                        <span class="home-wk-ing"><?php echo htmlspecialchars((string)($wkIng['label'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></span>
+                                        <?php endforeach; ?>
+                                        <?php if (count($pzIngs) > $maxWkIngs): ?>
+                                        <span class="home-wk-ing home-wk-ing--more">+<?php echo count($pzIngs) - $maxWkIngs; ?></span>
+                                        <?php endif; ?>
+                                    </div>
+                                    <?php endif; ?>
+                                    <span class="home-wk-more">Ver ficha en el archivo →</span>
+                                </div>
+                            </a>
+                        </article>
+                        <?php endforeach; ?>
+                    </div>
+
+                    <?php if ($wk_total > 1): ?>
+                    <button type="button" class="home-wk-arrow home-wk-arrow--next" aria-label="Siguiente pizza">›</button>
+                    <?php endif; ?>
+                </div>
+
+                <?php if ($wk_total > 1): ?>
+                <div class="home-wk-controls">
+                    <div class="home-wk-dots" role="tablist" aria-label="Elegir pizza semanal">
+                        <?php foreach ($wk_items as $wkIdx => $pz): ?>
+                        <button type="button"
+                                class="home-wk-dot<?php echo $wkIdx === 0 ? ' is-active' : ''; ?>"
+                                data-idx="<?php echo $wkIdx; ?>"
+                                aria-label="<?php echo htmlspecialchars('Ir a ' . (string)($pz['name'] ?? ('pizza ' . ($wkIdx + 1))), ENT_QUOTES, 'UTF-8'); ?>"
+                                aria-pressed="<?php echo $wkIdx === 0 ? 'true' : 'false'; ?>"></button>
+                        <?php endforeach; ?>
+                    </div>
+                    <span class="home-wk-counter" aria-live="polite">1 / <?php echo $wk_total; ?></span>
+                </div>
+                <?php endif; ?>
+
+                <?php if (!empty($wk_cfg['show_cta']) && trim((string)$wk_cfg['cta_text']) !== ''): ?>
+                <div class="home-wk-footer">
+                    <a class="home-btn home-btn-secondary" href="archivo" data-cta="ver-archivo-home"><?php echo htmlspecialchars((string)$wk_cfg['cta_text'], ENT_QUOTES, 'UTF-8'); ?></a>
                 </div>
                 <?php endif; ?>
             </div>
@@ -475,6 +601,188 @@ document.addEventListener('DOMContentLoaded', function() {
             }
         }
     }
+
+    document.querySelectorAll('.home-wk-carousel').forEach(function(carousel) {
+        const track = carousel.querySelector('.home-wk-track');
+        if (!track) return;
+        const slides = Array.from(track.querySelectorAll('.home-wk-slide'));
+        if (!slides.length) return;
+
+        const sec = carousel.closest('.home-semanales') || carousel.parentNode;
+        const prevBtn = carousel.querySelector('.home-wk-arrow--prev');
+        const nextBtn = carousel.querySelector('.home-wk-arrow--next');
+        const controls = sec ? sec.querySelector('.home-wk-controls') : null;
+        const dots = controls ? Array.from(controls.querySelectorAll('.home-wk-dot')) : [];
+        const counterEl = controls ? controls.querySelector('.home-wk-counter') : null;
+
+        let activeIdx = 0;
+        let rafPending = false;
+        let hasOverflow = false;
+        let autoplayTimer = null;
+        let isPaused = false;
+        const wantsAutoplay = carousel.getAttribute('data-autoplay') === '1' && !prefersReduced;
+
+        function slideTargetLeft(idx) {
+            const clamped = Math.max(0, Math.min(slides.length - 1, idx));
+            const baseLeft = slides[0] ? slides[0].offsetLeft : 0;
+            return Math.max(0, slides[clamped].offsetLeft - baseLeft);
+        }
+
+        function updateUi(idx) {
+            activeIdx = idx;
+            dots.forEach(function(d, i) {
+                const on = (i === idx);
+                d.classList.toggle('is-active', on);
+                d.setAttribute('aria-pressed', on ? 'true' : 'false');
+            });
+            if (counterEl) {
+                counterEl.textContent = (idx + 1) + ' / ' + slides.length;
+            }
+        }
+
+        function syncActiveFromScroll() {
+            const cur = track.scrollLeft;
+            const baseLeft = slides[0] ? slides[0].offsetLeft : 0;
+            let bestIdx = 0;
+            let bestDist = Infinity;
+            for (let i = 0; i < slides.length; i++) {
+                const d = Math.abs((slides[i].offsetLeft - baseLeft) - cur);
+                if (d < bestDist) {
+                    bestDist = d;
+                    bestIdx = i;
+                }
+            }
+            updateUi(bestIdx);
+        }
+
+        function goTo(idx) {
+            const clamped = Math.max(0, Math.min(slides.length - 1, idx));
+            const left = (clamped === slides.length - 1)
+                ? Math.min(slideTargetLeft(clamped), Math.max(0, track.scrollWidth - track.clientWidth))
+                : slideTargetLeft(clamped);
+            track.scrollTo({ left: left, behavior: prefersReduced ? 'auto' : 'smooth' });
+            updateUi(clamped);
+        }
+
+        function step(delta) {
+            if (!hasOverflow) return;
+            const atStart = track.scrollLeft <= 6;
+            const atEnd = track.scrollLeft + track.clientWidth >= track.scrollWidth - 6;
+            if (delta > 0) {
+                if (atEnd || activeIdx >= slides.length - 1) {
+                    goTo(0);
+                } else {
+                    goTo(activeIdx + 1);
+                }
+            } else {
+                if (atStart || activeIdx <= 0) {
+                    goTo(slides.length - 1);
+                } else {
+                    goTo(activeIdx - 1);
+                }
+            }
+        }
+
+        function stopAutoplay() {
+            if (autoplayTimer) {
+                clearInterval(autoplayTimer);
+                autoplayTimer = null;
+            }
+        }
+
+        function startAutoplay() {
+            stopAutoplay();
+            if (!wantsAutoplay || !hasOverflow || isPaused || document.hidden) return;
+            autoplayTimer = setInterval(function() {
+                step(1);
+            }, 6000);
+        }
+
+        function checkOverflow() {
+            hasOverflow = track.scrollWidth > track.clientWidth + 4;
+            if (prevBtn) prevBtn.hidden = !hasOverflow;
+            if (nextBtn) nextBtn.hidden = !hasOverflow;
+            if (controls) controls.hidden = !hasOverflow || slides.length <= 1;
+            if (hasOverflow) {
+                startAutoplay();
+            } else {
+                stopAutoplay();
+            }
+        }
+
+        track.addEventListener('scroll', function() {
+            if (rafPending) return;
+            rafPending = true;
+            window.requestAnimationFrame(function() {
+                rafPending = false;
+                syncActiveFromScroll();
+            });
+        }, { passive: true });
+
+        if (prevBtn) {
+            prevBtn.addEventListener('click', function() {
+                step(-1);
+                startAutoplay();
+            });
+        }
+        if (nextBtn) {
+            nextBtn.addEventListener('click', function() {
+                step(1);
+                startAutoplay();
+            });
+        }
+        dots.forEach(function(dot) {
+            dot.addEventListener('click', function() {
+                const target = Number(dot.dataset.idx);
+                if (!Number.isNaN(target)) {
+                    goTo(target);
+                    startAutoplay();
+                }
+            });
+        });
+
+        carousel.addEventListener('keydown', function(e) {
+            if (e.key === 'ArrowLeft') {
+                e.preventDefault();
+                step(-1);
+                startAutoplay();
+            } else if (e.key === 'ArrowRight') {
+                e.preventDefault();
+                step(1);
+                startAutoplay();
+            }
+        });
+
+        ['mouseenter', 'focusin', 'pointerdown', 'touchstart'].forEach(function(ev) {
+            carousel.addEventListener(ev, function() {
+                isPaused = true;
+                stopAutoplay();
+            }, { passive: true });
+        });
+        carousel.addEventListener('mouseleave', function() {
+            isPaused = false;
+            startAutoplay();
+        });
+        carousel.addEventListener('focusout', function() {
+            setTimeout(function() {
+                if (!carousel.contains(document.activeElement)) {
+                    isPaused = false;
+                    startAutoplay();
+                }
+            }, 0);
+        });
+        document.addEventListener('visibilitychange', function() {
+            if (document.hidden) {
+                stopAutoplay();
+            } else {
+                startAutoplay();
+            }
+        });
+
+        window.addEventListener('resize', checkOverflow);
+        checkOverflow();
+        syncActiveFromScroll();
+    });
 });
 </script>
 </body>

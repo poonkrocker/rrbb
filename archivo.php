@@ -1209,9 +1209,15 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
         });
 
         // Inicializar
+        var initialPizzaKey = window.URLSearchParams
+            ? (new URLSearchParams(window.location.search)).get('pizza')
+            : null;
         readUrlParams();
         elSearch.value = state.q;
         applyAndRender();
+        if (initialPizzaKey && pizzaByKey[initialPizzaKey]) {
+            openModal(initialPizzaKey);
+        }
     })();
     </script>
 </body>

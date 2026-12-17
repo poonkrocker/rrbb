@@ -130,6 +130,10 @@ foreach (glob(__DIR__ . '/data/pizzas_semana_*.json') ?: [] as $__jf) {
 }
 usort($__filtCounts, fn($a, $b) => ($b['count'] <=> $a['count']) ?: strcasecmp($a['label'], $b['label']));
 $__allFilterTags = array_values(array_column($__filtCounts, 'label'));
+$__homeCarouselKeys = array_fill_keys(
+    is_array($home_cfg['semanales']['pizza_keys'] ?? null) ? $home_cfg['semanales']['pizza_keys'] : [],
+    true
+);
 foreach ($__weeks as $__w) foreach ($__w['entries'] as $__e) {
     $__entryKey = rrbbArchivoBuildPizzaKey((string)$__w['thu'], (string)$__e['nombre']);
     $__pzData[$__e['_key']] = [
@@ -156,6 +160,7 @@ foreach ($__weeks as $__w) foreach ($__w['entries'] as $__e) {
         'veg_manual' => $__e['_veg']['manual'] ?? null,
         'veg_auto'   => !empty($__e['_veg']['auto_value']),
         'veg_meat'   => array_values($__e['_veg']['matched_meat'] ?? []),
+        'in_home'    => !empty($__homeCarouselKeys[$__entryKey]),
     ];
 }
 $__months = ['', 'Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
@@ -185,6 +190,11 @@ $__fmt = fn($ymd) => date('d/m', strtotime($ymd));
 .wkb-tag{display:inline-block;font-size:.65rem;padding:1px 6px;border-radius:6px;margin-top:2px;background:#eee}
 .wkb-tag.red{background:#fde8e8;color:#b71c1c}.wkb-tag.yel{background:#fff4dc;color:#8a6100}.wkb-tag.grn{background:#e6f6ea;color:#1b6b2f}
 .wkb-tag.veg{background:#dcfce7;color:#166534;border:1px solid #86efac}
+.wkb-tag.home{background:#dbeafe;color:#1e40af;border:1px solid #93c5fd;font-weight:700}
+.wkb-home-btn{cursor:pointer;border:1px solid #93c5fd;background:#eff6ff;color:#1e40af;border-radius:8px;padding:7px 12px;font-size:.82rem;font-weight:700;width:100%;transition:background .15s,color .15s,border-color .15s}
+.wkb-home-btn:hover{background:#dbeafe}
+.wkb-home-btn.on{background:#1A5FBF;border-color:#1A5FBF;color:#fff}
+.wkb-home-btn.on:hover{background:#154da0;border-color:#154da0}
 .wkb-veg-toggle{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
 .wkb-veg-btn{cursor:pointer;border:1px solid #bbb;background:#f7f7f7;color:#333;border-radius:999px;padding:4px 11px;font-size:.78rem;font-weight:700}
 .wkb-veg-btn.on[data-veg-val="auto"]{background:#222;color:#fff;border-color:#222}
@@ -296,9 +306,10 @@ $__thumb = fn($e) => $e['_img'] ? '<img src="' . $__h($e['_img']) . '" alt="" lo
         <?php foreach ($__w['entries'] as $__e):
             $__ePend = !$__e['_db'] || !$__e['_meta_ok'] || !empty($__e['_img_remote']) || !empty($__e['_db_noimg']);
             $__eVeg  = !empty($__e['_veg']['is_vegetarian']);
+            $__eHome = !empty($__pzData[$__e['_key']]['in_home']);
         ?>
             <div class="wkb-pz wkb-open" data-pz="<?php echo $__h($__e['_key']); ?>" data-pz-key="<?php echo $__h($__e['_key']); ?>" data-veg="<?php echo $__eVeg ? 1 : 0; ?>" data-pz-missing="<?php echo $__ePend ? 1 : 0; ?>" role="button" tabindex="0" style="cursor:pointer"><?php echo $__thumb($__e); ?>
-                <div><b><?php echo $__h($__e['nombre']); ?></b><br><?php echo $__tags($__e); ?> <span class="wkb-tag veg" data-veg-badge="<?php echo $__h($__e['_key']); ?>"<?php echo $__eVeg ? '' : ' style="display:none"'; ?>>🥬 Vegetariana</span><br><?php echo $__pzAction($__e, $__defaultCat); ?></div></div>
+                <div><b><?php echo $__h($__e['nombre']); ?></b><br><?php echo $__tags($__e); ?> <span class="wkb-tag veg" data-veg-badge="<?php echo $__h($__e['_key']); ?>"<?php echo $__eVeg ? '' : ' style="display:none"'; ?>>🥬 Vegetariana</span> <span class="wkb-tag home" data-home-badge="<?php echo $__h($__e['_key']); ?>"<?php echo $__eHome ? '' : ' style="display:none"'; ?>>🏠 Home</span><br><?php echo $__pzAction($__e, $__defaultCat); ?></div></div>
         <?php endforeach; ?>
     </div>
 <?php endforeach; if ($__curM) echo '</div></div>'; ?>
@@ -315,13 +326,14 @@ $__thumb = fn($e) => $e['_img'] ? '<img src="' . $__h($e['_img']) . '" alt="" lo
             <td colspan="6"><?php echo $pend ? '❌ FALTA pizza' : '⏳ Por venir'; ?><?php if (!empty($__wkNotes[$thu])) echo ' — <i style="font-weight:400">' . $__h($__wkNotes[$thu]) . '</i>'; ?></td></tr>
         <?php else: foreach ($__w['entries'] as $__e):
             $pend = !$__e['_db'] || !$__e['_meta_ok'] || (!empty($__e['_img_remote']) || !empty($__e['_db_noimg']));
-            $__eVeg = !empty($__e['_veg']['is_vegetarian']); ?>
+            $__eVeg  = !empty($__e['_veg']['is_vegetarian']);
+            $__eHome = !empty($__pzData[$__e['_key']]['in_home']); ?>
         <tr data-missing="<?php echo $pend ? 1 : 0; ?>" data-veg="<?php echo $__eVeg ? 1 : 0; ?>" data-pz-row="<?php echo $__h($__e['_key']); ?>"><td><?php echo (int)$__w['n']; ?></td><td><?php echo $range; ?></td>
             <td class="wkb-open" data-pz="<?php echo $__h($__e['_key']); ?>" style="cursor:pointer"><?php echo $__thumb($__e); ?></td>
             <td class="wkb-open" data-pz="<?php echo $__h($__e['_key']); ?>" style="cursor:pointer"><b style="text-decoration:underline dotted"><?php echo $__h($__e['nombre']); ?></b><?php if (!empty($__e['notas'])): ?><span class="wkb-note"><?php echo $__h($__e['notas']); ?></span><?php endif; ?></td>
             <td><?php echo $__h(implode(', ', $__e['ingredientes'] ?? [])); ?><?php if ($__e['_idx'] >= 0): ?><br><span data-filt-cell="<?php echo $__h($__e['_key']); ?>"><?php if (!empty($__e['ingredientes_filtro'])): ?><small style="color:#555">🏷️ Filtro: <?php echo $__h(implode(', ', $__e['ingredientes_filtro'])); ?></small><?php else: ?><small style="color:#a60">sin ingredientes_filtro</small><?php endif; ?></span><?php endif; ?></td>
             <td><?php $pr = $__e['precio'] ?? ($__e['_db']['price'] ?? null); echo $pr ? '$' . number_format((float)$pr, 0, ',', '.') : '—'; ?></td>
-            <td><?php echo $__tags($__e); ?> <span class="wkb-tag veg" data-veg-badge="<?php echo $__h($__e['_key']); ?>"<?php echo $__eVeg ? '' : ' style="display:none"'; ?>>🥬 Vegetariana</span></td>
+            <td><?php echo $__tags($__e); ?> <span class="wkb-tag veg" data-veg-badge="<?php echo $__h($__e['_key']); ?>"<?php echo $__eVeg ? '' : ' style="display:none"'; ?>>🥬 Vegetariana</span> <span class="wkb-tag home" data-home-badge="<?php echo $__h($__e['_key']); ?>"<?php echo $__eHome ? '' : ' style="display:none"'; ?>>🏠 Home</span></td>
             <td><button type="button" class="wkb-btn wkb-open-ig" data-pz="<?php echo $__h($__e['_key']); ?>" style="font-size:.7rem;padding:2px 8px;background:#CC1414;color:#F8F6F2;border-color:#CC1414" title="Abrir generador de Instagram">📸 IG</button> <?php echo $__pzAction($__e, $__defaultCat); ?>
                 <?php if ($__e['_db']): ?><a class="wkb-btn" style="text-decoration:none;font-size:.7rem" href="editor.php?tab=carta#item-<?php echo (int)$__e['_db']['id']; ?>">✏️ Editar</a><?php endif; ?></td></tr>
         <?php endforeach; endif; endforeach; ?>
@@ -398,7 +410,9 @@ $__postForm = function (string $action, string $label, string $confirm, string $
     <h3 id="wkb-m-name" style="margin:12px 0 2px"></h3>
     <div id="wkb-m-week" style="font-size:.8rem;color:#666"></div>
     <div id="wkb-m-price" style="font-weight:700;margin-top:4px"></div>
-    <div style="margin-top:10px">
+    <div style="margin-top:10px;display:grid;gap:6px">
+      <button type="button" id="wkb-m-home-toggle" class="wkb-home-btn">🏠 Mostrar en el carrusel del Home</button>
+      <div id="wkb-m-home-status" class="wkb-filt-status" style="min-height:0"></div>
       <button type="button" id="wkb-m-ig-open" class="wkb-btn" style="background:#CC1414;color:#F8F6F2;border-color:#CC1414;font-weight:700;width:100%">📸 Publicaciones para Instagram</button>
     </div>
     <h4 style="margin:12px 0 4px">Dieta (sin carnes)</h4>
@@ -542,6 +556,26 @@ $__postForm = function (string $action, string $label, string $confirm, string $
             el.style.display=(p&&p.veg)?'':'none';
         });
     }
+    function renderModalHome(p){
+        var btn=$('wkb-m-home-toggle');
+        if(!btn) return;
+        var active=!!(p&&p.in_home);
+        btn.classList.toggle('on',active);
+        btn.textContent=active?'✓ En el carrusel del Home (quitar)':'🏠 Mostrar en el carrusel del Home';
+        btn.disabled=!(p&&p.entry_key);
+    }
+    function syncHomeByEntryKey(entryKey, inHome){
+        Object.keys(PZ).forEach(function(k){
+            if(PZ[k]&&PZ[k].entry_key===entryKey){
+                PZ[k].in_home=!!inHome;
+                document.querySelectorAll('[data-home-badge]').forEach(function(el){
+                    if(el.getAttribute('data-home-badge')===k){
+                        el.style.display=inHome?'':'none';
+                    }
+                });
+            }
+        });
+    }
     function refreshStatVeg(){
         var el=$('wkb-stat-veg');
         if(!el) return;
@@ -628,6 +662,8 @@ $__postForm = function (string $action, string $label, string $confirm, string $
         var im=$('wkb-m-img'); if(p.img){im.src=p.img;im.style.display='block'}else{im.style.display='none'}
         var vs=$('wkb-m-veg-status'); if(vs){vs.textContent='';vs.className='wkb-filt-status';}
         renderModalVeg(p);
+        var hs=$('wkb-m-home-status'); if(hs){hs.textContent='';hs.className='wkb-filt-status';}
+        renderModalHome(p);
         var ul=$('wkb-m-ing'); ul.innerHTML=''; (p.ing||[]).forEach(function(x){var li=document.createElement('li');li.textContent=x;ul.appendChild(li)});
         renderFiltList(p.filt||[]);
         var ff=$('wkb-m-filt-form'), fr=$('wkb-m-filt-readonly'), fs=$('wkb-m-filt-status');
@@ -668,6 +704,46 @@ $__postForm = function (string $action, string $label, string $confirm, string $
                 close();
                 window.RRBBMarketing.open(PZ[curKey]);
             }
+        });
+    }
+    var homeBtn=$('wkb-m-home-toggle');
+    if(homeBtn){
+        homeBtn.addEventListener('click',function(){
+            if(!curKey||!PZ[curKey]||!PZ[curKey].entry_key) return;
+            var p=PZ[curKey];
+            var reqEntryKey=p.entry_key;
+            var nextVal=!p.in_home;
+            var hs=$('wkb-m-home-status');
+            homeBtn.disabled=true;
+            if(hs){hs.textContent='Guardando…';hs.className='wkb-filt-status';}
+            var fd=new FormData();
+            fd.append('csrf_token',WKB_CSRF);
+            fd.append('active_tab','semanales');
+            fd.append('action','weekly_board_toggle_home_carousel');
+            fd.append('pizza_key',reqEntryKey);
+            fd.append('in_home',nextVal?'1':'0');
+            fd.append('ajax','1');
+            fetch('editor.php',{method:'POST',body:fd,credentials:'same-origin'})
+                .then(function(r){return r.json().then(function(d){return {ok:r.ok,data:d}})})
+                .then(function(res){
+                    if(!res.ok||!res.data||!res.data.ok){
+                        throw new Error((res.data&&res.data.error)||'Error al guardar.');
+                    }
+                    syncHomeByEntryKey(res.data.pizza_key||reqEntryKey,!!res.data.in_home);
+                    if(curKey&&PZ[curKey]) renderModalHome(PZ[curKey]);
+                    if(hs){
+                        var c=typeof res.data.count==='number'?(' ('+res.data.count+'/24 en el Home)'):'';
+                        hs.textContent=(res.data.in_home?'Agregada al Home ✓':'Quitada del Home ✓')+c;
+                        hs.className='wkb-filt-status ok';
+                    }
+                })
+                .catch(function(err){
+                    if(hs){hs.textContent=err&&err.message?err.message:'Error al guardar.';hs.className='wkb-filt-status err';}
+                })
+                .finally(function(){
+                    if(curKey&&PZ[curKey]) renderModalHome(PZ[curKey]);
+                    else homeBtn.disabled=false;
+                });
         });
     }
     var vegCtrls=$('wkb-m-veg-controls');

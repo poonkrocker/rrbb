@@ -1284,6 +1284,55 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 }
             }
 
+        } elseif ($action === 'weekly_board_toggle_home_carousel') {
+            $isAjax   = !empty($_POST['ajax']);
+            $pizzaKey = preg_replace('/[^a-z0-9_-]/', '', strtolower(trim((string)($_POST['pizza_key'] ?? '')))) ?? '';
+            $inHome   = !empty($_POST['in_home']) && (string)$_POST['in_home'] !== '0';
+
+            $sendJson = static function (array $payload, int $status = 200): void {
+                http_response_code($status);
+                header('Content-Type: application/json; charset=utf-8');
+                echo json_encode($payload, JSON_UNESCAPED_UNICODE);
+                exit;
+            };
+
+            if ($pizzaKey === '' || strlen($pizzaKey) > 96) {
+                if ($isAjax) $sendJson(['ok' => false, 'error' => 'Clave de pizza inválida.'], 400);
+                $errors[] = 'Clave de pizza inválida.';
+            } else {
+                $cfg  = rrbbGetHomeConfig($pdo);
+                $keys = is_array($cfg['semanales']['pizza_keys'] ?? null) ? $cfg['semanales']['pizza_keys'] : [];
+                if ($inHome) {
+                    if (!in_array($pizzaKey, $keys, true)) {
+                        if (count($keys) >= 24) {
+                            if ($isAjax) $sendJson(['ok' => false, 'error' => 'Máximo 24 pizzas en el carrusel del Home.'], 400);
+                            $errors[] = 'Máximo 24 pizzas en el carrusel del Home.';
+                            $pizzaKey = '';
+                        } else {
+                            $keys[] = $pizzaKey;
+                        }
+                    }
+                } else {
+                    $keys = array_values(array_filter($keys, static fn(string $k): bool => $k !== $pizzaKey));
+                }
+                if ($pizzaKey !== '') {
+                    $cfg['semanales']['pizza_keys'] = $keys;
+                    rrbbSaveHomeConfig($pdo, $cfg);
+                    touchSeoLastmod($pdo);
+                    if ($isAjax) {
+                        $sendJson([
+                            'ok'        => true,
+                            'pizza_key' => $pizzaKey,
+                            'in_home'   => $inHome,
+                            'count'     => count($keys),
+                        ]);
+                    }
+                    $success[] = $inHome
+                        ? 'Pizza agregada al carrusel del Home.'
+                        : 'Pizza quitada del carrusel del Home.';
+                }
+            }
+
         } elseif ($action === 'weekly_board_restore') {
             $y  = (int)($_POST['year'] ?? 0);
             $bn = basename((string)($_POST['backup'] ?? ''));
@@ -2224,6 +2273,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $featuredIds = isset($_POST['carta_featured_ids']) && is_array($_POST['carta_featured_ids'])
                 ? array_map('intval', $_POST['carta_featured_ids'])
                 : [];
+            $semanalesPizzaKeys = isset($_POST['semanales_pizza_keys']) && is_array($_POST['semanales_pizza_keys'])
+                ? array_values(array_map('strval', $_POST['semanales_pizza_keys']))
+                : [];
 
             $newCfg = [
                 'hero' => [
@@ -2243,6 +2295,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     'featured_photos' => $featPhotos,
                     'gallery_title'   => (string)($_POST['nosotros_gallery_title'] ?? ''),
                     'gallery_photos'  => $galPhotos,
+                ],
+                'semanales' => [
+                    'title'            => (string)($_POST['semanales_title'] ?? ''),
+                    'subtitle'         => (string)($_POST['semanales_subtitle'] ?? ''),
+                    'cta_text'         => (string)($_POST['semanales_cta_text'] ?? ''),
+                    'show_cta'         => !empty($_POST['semanales_show_cta']),
+                    'show_ingredients' => !empty($_POST['semanales_show_ingredients']),
+                    'autoplay'         => !empty($_POST['semanales_autoplay']),
+                    'pizza_keys'       => $semanalesPizzaKeys,
                 ],
                 'carta' => [
                     'title'               => (string)($_POST['carta_title'] ?? ''),
@@ -2448,6 +2509,7 @@ $__raw_tab = (string)($_GET['tab'] ?? $_POST['active_tab'] ?? 'carta');
 $active_editor_tab = in_array($__raw_tab, ['carta', 'ajustes', 'home', 'semanales'], true) ? $__raw_tab : 'carta';
 $home_cfg          = rrbbGetHomeConfig($pdo);
 $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary() : ['images' => [], 'videos' => []];
+$home_weekly_catalog = ($active_editor_tab === 'home') ? rrbbArchivoLoadCatalog($pdo) : ['pizzas' => [], 'years' => []];
 $weekly_veg_overrides = ($active_editor_tab === 'carta')
     ? rrbbLoadWeeklyVegetarianOverrides(__DIR__ . '/data')
     : ['by_id' => [], 'by_name' => []];

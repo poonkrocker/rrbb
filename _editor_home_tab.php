@@ -11,17 +11,65 @@
  *   - Subida directa de fotos/video a /Uploads y selector de biblioteca existente
  *
  * Requiere en scope desde editor.php:
- *   $home_cfg, $home_media_lib, $categories, $menu_items_by_category, $_SESSION['csrf_token']
+ *   $home_cfg, $home_media_lib, $home_weekly_catalog, $categories, $menu_items_by_category, $_SESSION['csrf_token']
  */
 
 $__sec_defs   = rrbbHomeSectionDefinitions();
 $__hidden_map = array_fill_keys($home_cfg['hidden_sections'] ?? [], true);
 $__hero       = $home_cfg['hero'];
 $__nos        = $home_cfg['nosotros'];
+$__sem        = is_array($home_cfg['semanales'] ?? null) ? $home_cfg['semanales'] : [];
 $__carta      = $home_cfg['carta'];
 $__res        = $home_cfg['resenas'];
 $__ubi        = $home_cfg['ubicacion'];
 $__sticky     = $home_cfg['sticky_cta'];
+
+// Recolectar pizzas de la semana históricas para el selector del carrusel del Home
+$__wk_catalog_pizzas = is_array($home_weekly_catalog['pizzas'] ?? null) ? $home_weekly_catalog['pizzas'] : [];
+$__wk_catalog_years  = is_array($home_weekly_catalog['years'] ?? null) ? $home_weekly_catalog['years'] : [];
+$__wk_by_key         = [];
+$__wk_picker_data    = [];
+foreach ($__wk_catalog_pizzas as $__wp) {
+    if (!is_array($__wp)) continue;
+    $__wkKey = (string)($__wp['key'] ?? '');
+    if ($__wkKey === '') continue;
+    $__wk_by_key[$__wkKey] = $__wp;
+    $__wkIngLabels = [];
+    if (is_array($__wp['ingredients'] ?? null)) {
+        foreach ($__wp['ingredients'] as $__wIng) {
+            $__lbl = is_array($__wIng) ? trim((string)($__wIng['label'] ?? '')) : (is_scalar($__wIng) ? trim((string)$__wIng) : '');
+            if ($__lbl !== '') $__wkIngLabels[] = $__lbl;
+        }
+    }
+    if (is_array($__wp['ingredients_detail'] ?? null)) {
+        foreach ($__wp['ingredients_detail'] as $__wDet) {
+            if (!is_scalar($__wDet)) continue;
+            $__lbl = trim((string)$__wDet);
+            if ($__lbl !== '') $__wkIngLabels[] = $__lbl;
+        }
+    }
+    $__wkIngLabels = array_values(array_unique($__wkIngLabels));
+    $__wk_picker_data[] = [
+        'key'           => $__wkKey,
+        'name'          => (string)($__wp['name'] ?? ''),
+        'year'          => (int)($__wp['year'] ?? 0),
+        'week_short'    => (string)($__wp['week_short'] ?? ''),
+        'description'   => (string)($__wp['description'] ?? ''),
+        'img'           => (string)($__wp['img'] ?? ''),
+        'has_photo'     => !empty($__wp['has_photo']),
+        'is_vegetarian' => !empty($__wp['is_vegetarian']),
+        'is_current'    => !empty($__wp['is_current']),
+        'ingredients'   => $__wkIngLabels,
+    ];
+}
+$__sem_keys        = is_array($__sem['pizza_keys'] ?? null) ? $__sem['pizza_keys'] : [];
+$__selected_weekly = [];
+foreach ($__sem_keys as $__sk) {
+    $__sk = (string)$__sk;
+    if ($__sk !== '' && isset($__wk_by_key[$__sk])) {
+        $__selected_weekly[] = $__wk_by_key[$__sk];
+    }
+}
 
 // Recolectar pizzas reales de la categoría Pizzas para el selector de Pizzas insignia
 $__all_pizzas = [];
@@ -427,6 +475,203 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
     margin-top: 2px;
 }
 
+/* Carrusel de Pizzas de la semana en Editor Home */
+.he-wk-box {
+    margin-top: 14px;
+    padding-top: 14px;
+    border-top: 1.5px solid #e7d9c2;
+}
+.he-wk-sel-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+.he-wk-sel-head h4 {
+    margin: 0;
+    font-size: 15px;
+    color: var(--azul-elec);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.he-wk-empty {
+    margin: 0 0 8px;
+    padding: 12px 14px;
+    border: 1.5px dashed var(--ocre);
+    border-radius: 8px;
+    background: #fffbf2;
+    color: #6b5340;
+    font-size: 13px;
+}
+.he-wk-sel-list {
+    max-height: 360px;
+    overflow-y: auto;
+    padding-right: 4px;
+}
+.he-wk-sel-item {
+    padding: 8px 10px;
+}
+.he-wk-thumb {
+    width: 46px;
+    height: 46px;
+    border-radius: 7px;
+    object-fit: cover;
+    flex-shrink: 0;
+    border: 1px solid var(--ocre);
+    background: #efe6d6;
+}
+.he-wk-thumb--empty {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    color: #7c6652;
+    text-align: center;
+    line-height: 1.1;
+}
+.he-wk-sel-info {
+    min-width: 0;
+    flex: 1;
+}
+.he-wk-sel-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--marron);
+}
+.he-wk-sel-meta {
+    font-size: 12px;
+    color: #6b5340;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-top: 2px;
+}
+.he-wk-badge {
+    display: inline-block;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: #e2e8f0;
+    color: #334155;
+}
+.he-wk-badge--current {
+    background: #fee2e2;
+    color: #991b1b;
+}
+.he-wk-badge--veg {
+    background: #dcfce7;
+    color: #166534;
+}
+.he-wk-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    margin: 10px 0 8px;
+}
+.he-wk-toolbar input[type="search"],
+.he-wk-toolbar select {
+    padding: 7px 10px;
+    border: 1.5px solid var(--ocre);
+    border-radius: 6px;
+    font-size: 13px;
+    background: #fff;
+    color: var(--marron);
+    font-family: inherit;
+}
+.he-wk-toolbar input[type="search"] {
+    flex: 1 1 210px;
+    min-width: 170px;
+}
+.he-wk-filter-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    border: 1.5px solid var(--ocre);
+    border-radius: 999px;
+    background: var(--crema);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--marron);
+    cursor: pointer;
+    user-select: none;
+}
+.he-wk-picker-meta {
+    font-size: 12px;
+    color: #6b5340;
+    margin-bottom: 8px;
+    font-weight: 600;
+}
+.he-wk-picker-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+    gap: 10px;
+    max-height: 410px;
+    overflow-y: auto;
+    padding-right: 4px;
+}
+.he-wk-pick-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px;
+    border: 1.5px solid var(--ocre);
+    border-radius: 8px;
+    background: #fff;
+    transition: border-color .15s, background .15s;
+}
+.he-wk-pick-card.is-selected {
+    border-color: var(--azul-elec);
+    background: #eff6ff;
+}
+.he-wk-pick-top {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+}
+.he-wk-pick-desc {
+    font-size: 12px;
+    color: #5c4633;
+    line-height: 1.35;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+.he-wk-pick-btn {
+    width: 100%;
+    border: 1.5px solid var(--azul-elec);
+    background: #fff;
+    color: var(--azul-elec);
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background .15s, color .15s;
+}
+.he-wk-pick-btn:hover:not(:disabled) {
+    background: #eff6ff;
+}
+.he-wk-pick-card.is-selected .he-wk-pick-btn {
+    background: var(--azul-elec);
+    color: #fff;
+}
+.he-wk-pick-btn:disabled {
+    opacity: .6;
+    cursor: not-allowed;
+}
+
 @media (max-width: 600px) {
     .he-media-row { grid-template-columns: 1fr; }
     .he-media-thumb { width: 100%; height: 130px; }
@@ -670,10 +915,127 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
         <button type="button" class="he-mini-btn he-mini-btn--primary" onclick="heAddGalleryRow()" style="margin-top:4px;">➕ Agregar foto a la galería</button>
     </div>
 
-    <!-- 4. CARTA RESUMIDA -->
+    <!-- 4. CARRUSEL PIZZAS DE LA SEMANA -->
     <div class="he-card">
         <div class="he-card-head">
-            <h3>4. Carta resumida y Pizzas insignia</h3>
+            <h3>4. Carrusel de Pizzas de la semana (con ficha sobreimpresa)</h3>
+            <p class="he-card-hint">Elegí qué pizzas históricas de la semana van al carrusel del Home y ordenalas como quieras. Cada foto muestra su ficha sobreimpresa (semana, título, descripción e ingredientes) y lleva directo al Archivo.</p>
+        </div>
+
+        <div class="he-grid-2">
+            <div class="he-field">
+                <label for="semanales_title">Título de la sección</label>
+                <input type="text" id="semanales_title" name="semanales_title" maxlength="100" value="<?php echo htmlspecialchars((string)($__sem['title'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>">
+            </div>
+            <div class="he-field">
+                <label for="semanales_subtitle">Subtítulo</label>
+                <input type="text" id="semanales_subtitle" name="semanales_subtitle" maxlength="220" value="<?php echo htmlspecialchars((string)($__sem['subtitle'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>">
+            </div>
+            <div class="he-field">
+                <label for="semanales_cta_text">Texto del botón al Archivo completo</label>
+                <input type="text" id="semanales_cta_text" name="semanales_cta_text" maxlength="80" value="<?php echo htmlspecialchars((string)($__sem['cta_text'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>">
+            </div>
+            <div class="he-field" style="gap:8px;justify-content:center;">
+                <label class="he-check">
+                    <input type="checkbox" name="semanales_show_cta" value="1" <?php echo !empty($__sem['show_cta']) ? 'checked' : ''; ?>>
+                    Mostrar botón hacia el Archivo de Pizzas
+                </label>
+                <label class="he-check">
+                    <input type="checkbox" name="semanales_show_ingredients" value="1" <?php echo !empty($__sem['show_ingredients']) ? 'checked' : ''; ?>>
+                    Mostrar chips de ingredientes en la ficha sobreimpresa
+                </label>
+                <label class="he-check">
+                    <input type="checkbox" name="semanales_autoplay" value="1" <?php echo !empty($__sem['autoplay']) ? 'checked' : ''; ?>>
+                    Auto-avance suave del carrusel (pausa al interactuar)
+                </label>
+            </div>
+        </div>
+
+        <div class="he-wk-box">
+            <div class="he-wk-sel-head">
+                <h4>
+                    Pizzas elegidas para el carrusel del Home
+                    <span class="he-pill"><span id="heWeeklySelCount"><?php echo count($__selected_weekly); ?></span> / 24</span>
+                </h4>
+                <button type="button" id="heWeeklyClearBtn" class="he-mini-btn he-mini-btn--danger" onclick="heClearWeeklyPizzas()" <?php echo empty($__selected_weekly) ? 'style="display:none;"' : ''; ?>>Vaciar selección</button>
+            </div>
+            <p id="heWeeklySelEmpty" class="he-wk-empty" <?php echo !empty($__selected_weekly) ? 'style="display:none;"' : ''; ?>>
+                No elegiste pizzas manualmente todavía: el Home muestra automáticamente las 6 pizzas de la semana más recientes con foto.
+            </p>
+            <div id="homeWeeklySelectedSortable" class="he-sortable-list he-wk-sel-list">
+                <?php foreach ($__selected_weekly as $__sw):
+                    $__swKey  = (string)($__sw['key'] ?? '');
+                    $__swImg  = (string)($__sw['img'] ?? '');
+                    $__swDesc = trim((string)($__sw['description'] ?? ''));
+                    if (mb_strlen($__swDesc, 'UTF-8') > 90) {
+                        $__swDesc = mb_substr($__swDesc, 0, 89, 'UTF-8') . '…';
+                    }
+                    $__swMeta = trim((string)($__sw['week_short'] ?? ''));
+                    if ($__swDesc !== '') {
+                        $__swMeta = $__swMeta !== '' ? ($__swMeta . ' · ' . $__swDesc) : $__swDesc;
+                    }
+                ?>
+                <div class="he-sort-item he-wk-sel-item" data-wk-key="<?php echo htmlspecialchars($__swKey, ENT_QUOTES, 'UTF-8'); ?>">
+                    <input type="hidden" name="semanales_pizza_keys[]" value="<?php echo htmlspecialchars($__swKey, ENT_QUOTES, 'UTF-8'); ?>">
+                    <div class="he-sort-left">
+                        <span class="he-drag-handle" title="Arrastrar">☰</span>
+                        <?php if ($__swImg !== ''): ?>
+                        <img class="he-wk-thumb" src="<?php echo htmlspecialchars($__swImg, ENT_QUOTES, 'UTF-8'); ?>" alt="" loading="lazy">
+                        <?php else: ?>
+                        <span class="he-wk-thumb he-wk-thumb--empty">Sin foto</span>
+                        <?php endif; ?>
+                        <div class="he-wk-sel-info">
+                            <div class="he-wk-sel-title">
+                                <span><?php echo htmlspecialchars((string)($__sw['name'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></span>
+                                <?php if (!empty($__sw['is_current'])): ?><span class="he-wk-badge he-wk-badge--current">Actual</span><?php endif; ?>
+                                <?php if (!empty($__sw['is_vegetarian'])): ?><span class="he-wk-badge he-wk-badge--veg">🥬 Vegetariana</span><?php endif; ?>
+                            </div>
+                            <div class="he-wk-sel-meta"><?php echo htmlspecialchars($__swMeta, ENT_QUOTES, 'UTF-8'); ?></div>
+                        </div>
+                    </div>
+                    <div class="he-sort-controls">
+                        <button type="button" class="he-mini-btn" onclick="heMoveRow(this, -1)" title="Subir">↑</button>
+                        <button type="button" class="he-mini-btn" onclick="heMoveRow(this, 1)" title="Bajar">↓</button>
+                        <button type="button" class="he-mini-btn he-mini-btn--danger" onclick="heRemoveWeeklyPizza(this)" title="Quitar del carrusel">✕</button>
+                    </div>
+                </div>
+                <?php endforeach; ?>
+            </div>
+        </div>
+
+        <div class="he-wk-box">
+            <div class="he-wk-sel-head" style="margin-bottom:4px;">
+                <h4>Agregar pizzas desde el Archivo histórico (<?php echo count($__wk_picker_data); ?>)</h4>
+            </div>
+            <p class="he-card-hint" style="margin-bottom:6px;">Buscá por nombre o ingrediente, filtrá por año o vegetarianas y sumalas con un clic.</p>
+            <div class="he-wk-toolbar">
+                <input type="search" id="heWeeklySearch" placeholder="Buscar pizza o ingrediente…" aria-label="Buscar pizza de la semana">
+                <select id="heWeeklyYear" aria-label="Filtrar por año">
+                    <option value="0">Todos los años</option>
+                    <?php foreach ($__wk_catalog_years as $__wy): ?>
+                    <option value="<?php echo (int)$__wy; ?>"><?php echo (int)$__wy; ?></option>
+                    <?php endforeach; ?>
+                </select>
+                <label class="he-wk-filter-pill">
+                    <input type="checkbox" id="heWeeklyOnlyPhoto" checked>
+                    Solo con foto
+                </label>
+                <label class="he-wk-filter-pill">
+                    <input type="checkbox" id="heWeeklyOnlyVeg">
+                    🥬 Solo vegetarianas
+                </label>
+            </div>
+            <div class="he-wk-picker-meta">
+                <span id="heWeeklyPickerCount"></span>
+            </div>
+            <div id="heWeeklyPickerGrid" class="he-wk-picker-grid"></div>
+        </div>
+    </div>
+
+    <!-- 5. CARTA RESUMIDA -->
+    <div class="he-card">
+        <div class="he-card-head">
+            <h3>5. Carta resumida y Pizzas insignia</h3>
             <p class="he-card-hint">La Pizza de la semana y Novedades se sincronizan solas con tus ítems destacados de la carta.</p>
         </div>
 
@@ -743,10 +1105,10 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
         <?php endif; ?>
     </div>
 
-    <!-- 5. RESEÑAS, UBICACIÓN Y BARRA MÓVIL -->
+    <!-- 6. RESEÑAS, UBICACIÓN Y BARRA MÓVIL -->
     <div class="he-card">
         <div class="he-card-head">
-            <h3>5. Reseñas, Ubicación y Barra móvil</h3>
+            <h3>6. Reseñas, Ubicación y Barra móvil</h3>
             <p class="he-card-hint">Los horarios, el teléfono y la puntuación de Google se toman automáticamente del sistema.</p>
         </div>
 
@@ -821,6 +1183,8 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
 (function() {
     var HE_CSRF = <?php echo json_encode($__csrf, JSON_UNESCAPED_UNICODE); ?>;
     var HE_MEDIA = <?php echo json_encode($home_media_lib, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); ?>;
+    var HE_WEEKLY_CATALOG = <?php echo json_encode($__wk_picker_data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES); ?>;
+    var HE_WEEKLY_MAX = 24;
     var heUploadCtx = null;
     var heLibCtx = null;
     var heGalCounter = <?php echo count($__gal_photos) + 1; ?>;
@@ -829,6 +1193,10 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
         var secEl = document.getElementById('homeSectionsSortable');
         if (secEl) {
             Sortable.create(secEl, { handle: '.he-drag-handle', animation: 150 });
+        }
+        var wkEl = document.getElementById('homeWeeklySelectedSortable');
+        if (wkEl) {
+            Sortable.create(wkEl, { handle: '.he-drag-handle', animation: 150 });
         }
         var pizEl = document.getElementById('homeFeaturedPizzasSortable');
         if (pizEl) {
@@ -1003,6 +1371,202 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
         var modal = document.getElementById('heMediaLibraryModal');
         if (modal) modal.classList.remove('is-open');
     };
+
+    var heWkByKey = {};
+    (Array.isArray(HE_WEEKLY_CATALOG) ? HE_WEEKLY_CATALOG : []).forEach(function(p) {
+        if (p && p.key) heWkByKey[p.key] = p;
+    });
+
+    function heEsc(str) {
+        return String(str == null ? '' : str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function heGetSelectedWeeklyKeys() {
+        var box = document.getElementById('homeWeeklySelectedSortable');
+        if (!box) return {};
+        var map = {};
+        box.querySelectorAll('.he-wk-sel-item').forEach(function(el) {
+            var k = el.getAttribute('data-wk-key') || '';
+            if (k) map[k] = true;
+        });
+        return map;
+    }
+
+    function heSyncWeeklyState() {
+        var box = document.getElementById('homeWeeklySelectedSortable');
+        var cntEl = document.getElementById('heWeeklySelCount');
+        var empEl = document.getElementById('heWeeklySelEmpty');
+        var clrEl = document.getElementById('heWeeklyClearBtn');
+        var rows = box ? box.querySelectorAll('.he-wk-sel-item') : [];
+        var count = rows.length;
+        if (cntEl) cntEl.textContent = String(count);
+        if (empEl) empEl.style.display = count > 0 ? 'none' : '';
+        if (clrEl) clrEl.style.display = count > 0 ? '' : 'none';
+        heRenderWeeklyPicker();
+    }
+
+    function heBuildSelectedWeeklyRow(p) {
+        var row = document.createElement('div');
+        row.className = 'he-sort-item he-wk-sel-item';
+        row.setAttribute('data-wk-key', p.key);
+
+        var desc = (p.description || '').trim();
+        if (desc.length > 90) desc = desc.slice(0, 89) + '…';
+        var meta = (p.week_short || '').trim();
+        if (desc) meta = meta ? (meta + ' · ' + desc) : desc;
+
+        var thumbHtml = p.img
+            ? '<img class="he-wk-thumb" src="' + heEsc(p.img) + '" alt="" loading="lazy">'
+            : '<span class="he-wk-thumb he-wk-thumb--empty">Sin foto</span>';
+        var badges = '';
+        if (p.is_current) badges += '<span class="he-wk-badge he-wk-badge--current">Actual</span>';
+        if (p.is_vegetarian) badges += '<span class="he-wk-badge he-wk-badge--veg">🥬 Vegetariana</span>';
+
+        row.innerHTML =
+            '<input type="hidden" name="semanales_pizza_keys[]" value="' + heEsc(p.key) + '">' +
+            '<div class="he-sort-left">' +
+                '<span class="he-drag-handle" title="Arrastrar">☰</span>' +
+                thumbHtml +
+                '<div class="he-wk-sel-info">' +
+                    '<div class="he-wk-sel-title"><span>' + heEsc(p.name) + '</span>' + badges + '</div>' +
+                    '<div class="he-wk-sel-meta">' + heEsc(meta) + '</div>' +
+                '</div>' +
+            '</div>' +
+            '<div class="he-sort-controls">' +
+                '<button type="button" class="he-mini-btn" onclick="heMoveRow(this, -1)" title="Subir">↑</button>' +
+                '<button type="button" class="he-mini-btn" onclick="heMoveRow(this, 1)" title="Bajar">↓</button>' +
+                '<button type="button" class="he-mini-btn he-mini-btn--danger" onclick="heRemoveWeeklyPizza(this)" title="Quitar del carrusel">✕</button>' +
+            '</div>';
+        return row;
+    }
+
+    window.heAddWeeklyPizza = function(key) {
+        var box = document.getElementById('homeWeeklySelectedSortable');
+        var p = heWkByKey[key];
+        if (!box || !p) return;
+        var selected = heGetSelectedWeeklyKeys();
+        if (selected[key]) return;
+        if (Object.keys(selected).length >= HE_WEEKLY_MAX) {
+            alert('Máximo ' + HE_WEEKLY_MAX + ' pizzas en el carrusel del Home.');
+            return;
+        }
+        box.appendChild(heBuildSelectedWeeklyRow(p));
+        heSyncWeeklyState();
+    };
+
+    window.heRemoveWeeklyPizza = function(btn) {
+        var row = btn && btn.closest ? btn.closest('.he-wk-sel-item') : null;
+        if (!row) return;
+        row.remove();
+        heSyncWeeklyState();
+    };
+
+    window.heToggleWeeklyPizza = function(key) {
+        var box = document.getElementById('homeWeeklySelectedSortable');
+        if (!box) return;
+        var existing = null;
+        box.querySelectorAll('.he-wk-sel-item').forEach(function(el) {
+            if ((el.getAttribute('data-wk-key') || '') === key) existing = el;
+        });
+        if (existing) {
+            existing.remove();
+            heSyncWeeklyState();
+        } else {
+            heAddWeeklyPizza(key);
+        }
+    };
+
+    window.heClearWeeklyPizzas = function() {
+        var box = document.getElementById('homeWeeklySelectedSortable');
+        if (!box) return;
+        box.innerHTML = '';
+        heSyncWeeklyState();
+    };
+
+    window.heRenderWeeklyPicker = function() {
+        var grid = document.getElementById('heWeeklyPickerGrid');
+        var cntEl = document.getElementById('heWeeklyPickerCount');
+        if (!grid) return;
+
+        var q = ((document.getElementById('heWeeklySearch') || {}).value || '').trim().toLowerCase();
+        var yearVal = parseInt(((document.getElementById('heWeeklyYear') || {}).value || '0'), 10) || 0;
+        var onlyPhoto = !!((document.getElementById('heWeeklyOnlyPhoto') || {}).checked);
+        var onlyVeg = !!((document.getElementById('heWeeklyOnlyVeg') || {}).checked);
+        var selected = heGetSelectedWeeklyKeys();
+        var selCount = Object.keys(selected).length;
+
+        var items = (Array.isArray(HE_WEEKLY_CATALOG) ? HE_WEEKLY_CATALOG : []).filter(function(p) {
+            if (!p || !p.key) return false;
+            if (yearVal > 0 && p.year !== yearVal) return false;
+            if (onlyPhoto && !p.has_photo) return false;
+            if (onlyVeg && !p.is_vegetarian) return false;
+            if (q) {
+                var hay = ((p.name || '') + ' ' + (p.description || '') + ' ' + (p.week_short || '') + ' ' + ((p.ingredients || []).join(' '))).toLowerCase();
+                if (hay.indexOf(q) === -1) return false;
+            }
+            return true;
+        });
+
+        if (cntEl) {
+            cntEl.textContent = items.length + ' ' + (items.length === 1 ? 'pizza encontrada' : 'pizzas encontradas');
+        }
+
+        if (!items.length) {
+            grid.innerHTML = '<div style="grid-column:1 / -1;padding:18px;text-align:center;color:#6b5340;font-size:13px;">No se encontraron pizzas con esos filtros.</div>';
+            return;
+        }
+
+        var html = items.map(function(p) {
+            var isSel = !!selected[p.key];
+            var atLimit = !isSel && selCount >= HE_WEEKLY_MAX;
+            var thumb = p.img
+                ? '<img class="he-wk-thumb" src="' + heEsc(p.img) + '" alt="" loading="lazy">'
+                : '<span class="he-wk-thumb he-wk-thumb--empty">Sin foto</span>';
+            var badges = '';
+            if (p.is_current) badges += ' <span class="he-wk-badge he-wk-badge--current">Actual</span>';
+            if (p.is_vegetarian) badges += ' <span class="he-wk-badge he-wk-badge--veg">🥬 Veg</span>';
+            var desc = (p.description || '').trim();
+            var btnLabel = isSel ? '✓ En el Home (quitar)' : (atLimit ? 'Máximo 24 alcanzadas' : '➕ Sumar al Home');
+
+            return '<div class="he-wk-pick-card' + (isSel ? ' is-selected' : '') + '">' +
+                '<div>' +
+                    '<div class="he-wk-pick-top">' +
+                        thumb +
+                        '<div class="he-wk-sel-info">' +
+                            '<div class="he-wk-sel-title"><span>' + heEsc(p.name) + '</span>' + badges + '</div>' +
+                            '<div class="he-wk-sel-meta">' + heEsc(p.week_short || String(p.year || '')) + '</div>' +
+                        '</div>' +
+                    '</div>' +
+                    (desc ? '<div class="he-wk-pick-desc" style="margin-top:6px;">' + heEsc(desc) + '</div>' : '') +
+                '</div>' +
+                '<button type="button" class="he-wk-pick-btn" data-wk-toggle="' + heEsc(p.key) + '"' + (atLimit ? ' disabled' : '') + '>' + btnLabel + '</button>' +
+            '</div>';
+        }).join('');
+
+        grid.innerHTML = html;
+    };
+
+    var wkGridEl = document.getElementById('heWeeklyPickerGrid');
+    if (wkGridEl) {
+        wkGridEl.addEventListener('click', function(e) {
+            var btn = e.target.closest ? e.target.closest('[data-wk-toggle]') : null;
+            if (!btn || btn.disabled) return;
+            var key = btn.getAttribute('data-wk-toggle') || '';
+            if (key) window.heToggleWeeklyPizza(key);
+        });
+    }
+    ['heWeeklySearch', 'heWeeklyYear', 'heWeeklyOnlyPhoto', 'heWeeklyOnlyVeg'].forEach(function(id) {
+        var el = document.getElementById(id);
+        if (!el) return;
+        var ev = (id === 'heWeeklySearch') ? 'input' : 'change';
+        el.addEventListener(ev, window.heRenderWeeklyPicker);
+    });
+    if (wkGridEl) window.heRenderWeeklyPicker();
 
     window.heConfirmReset = function() {
         if (confirm('¿Restaurar todos los textos, fotos, video y orden del Home a los valores originales?')) {

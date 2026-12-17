@@ -16,6 +16,12 @@ function rrbbHomeSectionDefinitions(): array {
             'nav'   => 'Nosotros',
             'href'  => '#nosotros',
         ],
+        'semanales' => [
+            'label' => 'Carrusel de Pizzas de la semana',
+            'desc'  => 'Carrusel con ficha sobreimpresa de las pizzas semanales que elijas desde el editor.',
+            'nav'   => 'Semanales',
+            'href'  => '#semanales',
+        ],
         'carta'     => [
             'label' => 'Carta resumida',
             'desc'  => 'Pizza de la semana, clásicas de la casa, novedades y chips hacia la carta.',
@@ -90,6 +96,15 @@ function rrbbDefaultHomeConfig(): array {
                 ],
             ],
         ],
+        'semanales' => [
+            'title'            => 'Pizzas de la semana',
+            'subtitle'         => 'Cada jueves a domingo encendemos el horno con una edición limitada fuera de carta. Estas son algunas de las que pasaron por Arrabbiata.',
+            'cta_text'         => 'Explorar el archivo completo',
+            'show_cta'         => true,
+            'show_ingredients' => true,
+            'autoplay'         => true,
+            'pizza_keys'       => [],
+        ],
         'carta' => [
             'title'               => 'Nuestra Carta',
             'subtitle'            => 'Un adelanto de lo que sale del horno. Armá tu pedido en la carta completa.',
@@ -114,7 +129,7 @@ function rrbbDefaultHomeConfig(): array {
             'label'       => 'Pizzería Arrabbiata',
             'button_text' => 'Pedir ahora',
         ],
-        'section_order'   => ['nosotros', 'carta', 'resenas', 'tienda', 'ubicacion'],
+        'section_order'   => ['nosotros', 'semanales', 'carta', 'resenas', 'tienda', 'ubicacion'],
         'hidden_sections' => [],
     ];
 }}
@@ -219,6 +234,29 @@ function rrbbNormalizeHomeConfig(array $raw): array {
         'gallery_photos'  => $galleryPhotos,
     ];
 
+    $semRaw = is_array($raw['semanales'] ?? null) ? $raw['semanales'] : [];
+    $pizzaKeys = [];
+    if (isset($semRaw['pizza_keys']) && is_array($semRaw['pizza_keys'])) {
+        foreach ($semRaw['pizza_keys'] as $pk) {
+            if (!is_scalar($pk)) continue;
+            $cleanKey = preg_replace('/[^a-z0-9_-]/', '', strtolower(trim((string)$pk))) ?? '';
+            if ($cleanKey === '' || strlen($cleanKey) > 96) continue;
+            if (!in_array($cleanKey, $pizzaKeys, true)) {
+                $pizzaKeys[] = $cleanKey;
+                if (count($pizzaKeys) >= 24) break;
+            }
+        }
+    }
+    $semanales = [
+        'title'            => rrbbCleanHomeText($semRaw['title'] ?? null, $def['semanales']['title'], 100),
+        'subtitle'         => rrbbCleanHomeText($semRaw['subtitle'] ?? null, $def['semanales']['subtitle'], 240),
+        'cta_text'         => rrbbCleanHomeText($semRaw['cta_text'] ?? null, $def['semanales']['cta_text'], 80),
+        'show_cta'         => array_key_exists('show_cta', $semRaw) ? (bool)$semRaw['show_cta'] : $def['semanales']['show_cta'],
+        'show_ingredients' => array_key_exists('show_ingredients', $semRaw) ? (bool)$semRaw['show_ingredients'] : $def['semanales']['show_ingredients'],
+        'autoplay'         => array_key_exists('autoplay', $semRaw) ? (bool)$semRaw['autoplay'] : $def['semanales']['autoplay'],
+        'pizza_keys'       => $pizzaKeys,
+    ];
+
     $cRaw = is_array($raw['carta'] ?? null) ? $raw['carta'] : [];
     $featuredIds = [];
     if (isset($cRaw['featured_ids']) && is_array($cRaw['featured_ids'])) {
@@ -266,7 +304,7 @@ function rrbbNormalizeHomeConfig(array $raw): array {
         'button_text' => rrbbCleanHomeText($sRaw['button_text'] ?? null, $def['sticky_cta']['button_text'], 40),
     ];
 
-    // Orden de secciones: garantizar que contenga exactamente las 5 claves válidas sin duplicados
+    // Orden de secciones: garantizar que contenga exactamente las claves válidas sin duplicados
     $order = [];
     if (isset($raw['section_order']) && is_array($raw['section_order'])) {
         foreach ($raw['section_order'] as $sec) {
@@ -278,6 +316,13 @@ function rrbbNormalizeHomeConfig(array $raw): array {
     }
     foreach ($validSections as $sec) {
         if (!in_array($sec, $order, true)) {
+            if ($sec === 'semanales') {
+                $nosIdx = array_search('nosotros', $order, true);
+                if ($nosIdx !== false) {
+                    array_splice($order, (int)$nosIdx + 1, 0, ['semanales']);
+                    continue;
+                }
+            }
             $order[] = $sec;
         }
     }
@@ -295,6 +340,7 @@ function rrbbNormalizeHomeConfig(array $raw): array {
     return [
         'hero'            => $hero,
         'nosotros'        => $nosotros,
+        'semanales'       => $semanales,
         'carta'           => $carta,
         'resenas'         => $resenas,
         'ubicacion'       => $ubicacion,
@@ -344,6 +390,52 @@ if (!function_exists('rrbbResetHomeConfig')) {
 function rrbbResetHomeConfig(PDO $pdo): void {
     $st = $pdo->prepare("DELETE FROM site_settings WHERE setting_key = 'home_config'");
     $st->execute();
+}}
+
+if (!function_exists('rrbbResolveHomeWeeklyCarousel')) {
+function rrbbResolveHomeWeeklyCarousel(PDO $pdo, array $semanalesCfg, ?array $preloadedCatalog = null): array {
+    require_once __DIR__ . '/_archivo_data.php';
+    $catalog = is_array($preloadedCatalog) ? $preloadedCatalog : rrbbArchivoLoadCatalog($pdo);
+    $all     = is_array($catalog['pizzas'] ?? null) ? $catalog['pizzas'] : [];
+    $byKey   = [];
+    foreach ($all as $pz) {
+        if (!empty($pz['key'])) {
+            $byKey[(string)$pz['key']] = $pz;
+        }
+    }
+
+    $items      = [];
+    $wantedKeys = is_array($semanalesCfg['pizza_keys'] ?? null) ? $semanalesCfg['pizza_keys'] : [];
+    foreach ($wantedKeys as $wk) {
+        $wkStr = (string)$wk;
+        if (isset($byKey[$wkStr])) {
+            $items[] = $byKey[$wkStr];
+        }
+    }
+
+    $isFallback = false;
+    if (empty($items) && !empty($all)) {
+        $isFallback = true;
+        $withPhoto  = [];
+        $noPhoto    = [];
+        foreach ($all as $pz) {
+            if (!empty($pz['has_photo']) && !empty($pz['img'])) {
+                $withPhoto[] = $pz;
+            } else {
+                $noPhoto[] = $pz;
+            }
+        }
+        $items = array_slice($withPhoto, 0, 6);
+        if (count($items) < 6 && !empty($noPhoto)) {
+            $items = array_merge($items, array_slice($noPhoto, 0, 6 - count($items)));
+        }
+    }
+
+    return [
+        'items'            => $items,
+        'is_auto_fallback' => $isFallback,
+        'total_catalog'    => count($all),
+    ];
 }}
 
 if (!function_exists('rrbbListHomeMediaLibrary')) {
