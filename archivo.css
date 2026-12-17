@@ -63,8 +63,28 @@ body.archivo-page {
 .archivo-page button:focus-visible,
 .archivo-page input:focus-visible,
 .archivo-page select:focus-visible {
-  outline: 3px solid var(--amarillo);
+  outline: 3px solid var(--azul-osc);
   outline-offset: 2px;
+  box-shadow: 0 0 0 5px rgba(255, 255, 255, .92);
+}
+
+.arch-skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 8px;
+  z-index: 3000;
+  padding: 10px 16px;
+  border-radius: 8px;
+  background: var(--azul-osc);
+  color: #fff;
+  font-weight: 700;
+  font-size: .92rem;
+  text-decoration: none;
+}
+
+.arch-skip-link:focus {
+  left: 12px;
+  top: 12px;
 }
 
 .arch-sr-only {
@@ -331,7 +351,7 @@ body.archivo-page {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 38px;
+  min-height: 44px;
   padding: 6px 14px;
   border-radius: 999px;
   border: 1.5px solid var(--ocre-d);
@@ -382,7 +402,7 @@ body.archivo-page {
 }
 
 .arch-sort-select {
-  min-height: 38px;
+  min-height: 44px;
   padding: 6px 12px;
   border-radius: 10px;
   border: 1.5px solid var(--ocre-d);
@@ -452,9 +472,10 @@ body.archivo-page {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 5px 11px;
+  min-height: 38px;
+  padding: 6px 12px;
   border-radius: 999px;
-  border: 1px solid rgba(184, 149, 90, .75);
+  border: 1px solid rgba(184, 149, 90, .85);
   background: var(--crema);
   color: var(--marron);
   font-family: var(--font-body);
@@ -476,12 +497,14 @@ body.archivo-page {
 }
 
 .arch-ing-chip.is-dim {
-  opacity: .55;
+  opacity: .84;
+  border-style: dashed;
+  color: var(--marron-suave);
 }
 
 .arch-ing-cnt {
   font-size: .74rem;
-  opacity: .78;
+  opacity: .85;
 }
 
 .arch-ing-drawer {
@@ -509,7 +532,7 @@ body.archivo-page {
 .arch-ing-filter-input {
   flex: 1 1 220px;
   max-width: 340px;
-  min-height: 36px;
+  min-height: 44px;
   padding: 6px 12px;
   border-radius: 8px;
   border: 1.5px solid var(--ocre-d);
@@ -1069,8 +1092,9 @@ body.archivo-page {
 }
 
 .arch-icon-btn {
-  width: 38px;
-  height: 38px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 10px;
   border-radius: 10px;
   border: 1.5px solid var(--ocre-d);
   background: #fff;
@@ -1295,13 +1319,13 @@ body.archivo-page {
   appearance: none;
   border: 1px solid var(--ocre-d);
   background: var(--crema);
-  color: var(--azul);
+  color: var(--marron);
   font: inherit;
-  font-size: .8rem;
+  font-size: .82rem;
   font-weight: 600;
   border-radius: 999px;
-  padding: 6px 12px;
-  min-height: 36px;
+  padding: 6px 14px;
+  min-height: 44px;
   cursor: pointer;
 }
 

@@ -298,6 +298,8 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
 </head>
 <body class="archivo-page">
 <?php renderAnalyticsBodyNoscript(); ?>
+    <a class="arch-skip-link" href="#arch-main">Saltar al contenido principal</a>
+    <div id="arch-sr-announce" class="arch-sr-only" aria-live="polite" aria-atomic="true"></div>
 
     <nav class="arch-nav" aria-label="Navegación principal">
         <ul>
@@ -986,7 +988,7 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
                     btn.type = 'button';
                     btn.className = 'arch-star-btn';
                     btn.dataset.rating = String(val);
-                    btn.setAttribute('aria-label', val + (val === 1 ? ' estrella' : ' estrellas'));
+                    btn.setAttribute('aria-label', val + (val === 1 ? ' estrella' : ' estrellas') + ' (' + (RATING_LABELS[val] || val) + ')');
                     var starIcon = createSvgEl('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' });
                     starIcon.appendChild(createSvgEl('path', { d: 'M12 2.4l2.92 5.92 6.53.95-4.72 4.6 1.11 6.5L12 17.3l-5.84 3.07 1.11-6.5-4.72-4.6 6.53-.95L12 2.4z' }));
                     btn.appendChild(starIcon);
@@ -995,6 +997,25 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
                     btn.addEventListener('focus', function() { setHoverPreview(val); });
                     btn.addEventListener('mouseleave', function() { setHoverPreview(0); });
                     btn.addEventListener('blur', function() { setHoverPreview(0); });
+                    btn.addEventListener('keydown', function(ev) {
+                        var nextIdx = -1;
+                        if (ev.key === 'ArrowRight' || ev.key === 'ArrowUp') {
+                            ev.preventDefault();
+                            nextIdx = Math.min(4, val);
+                        } else if (ev.key === 'ArrowLeft' || ev.key === 'ArrowDown') {
+                            ev.preventDefault();
+                            nextIdx = Math.max(0, val - 2);
+                        } else if (ev.key === 'Home') {
+                            ev.preventDefault();
+                            nextIdx = 0;
+                        } else if (ev.key === 'End') {
+                            ev.preventDefault();
+                            nextIdx = 4;
+                        }
+                        if (nextIdx >= 0 && starBtns[nextIdx]) {
+                            starBtns[nextIdx].focus();
+                        }
+                    });
                     btn.addEventListener('click', function(ev) {
                         ev.stopPropagation();
                         submitVote(pz, val, starBtns, hint);
@@ -1414,11 +1435,51 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
             syncUrlParams();
         }
 
+        var elSrAnnounce = document.getElementById('arch-sr-announce');
+        function announceSr(msg) {
+            if (!elSrAnnounce) return;
+            elSrAnnounce.textContent = '';
+            window.requestAnimationFrame(function() {
+                elSrAnnounce.textContent = String(msg || '');
+            });
+        }
+
+        function setBackgroundInert(active) {
+            document.querySelectorAll('.arch-nav, .arch-hero, #arch-main, .arch-footer').forEach(function(el) {
+                if (!el) return;
+                if (active) {
+                    el.setAttribute('aria-hidden', 'true');
+                    try { el.inert = true; } catch (_) {}
+                } else {
+                    el.removeAttribute('aria-hidden');
+                    try { el.inert = false; } catch (_) {}
+                }
+            });
+        }
+
+        function getModalFocusables() {
+            if (!elModal || elModal.hidden) return [];
+            var nodes = elModal.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
+            var list = [];
+            for (var i = 0; i < nodes.length; i++) {
+                var el = nodes[i];
+                if (el.closest('[hidden]')) continue;
+                var style = window.getComputedStyle(el);
+                if (style.display === 'none' || style.visibility === 'hidden') continue;
+                list.push(el);
+            }
+            return list;
+        }
+
         function openModal(key, triggerEl) {
             if (!elModal) return;
             var pz = pizzaByKey[key];
             if (!pz) return;
-            if (triggerEl) lastTriggerEl = triggerEl;
+            if (triggerEl) {
+                lastTriggerEl = triggerEl;
+            } else if (!state.modalKey && document.activeElement instanceof HTMLElement) {
+                lastTriggerEl = document.activeElement;
+            }
             state.modalKey = key;
 
             populateMediaContainer(elModalMedia, pz, false);
@@ -1469,19 +1530,26 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
             elModalNext.disabled = (idx === -1 || idx >= state.filtered.length - 1);
 
             elModal.hidden = false;
+            setBackgroundInert(true);
             document.body.style.overflow = 'hidden';
             elModalClose.focus();
+            announceSr('Ficha rápida abierta: ' + pz.name);
         }
 
         function closeModal() {
             if (!elModal || elModal.hidden) return;
+            var prevTrigger = lastTriggerEl;
             elModal.hidden = true;
             state.modalKey = null;
-            document.body.style.overflow = '';
-            if (lastTriggerEl && typeof lastTriggerEl.focus === 'function') {
-                lastTriggerEl.focus();
-            }
             lastTriggerEl = null;
+            setBackgroundInert(false);
+            document.body.style.overflow = '';
+            if (prevTrigger && document.contains(prevTrigger) && typeof prevTrigger.focus === 'function') {
+                prevTrigger.focus();
+            } else if (elSearch && typeof elSearch.focus === 'function') {
+                elSearch.focus();
+            }
+            announceSr('Ficha cerrada');
         }
 
         function stepModal(delta) {
@@ -1522,6 +1590,7 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
             state.limit = PAGE_SIZE;
             applyAndRender();
             elSearch.focus();
+            announceSr('Búsqueda limpiada');
         });
         elOnlyPhoto.addEventListener('click', function() {
             state.onlyPhoto = !state.onlyPhoto;
@@ -1546,16 +1615,26 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
             if (opening) {
                 renderDrawerIngredients();
                 elIngSearch.focus();
+                announceSr('Lista de ingredientes expandida');
+            } else {
+                announceSr('Lista de ingredientes contraída');
             }
         });
         elIngSearch.addEventListener('input', function() {
             renderDrawerIngredients();
         });
-        elClearAll.addEventListener('click', clearAllFilters);
-        elEmptyClear.addEventListener('click', clearAllFilters);
+        elClearAll.addEventListener('click', function() {
+            clearAllFilters();
+            announceSr('Todos los filtros limpiados');
+        });
+        elEmptyClear.addEventListener('click', function() {
+            clearAllFilters();
+            announceSr('Todos los filtros limpiados');
+        });
         elLoadMoreBtn.addEventListener('click', function() {
             state.limit += PAGE_SIZE;
             renderGrid();
+            announceSr('Mostrando más pizzas del archivo');
         });
 
         elModalClose.addEventListener('click', closeModal);
@@ -1564,14 +1643,41 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
         elModal.addEventListener('click', function(ev) {
             if (ev.target === elModal) closeModal();
         });
+        document.addEventListener('focusin', function(ev) {
+            if (!elModal || elModal.hidden) return;
+            if (!elModal.contains(ev.target)) {
+                var focusables = getModalFocusables();
+                (focusables[0] || elModalClose).focus();
+            }
+        });
         document.addEventListener('keydown', function(ev) {
             if (!elModal || elModal.hidden) return;
-            if (ev.key === 'Escape') {
+            if (ev.key === 'Tab') {
+                var focusables = getModalFocusables();
+                if (!focusables.length) {
+                    ev.preventDefault();
+                    elModalClose.focus();
+                    return;
+                }
+                var first = focusables[0];
+                var last  = focusables[focusables.length - 1];
+                if (ev.shiftKey) {
+                    if (document.activeElement === first || !elModal.contains(document.activeElement)) {
+                        ev.preventDefault();
+                        last.focus();
+                    }
+                } else {
+                    if (document.activeElement === last || !elModal.contains(document.activeElement)) {
+                        ev.preventDefault();
+                        first.focus();
+                    }
+                }
+            } else if (ev.key === 'Escape') {
                 ev.preventDefault();
                 closeModal();
-            } else if (ev.key === 'ArrowLeft' && !elModalPrev.disabled) {
+            } else if (ev.key === 'ArrowLeft' && !elModalPrev.disabled && document.activeElement && !document.activeElement.classList.contains('arch-star-btn')) {
                 stepModal(-1);
-            } else if (ev.key === 'ArrowRight' && !elModalNext.disabled) {
+            } else if (ev.key === 'ArrowRight' && !elModalNext.disabled && document.activeElement && !document.activeElement.classList.contains('arch-star-btn')) {
                 stepModal(1);
             }
         });
