@@ -37,10 +37,11 @@ if (!function_exists('rrbbNormalizeAbsUrl')) {
 if (!function_exists('rrbbBuildImageSrcset')) {
     /**
      * Devuelve ['src' => string, 'srcset' => string, 'sizes' => string].
-     * Si existe la miniatura `-400.webp` generada por editor.php en el servidor, arma `srcset` 400w / 800w.
+     * Soporta tanto URLs https://arrabbiata.com.ar/Uploads/*.webp como rutas locales /Uploads/*.webp.
      */
     function rrbbBuildImageSrcset(string $rawImageUrl): array {
-        $abs = rrbbNormalizeAbsUrl($rawImageUrl);
+        $raw = trim($rawImageUrl);
+        $abs = rrbbNormalizeAbsUrl($raw);
         if ($abs === '') {
             return ['src' => '', 'srcset' => '', 'sizes' => ''];
         }
@@ -49,8 +50,8 @@ if (!function_exists('rrbbBuildImageSrcset')) {
         $sizes  = '';
 
         if (preg_match('/^(https:\/\/arrabbiata\.com\.ar)(\/Uploads\/[a-zA-Z0-9_\-\.]+)\.webp$/i', $abs, $m)) {
-            $relThumb = $m[2] . '-400.webp';
-            $docRoot  = rtrim((string)($_SERVER['DOCUMENT_ROOT'] ?? ''), '/');
+            $relThumb   = $m[2] . '-400.webp';
+            $docRoot    = rtrim((string)($_SERVER['DOCUMENT_ROOT'] ?? ''), '/');
             $candidates = [];
             if ($docRoot !== '') {
                 $candidates[] = $docRoot . $relThumb;
@@ -61,9 +62,12 @@ if (!function_exists('rrbbBuildImageSrcset')) {
 
             foreach ($candidates as $diskPath) {
                 if (@is_file($diskPath)) {
-                    $absThumb = $m[1] . $relThumb;
-                    $srcset   = $absThumb . ' 400w, ' . $abs . ' 800w';
-                    $sizes    = '(max-width: 600px) 170px, (max-width: 900px) 220px, 260px';
+                    $isLocalRel = (strpos($raw, '/') === 0 || preg_match('#^Uploads/#i', $raw));
+                    $prefix     = $isLocalRel ? '' : $m[1];
+                    $thumbUrl   = $prefix . $relThumb;
+                    $fullUrl    = $prefix . $m[2] . '.webp';
+                    $srcset     = $thumbUrl . ' 400w, ' . $fullUrl . ' 800w';
+                    $sizes      = '(max-width: 600px) 170px, (max-width: 900px) 220px, 260px';
                     break;
                 }
             }
@@ -74,6 +78,45 @@ if (!function_exists('rrbbBuildImageSrcset')) {
             'srcset' => $srcset,
             'sizes'  => $sizes,
         ];
+    }
+}
+
+if (!function_exists('rrbbGetLocalImageDimensions')) {
+    /**
+     * Obtiene [width, height] reales de una imagen local (sin llamadas de red), con caché estático.
+     */
+    function rrbbGetLocalImageDimensions(string $url, ?string $docRoot = null): ?array {
+        static $cache = [];
+        $u = trim($url);
+        if ($u === '') return null;
+
+        if (preg_match('#^https?://(?:www\.)?arrabbiata\.com\.ar(/.*)$#i', $u, $m)) {
+            $rel = $m[1];
+        } elseif ($u[0] === '/') {
+            $rel = (string)(parse_url($u, PHP_URL_PATH) ?: $u);
+        } elseif (preg_match('#^[a-zA-Z0-9._/-]+\.(?:webp|png|jpe?g|gif)$#i', $u) && strpos($u, '..') === false) {
+            $rel = '/' . ltrim($u, '/');
+        } else {
+            return null;
+        }
+
+        if (strpos($rel, '..') !== false) return null;
+        $root = rtrim($docRoot ?? ((string)($_SERVER['DOCUMENT_ROOT'] ?? '') ?: __DIR__), '/\\');
+        $cacheKey = $root . '|' . $rel;
+        if (array_key_exists($cacheKey, $cache)) {
+            return $cache[$cacheKey];
+        }
+
+        $candidates = [$root . $rel, __DIR__ . $rel];
+        foreach ($candidates as $diskPath) {
+            if (@is_file($diskPath)) {
+                $info = @getimagesize($diskPath);
+                if (is_array($info) && !empty($info[0]) && !empty($info[1])) {
+                    return $cache[$cacheKey] = ['width' => (int)$info[0], 'height' => (int)$info[1]];
+                }
+            }
+        }
+        return $cache[$cacheKey] = null;
     }
 }
 

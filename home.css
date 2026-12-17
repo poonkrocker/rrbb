@@ -149,6 +149,12 @@ body.home-page {
   display: block;
   padding: 68px 24px;
   scroll-margin-top: 72px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 620px;
+}
+
+.home-page .home-hero {
+  content-visibility: visible;
 }
 
 /* Supera en especificidad a .container #home.section / #carta.section / #nosotros.section / #ubicacion.section de arrabbiata.css sin tocar arrabbiata.css */
@@ -1109,28 +1115,33 @@ body.home-page {
 .home-wk-dots {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 2px;
 }
 
 .home-wk-dot {
   position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 44px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.home-wk-dot::before {
+  content: '';
+  display: block;
   width: 10px;
   height: 10px;
   border-radius: 999px;
-  border: 0;
-  padding: 0;
   background: rgba(43, 26, 10, .28);
-  cursor: pointer;
   transition: width .18s ease, background-color .18s ease;
 }
 
-.home-wk-dot::after {
-  content: '';
-  position: absolute;
-  inset: -12px -6px;
-}
-
-.home-wk-dot.is-active {
+.home-wk-dot.is-active::before {
   width: 24px;
   background: var(--rojo);
 }
@@ -1434,18 +1445,20 @@ body.home-page {
 
 /* ===== PREFERS-REDUCED-MOTION ===== */
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto !important;
+  }
+
   .home-hero-video {
     display: none;
   }
 
-  .home-btn,
-  .home-card,
-  .home-chip,
-  .home-mobile-cta,
-  .home-wk-card,
-  .home-wk-img,
-  .home-wk-arrow,
-  .home-wk-dot {
-    transition: none;
+  .home-page *,
+  .home-page *::before,
+  .home-page *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
   }
 }

@@ -160,9 +160,12 @@ $__render_home_card = static function (array $entry) use ($__carta_url, $__varia
     $href     = $__carta_url . '#' . $entry['anchor'];
     $badge    = (string)$entry['badge'];
 
-    // Replicar normalización de _item_card.php (sin getimagesize ni llamadas de red)
+    // Replicar normalización de _item_card.php (cálculo local de dimensiones en caché estático)
     $imgMeta  = rrbbBuildImageSrcset((string)($it['image_url'] ?? ''));
     $imgUrl   = $imgMeta['src'];
+    $imgDims  = ($imgUrl !== '') ? rrbbGetLocalImageDimensions($imgUrl) : null;
+    $imgW     = $imgDims ? (int)$imgDims['width'] : 640;
+    $imgH     = $imgDims ? (int)$imgDims['height'] : 480;
     $imgAlt   = rrbbBuildItemAlt($it, $catName);
 
     $itemVars = !empty($__variants[$iid]) ? $__variants[$iid] : [];
@@ -186,10 +189,11 @@ $__render_home_card = static function (array $entry) use ($__carta_url, $__varia
                      sizes="(max-width: 640px) 78vw, (max-width: 1024px) 33vw, 260px"
                      <?php endif; ?>
                      alt="<?php echo htmlspecialchars($imgAlt, ENT_QUOTES, 'UTF-8'); ?>"
-                     width="640"
-                     height="480"
+                     width="<?php echo $imgW; ?>"
+                     height="<?php echo $imgH; ?>"
                      loading="lazy"
-                     decoding="async">
+                     decoding="async"
+                     fetchpriority="low">
             <?php endif; ?>
         </div>
         <div class="home-card-body">
