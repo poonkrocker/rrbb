@@ -231,7 +231,7 @@ if (!function_exists('rrbbTranslateSqlForSqlite')) {
         $s = preg_replace('/\bLONGTEXT\b/i', 'TEXT', $s) ?? $s;
         $s = preg_replace('/\bON\s+UPDATE\s+CURRENT_TIMESTAMP\b/i', '', $s) ?? $s;
         $s = preg_replace('/\)\s*ENGINE\s*=\s*InnoDB[^;]*/i', ')', $s) ?? $s;
-        $s = preg_replace('/,\s*(?:UNIQUE\s+)?(?:KEY|INDEX)\s+[a-zA-Z0-9_]+\s*\([^)]+\)/i', '', $s) ?? $s;
+        $s = preg_replace('/,\s*(?:UNIQUE\s+)?(?:KEY|INDEX)\s+[a-zA-Z0-9_]+\s*\((?:[^()]|\([^)]*\))+\)/i', '', $s) ?? $s;
         return trim($s);
     }
 }
