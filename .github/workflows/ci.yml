@@ -40,9 +40,6 @@ jobs:
           extensions: pdo_mysql, mysqli, gd, fileinfo, curl, mbstring, xml, dom, sqlite3, pdo_sqlite
           tools: none
 
-      - name: Install MariaDB client tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mariadb-client
-
       - name: Write external config.php for CI
         run: |
           cat <<'PHP' > "${GITHUB_WORKSPACE}/../config.php"
@@ -65,7 +62,15 @@ jobs:
 
       - name: Load base pre-migration schema
         run: |
-          mysql -h 127.0.0.1 -u root -pci_root_password_123 rrbb_ci < tests/fixtures/ci_base_schema.sql
+          php -r '
+          require "db_connect.php";
+          require "migrations/migrate.php";
+          $sql = (string)file_get_contents("tests/fixtures/ci_base_schema.sql");
+          foreach (rrbbSplitSqlStatements($sql) as $stmt) {
+              $pdo->exec($stmt);
+          }
+          echo "CI_BASE_SCHEMA_LOADED\n";
+          '
 
       - name: Run database migrations (fresh & idempotent check)
         run: |
