@@ -183,55 +183,16 @@ if (!function_exists('rrbbResolveClientIp')) {
 }
 
 if (!function_exists('rrbbEnsureVotesSchema')) {
+    /**
+     * Verifica de forma pasiva (sin DDL) que exista la tabla weekly_pizza_votes.
+     * La creación y actualización del esquema se realiza mediante migrations/migrate.php.
+     */
     function rrbbEnsureVotesSchema(PDO $pdo, bool $force = false): void {
-        $driver = strtolower((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
-        if ($driver === 'sqlite') {
-            $pdo->exec("
-                CREATE TABLE IF NOT EXISTS weekly_pizza_votes (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    pizza_key VARCHAR(96) NOT NULL,
-                    db_item_id INTEGER NULL,
-                    voter_hash CHAR(64) NOT NULL,
-                    ip_ua_hash CHAR(64) NOT NULL,
-                    ip_hash CHAR(64) NOT NULL,
-                    rating INTEGER NOT NULL,
-                    created_at DATETIME NOT NULL,
-                    UNIQUE (pizza_key, voter_hash),
-                    UNIQUE (pizza_key, ip_ua_hash)
-                )
-            ");
-            $pdo->exec("CREATE INDEX IF NOT EXISTS idx_wpv_pizza ON weekly_pizza_votes (pizza_key)");
-            $pdo->exec("CREATE INDEX IF NOT EXISTS idx_wpv_pizza_ip ON weekly_pizza_votes (pizza_key, ip_hash)");
-            $pdo->exec("CREATE INDEX IF NOT EXISTS idx_wpv_ip_created ON weekly_pizza_votes (ip_hash, created_at)");
-            $pdo->exec("CREATE INDEX IF NOT EXISTS idx_wpv_voter_created ON weekly_pizza_votes (voter_hash, created_at)");
-            return;
+        try {
+            $pdo->query("SELECT 1 FROM weekly_pizza_votes LIMIT 1");
+        } catch (PDOException $e) {
+            throw new RuntimeException('La tabla weekly_pizza_votes no existe. Ejecutá migrations/migrate.php up.', 0, $e);
         }
-
-        $flagFile = rtrim(sys_get_temp_dir(), '/\\') . '/rrbb_weekly_votes_schema_v1.ok';
-        if (!$force && @is_file($flagFile) && (time() - (int)@filemtime($flagFile) < 86400)) {
-            return;
-        }
-
-        $pdo->exec("
-            CREATE TABLE IF NOT EXISTS weekly_pizza_votes (
-                id BIGINT AUTO_INCREMENT PRIMARY KEY,
-                pizza_key VARCHAR(96) NOT NULL,
-                db_item_id INT NULL,
-                voter_hash CHAR(64) NOT NULL,
-                ip_ua_hash CHAR(64) NOT NULL,
-                ip_hash CHAR(64) NOT NULL,
-                rating TINYINT UNSIGNED NOT NULL,
-                created_at DATETIME NOT NULL,
-                UNIQUE KEY uq_pizza_voter (pizza_key, voter_hash),
-                UNIQUE KEY uq_pizza_ipua (pizza_key, ip_ua_hash),
-                INDEX idx_pizza_key (pizza_key),
-                INDEX idx_pizza_ip (pizza_key, ip_hash),
-                INDEX idx_ip_created (ip_hash, created_at),
-                INDEX idx_voter_created (voter_hash, created_at)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-        ");
-
-        @file_put_contents($flagFile, (string)time());
     }
 }
 

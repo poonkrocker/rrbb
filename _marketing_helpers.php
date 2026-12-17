@@ -142,57 +142,16 @@ if (!function_exists('rrbbMarketingEnsureEntryDir')) {
 }
 
 if (!function_exists('rrbbMarketingEnsureSchema')) {
+    /**
+     * Verifica de forma pasiva (sin DDL) que exista weekly_pizza_creatives.
+     * La creación y actualización del esquema se realiza mediante migrations/migrate.php.
+     */
     function rrbbMarketingEnsureSchema(PDO $pdo, bool $force = false): void {
-        $driver = strtolower((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
-        if ($driver === 'sqlite') {
-            $pdo->exec("
-                CREATE TABLE IF NOT EXISTS weekly_pizza_creatives (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    entry_key VARCHAR(120) NOT NULL,
-                    source_year SMALLINT NOT NULL,
-                    source_week_start DATE NOT NULL,
-                    source_name VARCHAR(200) NOT NULL,
-                    template_id VARCHAR(64) NOT NULL,
-                    format VARCHAR(20) NOT NULL,
-                    config_json TEXT NOT NULL,
-                    source_photo_path VARCHAR(500) NOT NULL DEFAULT '',
-                    output_path VARCHAR(500) NOT NULL DEFAULT '',
-                    output_mime VARCHAR(50) NOT NULL DEFAULT 'image/png',
-                    created_at DATETIME NOT NULL,
-                    updated_at DATETIME NOT NULL
-                )
-            ");
-            $pdo->exec("CREATE INDEX IF NOT EXISTS idx_wpc_entry_key ON weekly_pizza_creatives (entry_key)");
-            $pdo->exec("CREATE INDEX IF NOT EXISTS idx_wpc_year ON weekly_pizza_creatives (source_year)");
-            return;
+        try {
+            $pdo->query("SELECT 1 FROM weekly_pizza_creatives LIMIT 1");
+        } catch (PDOException $e) {
+            throw new RuntimeException('La tabla weekly_pizza_creatives no existe. Ejecutá migrations/migrate.php up.', 0, $e);
         }
-
-        $flagFile = rtrim(sys_get_temp_dir(), '/\\') . '/rrbb_marketing_creatives_schema_v1.ok';
-        if (!$force && @is_file($flagFile) && (time() - (int)@filemtime($flagFile) < 86400)) {
-            return;
-        }
-
-        $pdo->exec("
-            CREATE TABLE IF NOT EXISTS weekly_pizza_creatives (
-                id BIGINT AUTO_INCREMENT PRIMARY KEY,
-                entry_key VARCHAR(120) NOT NULL,
-                source_year SMALLINT NOT NULL,
-                source_week_start DATE NOT NULL,
-                source_name VARCHAR(200) NOT NULL,
-                template_id VARCHAR(64) NOT NULL,
-                format VARCHAR(20) NOT NULL,
-                config_json LONGTEXT NOT NULL,
-                source_photo_path VARCHAR(500) NOT NULL DEFAULT '',
-                output_path VARCHAR(500) NOT NULL DEFAULT '',
-                output_mime VARCHAR(50) NOT NULL DEFAULT 'image/png',
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-                INDEX idx_wpc_entry_key (entry_key),
-                INDEX idx_wpc_year_week (source_year, source_week_start)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-        ");
-
-        @file_put_contents($flagFile, (string)time());
     }
 }
 

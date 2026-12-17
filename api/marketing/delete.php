@@ -25,8 +25,6 @@ if ($id <= 0 || $entryKey === '') {
 }
 
 try {
-    rrbbMarketingEnsureSchema($pdo, false);
-
     $st = $pdo->prepare("SELECT * FROM weekly_pizza_creatives WHERE id = ? AND entry_key = ? LIMIT 1");
     $st->execute([$id, $entryKey]);
     $row = $st->fetch(PDO::FETCH_ASSOC);
@@ -58,6 +56,13 @@ try {
     }
 
     rrbbMarketingJsonResponse(['ok' => true, 'deleted_id' => $id]);
+} catch (PDOException $e) {
+    error_log('marketing delete db: ' . $e->getMessage());
+    $isMissingTbl = ($e->getCode() === '42S02' || stripos($e->getMessage(), '1146') !== false || stripos($e->getMessage(), 'no such table') !== false);
+    rrbbMarketingJsonResponse([
+        'ok'    => false,
+        'error' => $isMissingTbl ? 'Tabla de publicaciones pendiente de migración.' : 'No se pudo eliminar la publicación.',
+    ], $isMissingTbl ? 503 : 500);
 } catch (Throwable $e) {
     error_log('marketing delete: ' . $e->getMessage());
     rrbbMarketingJsonResponse(['ok' => false, 'error' => 'No se pudo eliminar la publicación.'], 500);

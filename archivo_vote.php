@@ -81,32 +81,15 @@ try {
         exit;
     }
 
-    try {
-        rrbbEnsureVotesSchema($pdo, false);
-    } catch (Throwable $se) {
-        rrbbEnsureVotesSchema($pdo, true);
-    }
-
     $voterCtx = rrbbGetVoterContext($votesConfig, true);
 
-    try {
-        $res = rrbbCastPizzaVote(
-            $pdo,
-            $pizzaKey,
-            $matched['db_id'] !== null ? (int)$matched['db_id'] : null,
-            (int)$rating,
-            $voterCtx
-        );
-    } catch (PDOException $pe) {
-        rrbbEnsureVotesSchema($pdo, true);
-        $res = rrbbCastPizzaVote(
-            $pdo,
-            $pizzaKey,
-            $matched['db_id'] !== null ? (int)$matched['db_id'] : null,
-            (int)$rating,
-            $voterCtx
-        );
-    }
+    $res = rrbbCastPizzaVote(
+        $pdo,
+        $pizzaKey,
+        $matched['db_id'] !== null ? (int)$matched['db_id'] : null,
+        (int)$rating,
+        $voterCtx
+    );
 
     if (empty($res['ok'])) {
         http_response_code((int)($res['code'] ?? 400));
@@ -114,6 +97,14 @@ try {
     }
 
     echo json_encode($res, JSON_UNESCAPED_UNICODE);
+} catch (PDOException $e) {
+    error_log('archivo_vote db error: ' . $e->getMessage());
+    $isMissingTbl = ($e->getCode() === '42S02' || stripos($e->getMessage(), '1146') !== false || stripos($e->getMessage(), 'no such table') !== false);
+    http_response_code(503);
+    echo json_encode([
+        'ok'    => false,
+        'error' => $isMissingTbl ? 'Sistema de votaciones pendiente de migración.' : 'No pudimos guardar tu voto en este momento.',
+    ], JSON_UNESCAPED_UNICODE);
 } catch (Throwable $e) {
     error_log('archivo_vote error: ' . $e->getMessage());
     http_response_code(500);

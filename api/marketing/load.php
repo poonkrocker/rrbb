@@ -23,8 +23,6 @@ if ($entryKey === '') {
 }
 
 try {
-    rrbbMarketingEnsureSchema($pdo, false);
-
     $st = $pdo->prepare("
         SELECT id, entry_key, source_year, source_week_start, source_name,
                template_id, format, config_json, source_photo_path,
@@ -57,6 +55,13 @@ try {
     }
 
     rrbbMarketingJsonResponse(['ok' => true, 'entry_key' => $entryKey, 'items' => $items]);
+} catch (PDOException $e) {
+    error_log('marketing load db: ' . $e->getMessage());
+    $isMissingTbl = ($e->getCode() === '42S02' || stripos($e->getMessage(), '1146') !== false || stripos($e->getMessage(), 'no such table') !== false);
+    rrbbMarketingJsonResponse([
+        'ok'    => false,
+        'error' => $isMissingTbl ? 'Tabla de publicaciones pendiente de migración.' : 'No se pudieron cargar las publicaciones guardadas.',
+    ], $isMissingTbl ? 503 : 500);
 } catch (Throwable $e) {
     error_log('marketing load: ' . $e->getMessage());
     rrbbMarketingJsonResponse(['ok' => false, 'error' => 'No se pudieron cargar las publicaciones guardadas.'], 500);

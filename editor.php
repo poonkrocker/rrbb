@@ -39,22 +39,15 @@ function verifyCsrf(): void {
     }
 }
 
-// ── Ajustes del sitio (site_settings): transferencia + trackers + SEO ───────
-function ensureSiteSettings(PDO $pdo): void {
-    $pdo->exec("
-        CREATE TABLE IF NOT EXISTS site_settings (
-            setting_key   VARCHAR(64) PRIMARY KEY,
-            setting_value TEXT NOT NULL,
-            updated_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-    ");
-    $seed = $pdo->prepare("INSERT IGNORE INTO site_settings (setting_key, setting_value) VALUES (?, ?)");
-    $seed->execute(['transfer_alias',      'RRBBPIZZA']);
-    $seed->execute(['transfer_holder',     'Ezequiel Urquidi']);
-    $seed->execute(['gtm_id',              'GTM-5JWLLKC7']);
-    $seed->execute(['meta_pixel_id',       '313442609878673']);
-    $seed->execute(['ga4_id',              '']);
-    $seed->execute(['store_shipping_cost', '0']);
+// ── Ajustes del sitio (site_settings): lectura pasiva (esquema gestionado por migrations/) ───────
+function rrbbCheckSiteSettingsTable(PDO $pdo): bool {
+    try {
+        $pdo->query("SELECT 1 FROM site_settings LIMIT 1");
+        return true;
+    } catch (Throwable $e) {
+        error_log('site_settings check: ' . $e->getMessage());
+        return false;
+    }
 }
 function touchSeoLastmod(PDO $pdo): void {
     try {
@@ -66,15 +59,12 @@ function touchSeoLastmod(PDO $pdo): void {
         $st->execute([$today]);
     } catch (Throwable $e) {}
 }
-function ensureMenuSeoColumns(PDO $pdo): bool {
+function rrbbHasMenuImageAltColumn(PDO $pdo): bool {
     try {
         $col = $pdo->query("SHOW COLUMNS FROM menu_items LIKE 'image_alt'")->fetch(PDO::FETCH_ASSOC);
-        if (!$col) {
-            $pdo->exec("ALTER TABLE menu_items ADD COLUMN image_alt VARCHAR(220) NULL DEFAULT NULL AFTER image_url");
-        }
-        return true;
+        return (bool)$col;
     } catch (Throwable $e) {
-        error_log('menu_items.image_alt migration: ' . $e->getMessage());
+        error_log('menu_items.image_alt check: ' . $e->getMessage());
         return false;
     }
 }
@@ -197,8 +187,8 @@ function cleanupItemExcludedExtras(PDO $pdo, array $deletedIds): void {
         saveItemExcludedExtrasMap($pdo, $map);
     }
 }
-try { ensureSiteSettings($pdo); } catch (Throwable $e) { error_log('site_settings bootstrap: ' . $e->getMessage()); }
-$has_image_alt_col = ensureMenuSeoColumns($pdo);
+rrbbCheckSiteSettingsTable($pdo);
+$has_image_alt_col = rrbbHasMenuImageAltColumn($pdo);
 
 // ── Limpieza automática de variantes y subproductos huérfanos en la BD ──────
 try {
@@ -2094,7 +2084,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $success[] = "Configuración de envío de Tienda actualizada.";
 
         } elseif ($action === 'update_shipping_settings') {
-            ensureShippingSchema($pdo);
             $prevSettings = rrbbGetShippingSettings($pdo);
 
             $originAddr = substr(trim((string)($_POST['shipping_origin_address'] ?? '')), 0, 250);
@@ -2196,7 +2185,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             }
 
         } elseif ($action === 'clear_shipping_cache') {
-            ensureShippingSchema($pdo);
             $pdo->exec("DELETE FROM shipping_quote_cache");
             $success[] = "Caché de direcciones de Google Maps limpiada.";
 

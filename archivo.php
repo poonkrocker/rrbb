@@ -29,7 +29,6 @@ $allKeys = array_column($pizzas, 'key');
 $revealedRatings = [];
 if ($votesConfigured) {
     try {
-        rrbbEnsureVotesSchema($pdo, false);
         $revealedRatings = rrbbGetRevealedRatingsForVoter($pdo, $voterCtx, $allKeys);
     } catch (Throwable $e) {
         error_log('archivo votes load: ' . $e->getMessage());

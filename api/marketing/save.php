@@ -75,8 +75,6 @@ $outExt = rrbbMarketingMimeToExt($outMime);
 $createdFiles = [];
 
 try {
-    rrbbMarketingEnsureSchema($pdo, false);
-
     $existingRow = null;
     if ($creativeId > 0) {
         $st = $pdo->prepare("SELECT * FROM weekly_pizza_creatives WHERE id = ? AND entry_key = ? LIMIT 1");
@@ -239,6 +237,18 @@ try {
             'updated_at'        => $now,
         ],
     ]);
+} catch (PDOException $e) {
+    foreach ($createdFiles as $fp) {
+        if (is_file($fp)) {
+            @unlink($fp);
+        }
+    }
+    error_log('marketing save db: ' . $e->getMessage());
+    $isMissingTbl = ($e->getCode() === '42S02' || stripos($e->getMessage(), '1146') !== false || stripos($e->getMessage(), 'no such table') !== false);
+    rrbbMarketingJsonResponse([
+        'ok'    => false,
+        'error' => $isMissingTbl ? 'Tabla de publicaciones pendiente de migración.' : 'No se pudo guardar la publicación.',
+    ], $isMissingTbl ? 503 : 500);
 } catch (Throwable $e) {
     foreach ($createdFiles as $fp) {
         if (is_file($fp)) {
@@ -246,6 +256,7 @@ try {
         }
     }
     error_log('marketing save: ' . $e->getMessage());
-    $msg = ($e instanceof InvalidArgumentException) ? $e->getMessage() : 'No se pudo guardar la publicación.';
-    rrbbMarketingJsonResponse(['ok' => false, 'error' => $msg], 500);
+    $isBadInput = ($e instanceof InvalidArgumentException);
+    $msg = $isBadInput ? $e->getMessage() : 'No se pudo guardar la publicación.';
+    rrbbMarketingJsonResponse(['ok' => false, 'error' => $msg], $isBadInput ? 400 : 500);
 }

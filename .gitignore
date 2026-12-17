@@ -15,6 +15,7 @@ cache_google_reviews.json
 *.BKP*
 *.bak
 *.sql
+!migrations/*.sql
 *.zip
 *.tar.gz
 *.lk

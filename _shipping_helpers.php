@@ -105,7 +105,6 @@ if (!function_exists('rrbbGetShippingSettings')) {
 if (!function_exists('rrbbGetShippingRates')) {
     function rrbbGetShippingRates(PDO $pdo): array {
         try {
-            ensureShippingSchema($pdo);
             $rows = $pdo->query("SELECT id, max_km, price, label FROM shipping_rates ORDER BY max_km ASC")->fetchAll(PDO::FETCH_ASSOC);
             return array_map(static function (array $r): array {
                 return [
@@ -331,7 +330,6 @@ if (!function_exists('rrbbQuoteShipping')) {
         $cached          = false;
 
         try {
-            ensureShippingSchema($pdo);
             $stCache = $pdo->prepare("
                 SELECT formatted_address, distance_meters, duration_seconds
                 FROM shipping_quote_cache
