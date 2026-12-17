@@ -364,37 +364,76 @@ function consolidateLegacyMidnightHours(PDO $pdo): void {
 }
 
 // ── Upload seguro de imágenes con nombre SEO en WebP (800×800 + miniatura móvil 400×400) ──
-function uploadImageSecure(array $file, string $target_dir, string $product_name = ''): string {
+function rrbbEnsureUploadsHtaccess(string $saveDir): void {
+    $saveDir = rtrim($saveDir, '/\\') . '/';
+    if (!is_dir($saveDir)) {
+        @mkdir($saveDir, 0755, true);
+    }
+    $htPath = $saveDir . '.htaccess';
+    if (!is_file($htPath)) {
+        $rules = "Options -Indexes\n"
+            . "<FilesMatch \"\\.(php\\d?|phtml|phar|shtml|cgi|pl|py|sh|svg|html?|xhtml)$\">\n"
+            . "  <IfModule mod_authz_core.c>\n"
+            . "    Require all denied\n"
+            . "  </IfModule>\n"
+            . "  <IfModule !mod_authz_core.c>\n"
+            . "    Order allow,deny\n"
+            . "    Deny from all\n"
+            . "  </IfModule>\n"
+            . "</FilesMatch>\n";
+        @file_put_contents($htPath, $rules);
+    }
+}
+
+function uploadImageSecure(array $file, string $target_dir, string $product_name = '', bool $requireUploadedFile = true): string {
     $allowed_mime = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 
-    if ($file['error'] !== UPLOAD_ERR_OK) {
-        throw new Exception("Error al recibir el archivo (código {$file['error']}).");
+    if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+        throw new Exception("Error al recibir el archivo (código " . (int)($file['error'] ?? -1) . ").");
+    }
+    $tmpPath = (string)($file['tmp_name'] ?? '');
+    if ($tmpPath === '' || ($requireUploadedFile ? !is_uploaded_file($tmpPath) : !is_file($tmpPath))) {
+        throw new Exception("Archivo temporal de subida inválido.");
+    }
+    $sizeBytes = (int)(@filesize($tmpPath) ?: ($file['size'] ?? 0));
+    if ($sizeBytes <= 0 || $sizeBytes > 10 * 1024 * 1024) {
+        throw new Exception("El archivo está vacío o supera el máximo permitido (10 MB).");
     }
 
     $finfo = finfo_open(FILEINFO_MIME_TYPE);
-    $mime  = finfo_file($finfo, $file['tmp_name']);
-    finfo_close($finfo);
+    $mime  = $finfo ? (string)finfo_file($finfo, $tmpPath) : '';
+    if ($finfo) finfo_close($finfo);
     if (!in_array($mime, $allowed_mime, true)) {
         throw new Exception("Tipo de archivo no permitido. Solo se aceptan imágenes (JPG, PNG, WEBP, GIF).");
     }
 
-    $save_dir  = defined('UPLOAD_DIR') ? UPLOAD_DIR : $target_dir;
-    $pub_dir   = defined('UPLOAD_URL') ? UPLOAD_URL : $target_dir;
+    $imgInfo = @getimagesize($tmpPath);
+    if (!is_array($imgInfo) || empty($imgInfo[0]) || empty($imgInfo[1]) || $imgInfo[0] > 8000 || $imgInfo[1] > 8000) {
+        throw new Exception("Dimensiones o estructura de imagen inválidas (máx. 8000×8000 px).");
+    }
+    if (!in_array((string)($imgInfo['mime'] ?? ''), $allowed_mime, true)) {
+        throw new Exception("El contenido real no coincide con un formato de imagen permitido.");
+    }
+
+    $save_dir  = rtrim(defined('UPLOAD_DIR') ? UPLOAD_DIR : $target_dir, '/\\') . '/';
+    $pub_dir   = rtrim(defined('UPLOAD_URL') ? UPLOAD_URL : $target_dir, '/') . '/';
+    rrbbEnsureUploadsHtaccess($save_dir);
+    $realSave  = realpath($save_dir);
+    if ($realSave === false || is_link(rtrim($save_dir, '/'))) {
+        throw new Exception("Directorio de subidas inválido.");
+    }
+
     $slug      = substr(rrbbSlugify($product_name, 'producto'), 0, 52);
     $shortHash = substr(bin2hex(random_bytes(3)), 0, 6);
-    $base_name = $slug . '-arrabbiata-' . $shortHash;
+    $base_name = preg_replace('/[^a-z0-9_-]/', '', $slug . '-arrabbiata-' . $shortHash);
     $image_name = $base_name . '.webp';
     $thumb_name = $base_name . '-400.webp';
 
-    if (!file_exists($save_dir)) {
-        mkdir($save_dir, 0755, true);
-    }
-
     switch ($mime) {
-        case 'image/jpeg': $src = imagecreatefromjpeg($file['tmp_name']); break;
-        case 'image/png':  $src = imagecreatefrompng($file['tmp_name']);  break;
-        case 'image/webp': $src = imagecreatefromwebp($file['tmp_name']); break;
-        case 'image/gif':  $src = imagecreatefromgif($file['tmp_name']);  break;
+        case 'image/jpeg': $src = @imagecreatefromjpeg($tmpPath); break;
+        case 'image/png':  $src = @imagecreatefrompng($tmpPath);  break;
+        case 'image/webp': $src = @imagecreatefromwebp($tmpPath); break;
+        case 'image/gif':  $src = @imagecreatefromgif($tmpPath);  break;
         default: throw new Exception("No se pudo procesar la imagen.");
     }
     if (!$src) {
@@ -419,12 +458,13 @@ function uploadImageSecure(array $file, string $target_dir, string $product_name
 
     imagecopyresampled($dst, $src, $offset_x, $offset_y, 0, 0, $scaled_w, $scaled_h, $orig_w, $orig_h);
 
-    $dest = $save_dir . $image_name;
+    $dest = $realSave . '/' . $image_name;
     if (!imagewebp($dst, $dest, 82)) {
         imagedestroy($src);
         imagedestroy($dst);
         throw new Exception("Error al guardar la imagen procesada en el servidor.");
     }
+    @chmod($dest, 0644);
 
     // Generar miniatura 400×400 para srcset móvil (ahorra ~65% de peso en celulares)
     $thumb_size = 400;
@@ -435,7 +475,8 @@ function uploadImageSecure(array $file, string $target_dir, string $product_name
         $thumb_tr = imagecolorallocatealpha($thumb_dst, 0, 0, 0, 127);
         imagefill($thumb_dst, 0, 0, $thumb_tr);
         imagecopyresampled($thumb_dst, $dst, 0, 0, 0, 0, $thumb_size, $thumb_size, $out_size, $out_size);
-        @imagewebp($thumb_dst, $save_dir . $thumb_name, 80);
+        @imagewebp($thumb_dst, $realSave . '/' . $thumb_name, 80);
+        @chmod($realSave . '/' . $thumb_name, 0644);
         imagedestroy($thumb_dst);
     }
 
@@ -451,8 +492,8 @@ function uploadImageFromBase64(string $base64data, string $target_dir, string $p
     }
     $mime = $m[1];
     $raw  = base64_decode($m[2], true);
-    if ($raw === false || strlen($raw) < 100) {
-        throw new Exception("Datos de imagen recortada corruptos.");
+    if ($raw === false || strlen($raw) < 32 || strlen($raw) > 10 * 1024 * 1024) {
+        throw new Exception("Datos de imagen recortada corruptos o fuera de tamaño.");
     }
 
     $allowed_mime = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
@@ -463,8 +504,8 @@ function uploadImageFromBase64(string $base64data, string $target_dir, string $p
     $tmp = tempnam(sys_get_temp_dir(), 'crop_');
     file_put_contents($tmp, $raw);
     try {
-        $fake_file = ['error' => UPLOAD_ERR_OK, 'tmp_name' => $tmp];
-        return uploadImageSecure($fake_file, $target_dir, $product_name);
+        $fake_file = ['error' => UPLOAD_ERR_OK, 'tmp_name' => $tmp, 'size' => strlen($raw)];
+        return uploadImageSecure($fake_file, $target_dir, $product_name, false);
     } finally {
         @unlink($tmp);
     }
@@ -520,31 +561,51 @@ function rrbbLocalizeImage(string $url, string $name, array &$fail, ?array $cfg 
 }
 
 // ── Upload de fotos del Home (conserva proporción horizontal, máx 1600px, WebP) ──
-function uploadHomeImageSecure(array $file, string $label = 'home', bool $is_logo = false): array {
+function uploadHomeImageSecure(array $file, string $label = 'home', bool $is_logo = false, bool $requireUploadedFile = true): array {
     $allowed_mime = ['image/jpeg', 'image/png', 'image/webp'];
     if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
         throw new Exception("Error al recibir la imagen (código " . (int)($file['error'] ?? -1) . ").");
     }
+    $tmpPath = (string)($file['tmp_name'] ?? '');
+    if ($tmpPath === '' || ($requireUploadedFile ? !is_uploaded_file($tmpPath) : !is_file($tmpPath))) {
+        throw new Exception("Archivo temporal de imagen inválido.");
+    }
+    $maxBytes  = 10 * 1024 * 1024;
+    $sizeBytes = (int)(@filesize($tmpPath) ?: ($file['size'] ?? 0));
+    if ($sizeBytes <= 0 || $sizeBytes > $maxBytes) {
+        throw new Exception("La imagen está vacía o supera el máximo permitido (10 MB).");
+    }
+
     $finfo = finfo_open(FILEINFO_MIME_TYPE);
-    $mime  = finfo_file($finfo, $file['tmp_name']);
-    finfo_close($finfo);
+    $mime  = $finfo ? (string)finfo_file($finfo, $tmpPath) : '';
+    if ($finfo) finfo_close($finfo);
     if (!in_array($mime, $allowed_mime, true)) {
         throw new Exception("Formato no permitido. Subí JPG, PNG o WEBP.");
     }
 
-    $save_dir = defined('UPLOAD_DIR') ? UPLOAD_DIR : ($_SERVER['DOCUMENT_ROOT'] . '/Uploads/');
-    $pub_dir  = defined('UPLOAD_URL') ? UPLOAD_URL : '/Uploads/';
-    if (!is_dir($save_dir)) {
-        mkdir($save_dir, 0755, true);
+    $imgInfo = @getimagesize($tmpPath);
+    if (!is_array($imgInfo) || empty($imgInfo[0]) || empty($imgInfo[1]) || $imgInfo[0] > 8000 || $imgInfo[1] > 8000) {
+        throw new Exception("Contenido o dimensiones de imagen inválidas (máx. 8000×8000 px).");
+    }
+    if (!in_array((string)($imgInfo['mime'] ?? ''), $allowed_mime, true)) {
+        throw new Exception("El archivo no es una imagen JPG, PNG o WEBP auténtica.");
+    }
+
+    $save_dir = rtrim(defined('UPLOAD_DIR') ? UPLOAD_DIR : ($_SERVER['DOCUMENT_ROOT'] . '/Uploads/'), '/\\') . '/';
+    $pub_dir  = rtrim(defined('UPLOAD_URL') ? UPLOAD_URL : '/Uploads/', '/') . '/';
+    rrbbEnsureUploadsHtaccess($save_dir);
+    $realSave = realpath($save_dir);
+    if ($realSave === false || is_link(rtrim($save_dir, '/'))) {
+        throw new Exception("Directorio /Uploads inválido.");
     }
 
     $slug = substr(rrbbSlugify($label, 'home'), 0, 36);
     $hash = substr(bin2hex(random_bytes(3)), 0, 6);
 
     switch ($mime) {
-        case 'image/jpeg': $src = @imagecreatefromjpeg($file['tmp_name']); break;
-        case 'image/png':  $src = @imagecreatefrompng($file['tmp_name']);  break;
-        case 'image/webp': $src = @imagecreatefromwebp($file['tmp_name']); break;
+        case 'image/jpeg': $src = @imagecreatefromjpeg($tmpPath); break;
+        case 'image/png':  $src = @imagecreatefrompng($tmpPath);  break;
+        case 'image/webp': $src = @imagecreatefromwebp($tmpPath); break;
         default: $src = false;
     }
     if (!$src) {
@@ -570,8 +631,8 @@ function uploadHomeImageSecure(array $file, string $label = 'home', bool $is_log
     imagecopyresampled($dst, $src, 0, 0, 0, 0, $dst_w, $dst_h, $orig_w, $orig_h);
 
     $ext      = ($is_logo && $mime === 'image/png') ? 'png' : 'webp';
-    $filename = 'home-' . $slug . '-' . $hash . '.' . $ext;
-    $dest     = $save_dir . $filename;
+    $filename = preg_replace('/[^a-z0-9._-]/', '', 'home-' . $slug . '-' . $hash . '.' . $ext);
+    $dest     = $realSave . '/' . $filename;
     $ok = ($ext === 'png') ? @imagepng($dst, $dest, 7) : @imagewebp($dst, $dest, 82);
 
     imagedestroy($src);
@@ -580,6 +641,7 @@ function uploadHomeImageSecure(array $file, string $label = 'home', bool $is_log
     if (!$ok) {
         throw new Exception("Error al guardar la imagen en /Uploads.");
     }
+    @chmod($dest, 0644);
     $bytes = (int)(@filesize($dest) ?: 0);
     return [
         'url'        => $pub_dir . $filename,
@@ -591,7 +653,7 @@ function uploadHomeImageSecure(array $file, string $label = 'home', bool $is_log
 }
 
 // ── Upload de video de fondo del Home (.mp4 / .webm) ──
-function uploadHomeVideoSecure(array $file): array {
+function uploadHomeVideoSecure(array $file, bool $requireUploadedFile = true): array {
     $err = (int)($file['error'] ?? UPLOAD_ERR_NO_FILE);
     if ($err === UPLOAD_ERR_INI_SIZE || $err === UPLOAD_ERR_FORM_SIZE) {
         throw new Exception("El video supera el límite de subida de PHP (" . ini_get('upload_max_filesize') . "). Comprimilo o subilo por FTP a /Uploads y elegilo desde la Biblioteca.");
@@ -599,33 +661,58 @@ function uploadHomeVideoSecure(array $file): array {
     if ($err !== UPLOAD_ERR_OK) {
         throw new Exception("Error al recibir el video (código {$err}).");
     }
-    $maxBytes = 20 * 1024 * 1024;
-    if ((int)($file['size'] ?? 0) > $maxBytes) {
-        throw new Exception("El video supera los 20 MB máximos recomendados.");
+    $tmpPath = (string)($file['tmp_name'] ?? '');
+    if ($tmpPath === '' || ($requireUploadedFile ? !is_uploaded_file($tmpPath) : !is_file($tmpPath))) {
+        throw new Exception("Archivo temporal de video inválido.");
     }
+    $maxBytes  = 20 * 1024 * 1024;
+    $sizeBytes = (int)(@filesize($tmpPath) ?: ($file['size'] ?? 0));
+    if ($sizeBytes < 16 || $sizeBytes > $maxBytes) {
+        throw new Exception("El video está vacío, dañado o supera los 20 MB máximos recomendados.");
+    }
+
+    $head = (string)@file_get_contents($tmpPath, false, null, 0, 512);
+    if (stripos($head, '<?php') !== false || stripos($head, '<script') !== false || stripos($head, '<svg') !== false) {
+        throw new Exception("Contenido sospechoso rechazado en archivo de video.");
+    }
+
     $finfo = finfo_open(FILEINFO_MIME_TYPE);
-    $mime  = finfo_file($finfo, $file['tmp_name']);
-    finfo_close($finfo);
+    $mime  = $finfo ? (string)finfo_file($finfo, $tmpPath) : '';
+    if ($finfo) finfo_close($finfo);
     $extMap = [
         'video/mp4'  => 'mp4',
         'video/webm' => 'webm',
     ];
+
+    $isMp4Sig  = (strlen($head) >= 12 && substr($head, 4, 4) === 'ftyp');
+    $isWebmSig = (strlen($head) >= 4 && substr($head, 0, 4) === "\x1A\x45\xDF\xA3");
+
     if (!isset($extMap[$mime])) {
         throw new Exception("Formato de video no permitido ({$mime}). Solo se aceptan MP4 o WebM.");
     }
+    if ($mime === 'video/mp4' && !$isMp4Sig) {
+        throw new Exception("Cabecera MP4 inválida (se esperaba átomo ftyp).");
+    }
+    if ($mime === 'video/webm' && !$isWebmSig) {
+        throw new Exception("Cabecera WebM inválida (se esperaba contenedor EBML).");
+    }
 
-    $save_dir = defined('UPLOAD_DIR') ? UPLOAD_DIR : ($_SERVER['DOCUMENT_ROOT'] . '/Uploads/');
-    $pub_dir  = defined('UPLOAD_URL') ? UPLOAD_URL : '/Uploads/';
-    if (!is_dir($save_dir)) {
-        mkdir($save_dir, 0755, true);
+    $save_dir = rtrim(defined('UPLOAD_DIR') ? UPLOAD_DIR : ($_SERVER['DOCUMENT_ROOT'] . '/Uploads/'), '/\\') . '/';
+    $pub_dir  = rtrim(defined('UPLOAD_URL') ? UPLOAD_URL : '/Uploads/', '/') . '/';
+    rrbbEnsureUploadsHtaccess($save_dir);
+    $realSave = realpath($save_dir);
+    if ($realSave === false || is_link(rtrim($save_dir, '/'))) {
+        throw new Exception("Directorio /Uploads inválido.");
     }
 
     $hash     = substr(bin2hex(random_bytes(3)), 0, 6);
     $filename = 'home-video-arrabbiata-' . $hash . '.' . $extMap[$mime];
-    $dest     = $save_dir . $filename;
-    if (!move_uploaded_file($file['tmp_name'], $dest)) {
-        throw new Exception("No se pudo mover el video a /Uploads.");
+    $dest     = $realSave . '/' . $filename;
+    $moved    = $requireUploadedFile ? @move_uploaded_file($tmpPath, $dest) : @copy($tmpPath, $dest);
+    if (!$moved) {
+        throw new Exception("No se pudo guardar el video en /Uploads.");
     }
+    @chmod($dest, 0644);
 
     $bytes = (int)(@filesize($dest) ?: 0);
     $mb    = $bytes / 1048576;
@@ -1196,21 +1283,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     } else {
                         $zip = new ZipArchive();
                         if ($zip->open($ztmp) === true) {
-                            $upDir = rtrim(UPLOAD_DIR, '/') . '/';
-                            if (!is_dir($upDir)) @mkdir($upDir, 0755, true);
+                            $upDir = rtrim(UPLOAD_DIR, '/\\') . '/';
+                            rrbbEnsureUploadsHtaccess($upDir);
+                            $realUp = realpath($upDir);
+                            $allowedZipMime = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
                             $saved = 0; $kept = 0; $bad = 0;
                             for ($i = 0; $i < $zip->numFiles; $i++) {
-                                $en = $zip->getNameIndex($i);
-                                $bn = basename((string)$en);
+                                $en = (string)$zip->getNameIndex($i);
+                                if (strpos($en, "\0") !== false || strpos($en, '..') !== false || strpos($en, '\\') !== false) { $bad++; continue; }
+                                $bn = basename($en);
                                 if ($bn === '' || substr($en, -1) === '/' || $bn[0] === '.' || strpos($en, '__MACOSX') !== false) continue;
                                 if (!preg_match('/^[A-Za-z0-9._-]+\.(webp|jpe?g|png|gif)$/i', $bn)) { $bad++; continue; }
                                 $data = $zip->getFromIndex($i);
-                                $tmpI = tempnam(sys_get_temp_dir(), 'zimg_'); file_put_contents($tmpI, (string)$data);
-                                $okImg = $data !== false && strlen($data) < 10 * 1024 * 1024 && @getimagesize($tmpI) !== false;
-                                @unlink($tmpI);
-                                if (!$okImg) { $bad++; continue; }
-                                if (is_file($upDir . $bn)) { $kept++; continue; } // no pisar fotos existentes
-                                file_put_contents($upDir . $bn, $data); $saved++;
+                                if (!is_string($data) || strlen($data) < 32 || strlen($data) > 10 * 1024 * 1024) { $bad++; continue; }
+                                $finfo = finfo_open(FILEINFO_MIME_TYPE);
+                                $zMime = $finfo ? (string)finfo_buffer($finfo, $data) : '';
+                                if ($finfo) finfo_close($finfo);
+                                $imgInfo = @getimagesizefromstring($data);
+                                if (!in_array($zMime, $allowedZipMime, true)
+                                    || !is_array($imgInfo)
+                                    || !in_array((string)($imgInfo['mime'] ?? ''), $allowedZipMime, true)
+                                    || ($imgInfo[0] ?? 0) <= 0 || ($imgInfo[1] ?? 0) <= 0
+                                    || $imgInfo[0] > 8000 || $imgInfo[1] > 8000) {
+                                    $bad++;
+                                    continue;
+                                }
+                                if ($realUp === false || is_link(rtrim($upDir, '/'))) { $bad++; continue; }
+                                $targetFile = $realUp . '/' . $bn;
+                                if (is_file($targetFile) || is_link($targetFile)) { $kept++; continue; } // no pisar fotos existentes
+                                if (@file_put_contents($targetFile, $data, LOCK_EX) !== false) {
+                                    @chmod($targetFile, 0644);
+                                    $saved++;
+                                } else {
+                                    $bad++;
+                                }
                             }
                             $zip->close();
                             $success[] = "Fotos del ZIP: $saved copiadas a /Uploads/" . ($kept ? ", $kept ya existían (no se pisaron)" : '') . ($bad ? ", $bad descartadas" : '') . '.';
@@ -2046,108 +2152,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             }
             exit;
         } elseif ($action === 'save_home_config') {
-            $validSections = array_keys(rrbbHomeSectionDefinitions());
-            $rawOrder      = isset($_POST['section_order']) && is_array($_POST['section_order']) ? $_POST['section_order'] : $validSections;
-            $rawVisible    = isset($_POST['visible_sections']) && is_array($_POST['visible_sections']) ? $_POST['visible_sections'] : [];
-            $hiddenSecs    = array_values(array_diff($validSections, $rawVisible));
-
-            // Párrafos de ¿Qué hacemos? separados por líneas en blanco
-            $rawParaTxt = str_replace(["\r\n", "\r"], "\n", (string)($_POST['nosotros_paragraphs'] ?? ''));
-            $paragraphs = array_values(array_filter(
-                array_map('trim', preg_split("/\n\s*\n/", $rawParaTxt) ?: []),
-                static fn(string $p): bool => $p !== ''
-            ));
-
-            $featUrls   = isset($_POST['nos_feat_url']) && is_array($_POST['nos_feat_url']) ? $_POST['nos_feat_url'] : [];
-            $featAlts   = isset($_POST['nos_feat_alt']) && is_array($_POST['nos_feat_alt']) ? $_POST['nos_feat_alt'] : [];
-            $featPhotos = [];
-            foreach ($featUrls as $idx => $u) {
-                $u = trim((string)$u);
-                if ($u !== '') {
-                    $featPhotos[] = ['url' => $u, 'alt' => trim((string)($featAlts[$idx] ?? ''))];
-                }
-            }
-
-            $galUrls   = isset($_POST['nos_gal_url']) && is_array($_POST['nos_gal_url']) ? $_POST['nos_gal_url'] : [];
-            $galAlts   = isset($_POST['nos_gal_alt']) && is_array($_POST['nos_gal_alt']) ? $_POST['nos_gal_alt'] : [];
-            $galPhotos = [];
-            foreach ($galUrls as $idx => $u) {
-                $u = trim((string)$u);
-                if ($u !== '') {
-                    $galPhotos[] = ['url' => $u, 'alt' => trim((string)($galAlts[$idx] ?? ''))];
-                }
-            }
-
-            $featuredIds = isset($_POST['carta_featured_ids']) && is_array($_POST['carta_featured_ids'])
-                ? array_map('intval', $_POST['carta_featured_ids'])
-                : [];
-            $semanalesPizzaKeys = isset($_POST['semanales_pizza_keys']) && is_array($_POST['semanales_pizza_keys'])
-                ? array_values(array_map('strval', $_POST['semanales_pizza_keys']))
-                : [];
-
-            $newCfg = [
-                'hero' => [
-                    'video_url'          => (string)($_POST['hero_video_url'] ?? ''),
-                    'poster_url'         => (string)($_POST['hero_poster_url'] ?? ''),
-                    'logo_url'           => (string)($_POST['hero_logo_url'] ?? ''),
-                    'h1'                 => (string)($_POST['hero_h1'] ?? ''),
-                    'subtitle'           => (string)($_POST['hero_subtitle'] ?? ''),
-                    'cta_primary_text'   => (string)($_POST['hero_cta_primary_text'] ?? ''),
-                    'cta_secondary_text' => (string)($_POST['hero_cta_secondary_text'] ?? ''),
-                    'show_video'         => !empty($_POST['hero_show_video']),
-                    'show_status_chip'   => !empty($_POST['hero_show_status_chip']),
-                ],
-                'nosotros' => [
-                    'title'           => (string)($_POST['nosotros_title'] ?? ''),
-                    'paragraphs'      => $paragraphs,
-                    'featured_photos' => $featPhotos,
-                    'gallery_title'   => (string)($_POST['nosotros_gallery_title'] ?? ''),
-                    'gallery_photos'  => $galPhotos,
-                ],
-                'semanales' => [
-                    'title'            => (string)($_POST['semanales_title'] ?? ''),
-                    'subtitle'         => (string)($_POST['semanales_subtitle'] ?? ''),
-                    'cta_text'         => (string)($_POST['semanales_cta_text'] ?? ''),
-                    'show_cta'         => !empty($_POST['semanales_show_cta']),
-                    'show_ingredients' => !empty($_POST['semanales_show_ingredients']),
-                    'autoplay'         => !empty($_POST['semanales_autoplay']),
-                    'max_items'        => (int)($_POST['semanales_max_items'] ?? 6),
-                    'pizza_keys'       => $semanalesPizzaKeys,
-                ],
-                'carta' => [
-                    'title'               => (string)($_POST['carta_title'] ?? ''),
-                    'subtitle'            => (string)($_POST['carta_subtitle'] ?? ''),
-                    'weekly_title'        => (string)($_POST['carta_weekly_title'] ?? ''),
-                    'featured_title'      => (string)($_POST['carta_featured_title'] ?? ''),
-                    'new_title'           => (string)($_POST['carta_new_title'] ?? ''),
-                    'cta_text'            => (string)($_POST['carta_cta_text'] ?? ''),
-                    'featured_ids'        => $featuredIds,
-                    'new_limit'           => (int)($_POST['carta_new_limit'] ?? 3),
-                    'show_category_chips' => !empty($_POST['carta_show_category_chips']),
-                ],
-                'resenas' => [
-                    'cta_text' => (string)($_POST['resenas_cta_text'] ?? ''),
-                ],
-                'ubicacion' => [
-                    'title'         => (string)($_POST['ubicacion_title'] ?? ''),
-                    'cta_maps_text' => (string)($_POST['ubicacion_cta_maps_text'] ?? ''),
-                    'cta_wa_text'   => (string)($_POST['ubicacion_cta_wa_text'] ?? ''),
-                ],
-                'sticky_cta' => [
-                    'enabled'     => !empty($_POST['sticky_cta_enabled']),
-                    'label'       => (string)($_POST['sticky_cta_label'] ?? ''),
-                    'button_text' => (string)($_POST['sticky_cta_button_text'] ?? ''),
-                ],
-                'section_order'   => $rawOrder,
-                'hidden_sections' => $hiddenSecs,
-            ];
-
-            rrbbSaveHomeConfig($pdo, $newCfg);
+            $existingHome = rrbbGetHomeConfig($pdo);
+            $mergedHome   = rrbbMergeHomeConfigFromPost($existingHome, $_POST, $pdo);
+            rrbbSaveHomeConfig($pdo, $mergedHome);
             touchSeoLastmod($pdo);
+            try {
+                $stHomeLm = $pdo->prepare("
+                    INSERT INTO site_settings (setting_key, setting_value) VALUES ('home_last_modified', ?)
+                    ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = CURRENT_TIMESTAMP
+                ");
+                $stHomeLm->execute([date('Y-m-d')]);
+            } catch (Throwable $e) {}
             $success[] = 'Cambios del Home guardados correctamente. Abrí el Home para verlos en vivo.';
         } elseif ($action === 'reset_home_config') {
             rrbbResetHomeConfig($pdo);
             touchSeoLastmod($pdo);
+            try {
+                $stHomeLm = $pdo->prepare("
+                    INSERT INTO site_settings (setting_key, setting_value) VALUES ('home_last_modified', ?)
+                    ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = CURRENT_TIMESTAMP
+                ");
+                $stHomeLm->execute([date('Y-m-d')]);
+            } catch (Throwable $e) {}
             $success[] = 'Se restauraron todos los textos, fotos, video y orden del Home a los valores originales.';
         }
     } catch (Throwable $e) {

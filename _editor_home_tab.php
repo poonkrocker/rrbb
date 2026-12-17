@@ -701,6 +701,7 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
 
     <!-- 1. ORDEN Y VISIBILIDAD DE SECCIONES -->
     <div class="he-card">
+        <input type="hidden" name="home_form_sections[]" value="layout">
         <div class="he-card-head">
             <h3>1. Orden y visibilidad de secciones</h3>
             <p class="he-card-hint">Arrastrá con ☰ o usá ↑ / ↓ para cambiar el orden. Destildá si querés ocultar temporalmente una sección.</p>
@@ -748,6 +749,7 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
 
     <!-- 2. HERO (PORTADA) -->
     <div class="he-card">
+        <input type="hidden" name="home_form_sections[]" value="hero">
         <div class="he-card-head">
             <h3>2. Portada (Hero): video, fotos y textos</h3>
             <p class="he-card-hint">La foto poster se muestra de inmediato mientras carga el video (clave para velocidad móvil).</p>
@@ -837,6 +839,7 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
 
     <!-- 3. ¿QUÉ HACEMOS? Y GALERÍA -->
     <div class="he-card">
+        <input type="hidden" name="home_form_sections[]" value="nosotros">
         <div class="he-card-head">
             <h3>3. ¿Qué hacemos? y Galería de fotos</h3>
             <p class="he-card-hint">Separando con una línea en blanco creás nuevos párrafos automáticamente.</p>
@@ -923,6 +926,7 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
     <!-- 4. CARRUSEL PIZZAS DE LA SEMANA -->
     <?php $__sem_max_items = max(1, min(30, (int)($__sem['max_items'] ?? 6))); ?>
     <div class="he-card">
+        <input type="hidden" name="home_form_sections[]" value="semanales">
         <div class="he-card-head">
             <h3>4. Carrusel de Pizzas de la semana (con ficha sobreimpresa)</h3>
             <p class="he-card-hint">Elegí todas las pizzas históricas de la semana que quieras para el Home (sin límite). En cada visita a la página, el carrusel muestra al azar la cantidad que configures abajo con su ficha sobreimpresa (semana, título, descripción e ingredientes) y lleva directo al Archivo.</p>
@@ -1045,6 +1049,7 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
 
     <!-- 5. CARTA RESUMIDA -->
     <div class="he-card">
+        <input type="hidden" name="home_form_sections[]" value="carta">
         <div class="he-card-head">
             <h3>5. Carta resumida y Pizzas insignia</h3>
             <p class="he-card-hint">La Pizza de la semana y Novedades se sincronizan solas con tus ítems destacados de la carta.</p>
@@ -1118,6 +1123,8 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
 
     <!-- 6. RESEÑAS, UBICACIÓN Y BARRA MÓVIL -->
     <div class="he-card">
+        <input type="hidden" name="home_form_sections[]" value="ubicacion">
+        <input type="hidden" name="home_form_sections[]" value="sticky_cta">
         <div class="he-card-head">
             <h3>6. Reseñas, Ubicación y Barra móvil</h3>
             <p class="he-card-hint">Los horarios, el teléfono y la puntuación de Google se toman automáticamente del sistema.</p>
