@@ -51,7 +51,48 @@ function rrbbCheckSiteSettingsTable(PDO $pdo): bool {
         return false;
     }
 }
-function touchSeoLastmod(PDO $pdo): void {
+function rrbbTouchSectionLastmod(PDO $pdo, string $section): void {
+    $allowed = ['home', 'carta', 'tienda', 'archivo'];
+    if (!in_array($section, $allowed, true)) return;
+    try {
+        $today = date('Y-m-d');
+        $key   = $section . '_last_modified';
+        $st = $pdo->prepare("
+            INSERT INTO site_settings (setting_key, setting_value) VALUES (?, ?)
+            ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = CURRENT_TIMESTAMP
+        ");
+        $st->execute([$key, $today]);
+    } catch (Throwable $e) {}
+}
+function rrbbCategorySection(PDO $pdo, int $categoryId): string {
+    if ($categoryId <= 0) return 'carta';
+    try {
+        $st = $pdo->prepare("SELECT name FROM categories WHERE id = ? LIMIT 1");
+        $st->execute([$categoryId]);
+        $name = (string)($st->fetchColumn() ?: '');
+        return (stripos($name, 'tienda') !== false) ? 'tienda' : 'carta';
+    } catch (Throwable $e) {
+        return 'carta';
+    }
+}
+function rrbbItemSection(PDO $pdo, int $itemId): string {
+    if ($itemId <= 0) return 'carta';
+    try {
+        $st = $pdo->prepare("
+            SELECT c.name
+            FROM menu_items mi
+            JOIN categories c ON mi.category_id = c.id
+            WHERE mi.id = ?
+            LIMIT 1
+        ");
+        $st->execute([$itemId]);
+        $name = (string)($st->fetchColumn() ?: '');
+        return (stripos($name, 'tienda') !== false) ? 'tienda' : 'carta';
+    } catch (Throwable $e) {
+        return 'carta';
+    }
+}
+function touchSeoLastmod(PDO $pdo, ?string $section = null): void {
     try {
         $today = date('Y-m-d');
         $st = $pdo->prepare("
@@ -60,6 +101,9 @@ function touchSeoLastmod(PDO $pdo): void {
         ");
         $st->execute([$today]);
     } catch (Throwable $e) {}
+    if ($section !== null) {
+        rrbbTouchSectionLastmod($pdo, $section);
+    }
 }
 function rrbbHasMenuImageAltColumn(PDO $pdo): bool {
     try {
@@ -934,12 +978,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 error_log('editor add_item pizzalog sync: ' . $plErr->getMessage());
             }
 
-            touchSeoLastmod($pdo);
+            touchSeoLastmod($pdo, rrbbCategorySection($pdo, $category_id));
             $success[] = "Producto agregado correctamente." . $plNote;
 
         } elseif ($action === 'delete_item') {
             $id = (int)($_POST['id'] ?? 0);
             if ($id > 0) {
+                $itemSec = rrbbItemSection($pdo, $id);
                 $pdo->prepare("DELETE FROM menu_item_subproducts WHERE parent_item_id = ? OR sub_item_id = ?")->execute([$id, $id]);
                 $pdo->prepare("DELETE FROM menu_item_variants WHERE item_id = ?")->execute([$id]);
                 $pdo->prepare("DELETE FROM menu_items WHERE id = ?")->execute([$id]);
@@ -949,7 +994,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     saveArchivedItemIds($pdo, $arch);
                 }
                 cleanupItemExcludedExtras($pdo, [$id]);
-                touchSeoLastmod($pdo);
+                touchSeoLastmod($pdo, $itemSec);
                 $success[] = "Producto eliminado correctamente.";
             }
 
@@ -957,6 +1002,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $id = (int)($_POST['id'] ?? 0);
             $isAjax = !empty($_POST['ajax']);
             if ($id > 0) {
+                $itemSec = rrbbItemSection($pdo, $id);
                 // Conservar registro de semana Jue-Dom si era Pizza de la semana
                 try {
                     $stPrev = $pdo->prepare("SELECT is_weekly_special, weekly_special_text FROM menu_items WHERE id = ? LIMIT 1");
@@ -975,7 +1021,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 saveArchivedItemIds($pdo, $arch);
                 $pdo->prepare("UPDATE menu_items SET is_visible = 0, is_weekly_special = 0 WHERE id = ?")->execute([$id]);
                 try { rrbbSetPizzalogAvailability($pdo, $config ?? null, $id, false); } catch (Throwable $e) {}
-                touchSeoLastmod($pdo);
+                touchSeoLastmod($pdo, $itemSec);
                 if ($isAjax) {
                     header('Content-Type: application/json; charset=utf-8');
                     echo json_encode(['ok' => true, 'archived' => true, 'archived_count' => count($arch)]);
@@ -999,7 +1045,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     $pdo->prepare("UPDATE menu_items SET is_visible = 1 WHERE id = ?")->execute([$id]);
                     try { rrbbSetPizzalogAvailability($pdo, $config ?? null, $id, true); } catch (Throwable $e) {}
                 }
-                touchSeoLastmod($pdo);
+                touchSeoLastmod($pdo, rrbbItemSection($pdo, $id));
                 $success[] = $makeVisible
                     ? "Producto restaurado y visible nuevamente en la carta."
                     : "Producto restaurado a tu lista activa (oculto al público por ahora).";
@@ -1177,7 +1223,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 if ($pizzaKey !== '') {
                     $cfg['semanales']['pizza_keys'] = $keys;
                     rrbbSaveHomeConfig($pdo, $cfg);
-                    touchSeoLastmod($pdo);
+                    touchSeoLastmod($pdo, 'home');
                     if ($isAjax) {
                         $sendJson([
                             'ok'        => true,
@@ -1377,7 +1423,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     $linked++;
                 }
                 saveArchivedItemIds($pdo, $arch);
-                touchSeoLastmod($pdo);
+                touchSeoLastmod($pdo, 'archivo');
                 $success[] = "Panel semanal: $created pizzas creadas (archivadas), $linked semanas asignadas, $imgOk fotos copiadas al hosting.";
                 if ($imgFail) $errors[] = 'No se pudo copiar la foto de: ' . implode(', ', array_slice(array_unique($imgFail), 0, 10)) . '.';
             }
@@ -1387,6 +1433,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $weekDate  = trim((string)($_POST['week_date'] ?? ''));
             if ($id > 0 && preg_match('/^\d{4}-\d{2}-\d{2}$/', $weekDate)) {
                 $thu = rrbbRecordWeeklyPizzaWeek($pdo, $id, $weekDate, true);
+                touchSeoLastmod($pdo, 'archivo');
                 $success[] = "Semana actualizada: " . rrbbFormatWeekFromThursday($thu);
             } else {
                 $errors[] = "Fecha inválida para asignar la semana.";
@@ -1704,7 +1751,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 error_log('editor update_item pizzalog sync: ' . $plErr->getMessage());
             }
 
-            touchSeoLastmod($pdo);
+            touchSeoLastmod($pdo, rrbbCategorySection($pdo, $category_id));
             $success[] = "Producto actualizado correctamente." . $plNote;
 
         } elseif ($action === 'add_category') {
@@ -1715,7 +1762,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 ? (int)$_POST['category_display_order']
                 : ($maxOrd + 1);
             $pdo->prepare("INSERT INTO categories (name, display_order) VALUES (?, ?)")->execute([$name, $display_order]);
-            touchSeoLastmod($pdo);
+            touchSeoLastmod($pdo, (stripos($name, 'tienda') !== false) ? 'tienda' : 'carta');
             $success[] = "Categoría agregada correctamente.";
 
         } elseif ($action === 'add_category_ajax') {
@@ -1729,7 +1776,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $nextOrd = $maxOrd + 1;
             $pdo->prepare("INSERT INTO categories (name, display_order) VALUES (?, ?)")->execute([$name, $nextOrd]);
             $newId = (int)$pdo->lastInsertId();
-            touchSeoLastmod($pdo);
+            touchSeoLastmod($pdo, (stripos($name, 'tienda') !== false) ? 'tienda' : 'carta');
             echo json_encode([
                 'ok'       => true,
                 'category' => ['id' => $newId, 'name' => $name, 'display_order' => $nextOrd],
@@ -1853,6 +1900,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $pdo->prepare("UPDATE menu_items SET is_visible = NOT is_visible WHERE id = ?")->execute([$id]);
             $stVis = $pdo->prepare("SELECT is_visible FROM menu_items WHERE id = ?");
             $stVis->execute([$id]);
+            touchSeoLastmod($pdo, rrbbItemSection($pdo, $id));
             echo json_encode(['ok' => true, 'is_visible' => (bool)$stVis->fetchColumn()]);
             exit;
 
@@ -1923,6 +1971,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $up->execute(['transfer_alias',      $a,         $a]);
             $up->execute(['transfer_holder',     $h,         $h]);
             $up->execute(['store_shipping_cost', $shipClean, $shipClean]);
+            touchSeoLastmod($pdo, 'tienda');
             $success[] = "Datos de transferencia y configuración de Tienda actualizados.";
 
         } elseif ($action === 'update_transfer_settings') {
@@ -2154,26 +2203,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         } elseif ($action === 'save_home_config') {
             $existingHome = rrbbGetHomeConfig($pdo);
             $mergedHome   = rrbbMergeHomeConfigFromPost($existingHome, $_POST, $pdo);
-            rrbbSaveHomeConfig($pdo, $mergedHome);
-            touchSeoLastmod($pdo);
-            try {
-                $stHomeLm = $pdo->prepare("
-                    INSERT INTO site_settings (setting_key, setting_value) VALUES ('home_last_modified', ?)
-                    ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = CURRENT_TIMESTAMP
-                ");
-                $stHomeLm->execute([date('Y-m-d')]);
-            } catch (Throwable $e) {}
+            $savedHome    = rrbbSaveHomeConfig($pdo, $mergedHome);
+            if (json_encode($existingHome) !== json_encode($savedHome)) {
+                touchSeoLastmod($pdo, 'home');
+            }
             $success[] = 'Cambios del Home guardados correctamente. Abrí el Home para verlos en vivo.';
         } elseif ($action === 'reset_home_config') {
             rrbbResetHomeConfig($pdo);
-            touchSeoLastmod($pdo);
-            try {
-                $stHomeLm = $pdo->prepare("
-                    INSERT INTO site_settings (setting_key, setting_value) VALUES ('home_last_modified', ?)
-                    ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = CURRENT_TIMESTAMP
-                ");
-                $stHomeLm->execute([date('Y-m-d')]);
-            } catch (Throwable $e) {}
+            touchSeoLastmod($pdo, 'home');
             $success[] = 'Se restauraron todos los textos, fotos, video y orden del Home a los valores originales.';
         }
     } catch (Throwable $e) {

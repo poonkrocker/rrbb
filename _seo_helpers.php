@@ -391,3 +391,145 @@ if (!function_exists('rrbbBuildStoreSchema')) {
         ];
     }
 }
+
+if (!function_exists('rrbbBuildSitemapUrls')) {
+    /**
+     * Genera las entradas únicas e indexables para sitemap.xml con fechas reales independientes.
+     */
+    function rrbbBuildSitemapUrls(PDO $pdo, ?string $baseDir = null): array {
+        $root  = rtrim($baseDir ?? __DIR__, '/\\');
+        $tz    = new DateTimeZone('America/Argentina/Cordoba');
+        $today = (new DateTimeImmutable('today', $tz))->format('Y-m-d');
+
+        $clampDate = static function (?string $raw) use ($today): ?string {
+            if ($raw === null) return null;
+            $d = substr(trim($raw), 0, 10);
+            if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $d)) return null;
+            return ($d > $today) ? $today : $d;
+        };
+
+        $fileMaxDate = static function (array $paths) use ($tz, $today): ?string {
+            $maxTs = 0;
+            foreach ($paths as $p) {
+                if (is_file($p)) {
+                    $mt = (int)@filemtime($p);
+                    if ($mt > $maxTs) $maxTs = $mt;
+                }
+            }
+            if ($maxTs <= 0) return null;
+            $d = (new DateTimeImmutable('@' . $maxTs))->setTimezone($tz)->format('Y-m-d');
+            return ($d > $today) ? $today : $d;
+        };
+
+        $settingsMeta = [];
+        try {
+            $st = $pdo->query("
+                SELECT setting_key, setting_value, updated_at
+                FROM site_settings
+                WHERE setting_key IN (
+                    'home_last_modified',
+                    'carta_last_modified',
+                    'tienda_last_modified',
+                    'archivo_last_modified',
+                    'home_config'
+                )
+            ");
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $settingsMeta[(string)$row['setting_key']] = [
+                    'val' => (string)$row['setting_value'],
+                    'upd' => (string)($row['updated_at'] ?? ''),
+                ];
+            }
+        } catch (Throwable $e) {}
+
+        // Home: prioridad setting explícito home_last_modified -> updated_at de home_config -> mtime archivos Home
+        $homeLastmod = $clampDate($settingsMeta['home_last_modified']['val'] ?? null)
+            ?? $clampDate($settingsMeta['home_config']['upd'] ?? null)
+            ?? $fileMaxDate([$root . '/index.php', $root . '/home.css', $root . '/_home_carta_resumen.php']);
+
+        // Carta: prioridad carta_last_modified -> mtime de carta/index.php y _carta_data.php
+        $cartaLastmod = $clampDate($settingsMeta['carta_last_modified']['val'] ?? null)
+            ?? $fileMaxDate([$root . '/carta/index.php', $root . '/_carta_data.php']);
+
+        // Tienda: incluir solo si tiene productos visibles activos (no secretos)
+        $hasVisibleStore = false;
+        try {
+            $cnt = (int)$pdo->query("
+                SELECT COUNT(*)
+                FROM menu_items mi
+                JOIN categories c ON mi.category_id = c.id
+                WHERE mi.is_visible = 1
+                  AND (mi.is_secret_menu IS NULL OR mi.is_secret_menu = 0)
+                  AND LOWER(c.name) LIKE '%tienda%'
+            ")->fetchColumn();
+            $hasVisibleStore = ($cnt > 0);
+        } catch (Throwable $e) {
+            $hasVisibleStore = false;
+        }
+        $tiendaLastmod = $clampDate($settingsMeta['tienda_last_modified']['val'] ?? null)
+            ?? $fileMaxDate([$root . '/tienda/index.php', $root . '/_store_data.php']);
+
+        // Archivo y pizzas históricas
+        if (!function_exists('rrbbArchivoLoadCatalog') && is_file($root . '/_archivo_data.php')) {
+            require_once $root . '/_archivo_data.php';
+        }
+        $catalog = function_exists('rrbbArchivoLoadCatalog')
+            ? rrbbArchivoLoadCatalog($pdo, $root . '/data', $root)
+            : ['pizzas' => []];
+
+        $latestPizzaDate = null;
+        foreach ($catalog['pizzas'] as $pz) {
+            $pl = $clampDate((string)($pz['lastmod'] ?? ''));
+            if ($pl !== null && ($latestPizzaDate === null || $pl > $latestPizzaDate)) {
+                $latestPizzaDate = $pl;
+            }
+        }
+        $jsonFiles       = glob($root . '/data/pizzas_semana_*.json') ?: [];
+        $archivoFallback = $latestPizzaDate ?? $fileMaxDate(array_merge([$root . '/archivo.php'], $jsonFiles));
+        $archivoLastmod  = $clampDate($settingsMeta['archivo_last_modified']['val'] ?? null) ?? $archivoFallback;
+        if ($latestPizzaDate !== null && ($archivoLastmod === null || $latestPizzaDate > $archivoLastmod)) {
+            $archivoLastmod = $latestPizzaDate;
+        }
+
+        $urls = [];
+        $seen = [];
+        $addUrl = static function (string $loc, ?string $lastmod, string $changefreq, string $priority) use (&$urls, &$seen): void {
+            if (!preg_match('#^https://#i', $loc) || strpos($loc, '?') !== false) return;
+            if (isset($seen[$loc])) return;
+            $seen[$loc] = true;
+            $entry = [
+                'loc'        => $loc,
+                'changefreq' => $changefreq,
+                'priority'   => $priority,
+            ];
+            if ($lastmod !== null) {
+                $entry['lastmod'] = $lastmod;
+            }
+            $urls[] = $entry;
+        };
+
+        $addUrl('https://arrabbiata.com.ar/', $homeLastmod, 'weekly', '1.0');
+        $addUrl('https://carta.arrabbiata.com.ar/', $cartaLastmod, 'weekly', '0.9');
+        if ($hasVisibleStore) {
+            $addUrl('https://tienda.arrabbiata.com.ar/', $tiendaLastmod, 'weekly', '0.8');
+        }
+        $addUrl('https://arrabbiata.com.ar/archivo', $archivoLastmod, 'weekly', '0.8');
+
+        foreach ($catalog['pizzas'] as $pz) {
+            if (!function_exists('rrbbArchivoIsIndexablePizza') || !rrbbArchivoIsIndexablePizza($pz)) {
+                continue;
+            }
+            $canonical = (string)($pz['canonical_url'] ?? ('https://arrabbiata.com.ar' . (string)($pz['url_path'] ?? '')));
+            $pzLastmod = $clampDate((string)($pz['lastmod'] ?? '')) ?? $archivoLastmod;
+            $addUrl(
+                $canonical,
+                $pzLastmod,
+                !empty($pz['is_current']) ? 'weekly' : 'yearly',
+                '0.7'
+            );
+        }
+
+        return $urls;
+    }
+}
+
