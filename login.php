@@ -78,7 +78,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($admin && password_verify($password, $admin['password'])) {
             clearAttempts($pdo, $ip);
             session_regenerate_id(true);
-            $_SESSION['admin_id'] = $admin['id'];
+            $_SESSION['admin_id']       = $admin['id'];
+            $_SESSION['admin_username'] = (string)($admin['username'] ?? '');
             header('Location: editor.php');
             exit;
         } else {

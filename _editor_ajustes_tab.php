@@ -732,6 +732,119 @@ $__pl_linked = is_array($pizzalog_map ?? null) ? count($pizzalog_map) : 0;
 </details>
 <?php endif; ?>
 
+<!-- 5. MANTENIMIENTO EXPLÍCITO DE BASE DE DATOS (REGISTROS HUÉRFANOS) -->
+<?php if (is_array($orphan_diag ?? null)):
+    $__orphTotal = (int)($orphan_diag['total_orphans'] ?? 0);
+    $__fkVars    = $orphan_diag['foreign_keys']['menu_item_variants'] ?? [];
+    $__fkSubs    = $orphan_diag['foreign_keys']['menu_item_subproducts'] ?? [];
+?>
+<details class="ae-details" <?php echo $__orphTotal > 0 ? 'open' : ''; ?>>
+    <summary>
+        <span class="ae-sum-wrap">
+            🧰 Mantenimiento de BD (Registros huérfanos)
+            <span class="ae-sum-sub"><?php echo $__orphTotal > 0 ? ($__orphTotal . ' huérfano(s)') : 'Limpia'; ?></span>
+        </span>
+    </summary>
+    <div class="ae-details-body">
+        <p class="ae-note">
+            El editor ya no ejecuta limpiezas automáticas al abrirse. Acá podés revisar de forma segura si existen variantes o subproductos apuntando a ítems eliminados y eliminarlos solo con confirmación explícita.
+        </p>
+
+        <div class="ae-banner <?php echo (!empty($__fkVars) && !empty($__fkSubs)) ? 'ae-banner--ok' : 'ae-banner--info'; ?>">
+            <strong>Estado de claves foráneas:</strong>
+            <code>menu_item_variants</code>: <?php echo !empty($__fkVars) ? htmlspecialchars(implode(', ', array_map(fn($f) => $f['column'] . '→' . $f['ref_table'] . '(' . ($f['on_delete'] ?: 'RESTRICT') . ')', $__fkVars)), ENT_QUOTES, 'UTF-8') : 'sin FK declarada'; ?>
+            ·
+            <code>menu_item_subproducts</code>: <?php echo !empty($__fkSubs) ? htmlspecialchars(implode(', ', array_map(fn($f) => $f['column'] . '→' . $f['ref_table'] . '(' . ($f['on_delete'] ?: 'RESTRICT') . ')', $__fkSubs)), ENT_QUOTES, 'UTF-8') : 'sin FK declarada'; ?>.
+        </div>
+
+        <?php if ($__orphTotal === 0): ?>
+            <div class="ae-banner ae-banner--ok">
+                ✓ No se detectaron registros huérfanos en <code>menu_item_variants</code> ni en <code>menu_item_subproducts</code>.
+            </div>
+        <?php else: ?>
+            <div class="ae-banner ae-banner--warn">
+                <strong>Atención:</strong> se detectaron <strong><?php echo $__orphTotal; ?></strong> registro(s) huérfano(s) que serían eliminados si confirmás la limpieza:
+            </div>
+
+            <?php if (!empty($orphan_diag['variants'])): ?>
+                <h4 class="ae-subhead">Variantes huérfanas (<code>menu_item_variants</code>: <?php echo count($orphan_diag['variants']); ?>)</h4>
+                <div class="ae-table-wrap">
+                    <table class="ae-table">
+                        <thead><tr><th>ID</th><th>item_id inexistente</th><th>Nombre</th><th>Precio</th></tr></thead>
+                        <tbody>
+                            <?php foreach ($orphan_diag['variants'] as $ov): ?>
+                            <tr>
+                                <td>#<?php echo (int)$ov['id']; ?></td>
+                                <td><code><?php echo (int)$ov['item_id']; ?></code></td>
+                                <td><?php echo htmlspecialchars((string)$ov['name'], ENT_QUOTES, 'UTF-8'); ?></td>
+                                <td>$<?php echo number_format((float)$ov['price'], 2, ',', '.'); ?></td>
+                            </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            <?php endif; ?>
+
+            <?php if (!empty($orphan_diag['subproducts'])): ?>
+                <h4 class="ae-subhead">Subproductos huérfanos (<code>menu_item_subproducts</code>: <?php echo count($orphan_diag['subproducts']); ?>)</h4>
+                <div class="ae-table-wrap">
+                    <table class="ae-table">
+                        <thead><tr><th>ID</th><th>parent_item_id</th><th>sub_item_id</th><th>Motivo</th></tr></thead>
+                        <tbody>
+                            <?php foreach ($orphan_diag['subproducts'] as $os): ?>
+                            <tr>
+                                <td>#<?php echo (int)$os['id']; ?></td>
+                                <td><code><?php echo (int)$os['parent_item_id']; ?></code></td>
+                                <td><code><?php echo (int)$os['sub_item_id']; ?></code></td>
+                                <td><?php echo ($os['missing_parent'] ? 'Falta padre ' : '') . ($os['missing_sub'] ? 'Falta hijo' : ''); ?></td>
+                            </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            <?php endif; ?>
+
+            <form method="POST" action="editor.php?tab=ajustes" onsubmit="return confirm('¿Confirmás eliminar definitivamente estos <?php echo $__orphTotal; ?> registros huérfanos listados?');" style="margin-top:12px;">
+                <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($__csrf, ENT_QUOTES, 'UTF-8'); ?>">
+                <input type="hidden" name="action" value="cleanup_orphan_records">
+                <input type="hidden" name="active_tab" value="ajustes">
+                <input type="hidden" name="preview_token" value="<?php echo htmlspecialchars((string)$orphan_diag['preview_token'], ENT_QUOTES, 'UTF-8'); ?>">
+                <div class="ae-field" style="max-width:320px;">
+                    <label for="ae_confirm_orphan_phrase">Escribí <code>ELIMINAR HUERFANOS</code> para confirmar</label>
+                    <input type="text" id="ae_confirm_orphan_phrase" name="confirm_phrase" placeholder="ELIMINAR HUERFANOS" autocomplete="off" required>
+                </div>
+                <label class="ae-check" style="margin-bottom:12px;">
+                    <input type="checkbox" name="confirm_orphan_cleanup" value="1" required>
+                    <span>Revisé la lista de registros afectados y confirmo su eliminación auditada.</span>
+                </label>
+                <button type="submit" class="ae-btn ae-btn--danger" style="padding:10px 18px;font-size:14px;">🗑 Ejecutar limpieza confirmada</button>
+            </form>
+        <?php endif; ?>
+
+        <?php if (!empty($maintenance_audit_log)): ?>
+            <hr class="ae-divider">
+            <h4 class="ae-subhead">Bitácora de limpiezas ejecutadas</h4>
+            <div class="ae-table-wrap">
+                <table class="ae-table">
+                    <thead><tr><th>Fecha / Hora</th><th>Usuario</th><th>Variantes</th><th>Subproductos</th><th>Total</th></tr></thead>
+                    <tbody>
+                        <?php foreach (array_slice($maintenance_audit_log, 0, 10) as $logRow): ?>
+                        <tr>
+                            <td><?php echo htmlspecialchars((string)($logRow['ts'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></td>
+                            <td><?php echo htmlspecialchars((string)($logRow['admin_username'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></td>
+                            <td><?php echo (int)($logRow['deleted_variants'] ?? 0); ?></td>
+                            <td><?php echo (int)($logRow['deleted_subproducts'] ?? 0); ?></td>
+                            <td><strong><?php echo (int)($logRow['total_deleted'] ?? 0); ?></strong></td>
+                        </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+        <?php endif; ?>
+    </div>
+</details>
+<?php endif; ?>
+
 <script>
 function addShippingRateRow(maxKm, price, label) {
     var tbody = document.getElementById('shippingRatesBody');

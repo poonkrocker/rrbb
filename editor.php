@@ -15,6 +15,7 @@ require_once __DIR__ . '/_home_config.php';
 require_once __DIR__ . '/_pizzalog_sync.php';
 require_once __DIR__ . '/_weekly_pizza_helpers.php';
 require_once __DIR__ . '/_archivo_data.php';
+require_once __DIR__ . '/_editor_maintenance.php';
 
 define('UPLOAD_DIR', $_SERVER['DOCUMENT_ROOT'] . '/Uploads/');
 define('UPLOAD_URL', '/Uploads/');
@@ -190,13 +191,8 @@ function cleanupItemExcludedExtras(PDO $pdo, array $deletedIds): void {
 rrbbCheckSiteSettingsTable($pdo);
 $has_image_alt_col = rrbbHasMenuImageAltColumn($pdo);
 
-// ── Limpieza automática de variantes y subproductos huérfanos en la BD ──────
-try {
-    $pdo->exec("DELETE FROM menu_item_variants WHERE item_id NOT IN (SELECT id FROM menu_items)");
-} catch (Throwable $e) { /* tabla opcional si aún no existiera */ }
-try {
-    $pdo->exec("DELETE FROM menu_item_subproducts WHERE parent_item_id NOT IN (SELECT id FROM menu_items) OR sub_item_id NOT IN (SELECT id FROM menu_items)");
-} catch (Throwable $e) { /* tabla opcional */ }
+// Nota: la detección y limpieza de registros huérfanos en menu_item_variants y
+// menu_item_subproducts se gestiona de forma explícita y confirmada desde Ajustes.
 
 // ── Motor de Publicación 1-Click desde /github hacia public_html (sin FTP) ───
 function resolveDeployPaths(): array {
@@ -570,7 +566,6 @@ function consolidateLegacyMidnightHours(PDO $pdo): void {
         }
     }
 }
-try { consolidateLegacyMidnightHours($pdo); } catch (Throwable $e) { error_log('consolidateLegacyMidnightHours: ' . $e->getMessage()); }
 
 // ── Upload seguro de imágenes con nombre SEO en WebP (800×800 + miniatura móvil 400×400) ──
 function uploadImageSecure(array $file, string $target_dir, string $product_name = ''): string {
@@ -2188,6 +2183,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $pdo->exec("DELETE FROM shipping_quote_cache");
             $success[] = "Caché de direcciones de Google Maps limpiada.";
 
+        } elseif ($action === 'cleanup_orphan_records') {
+            if (empty($_POST['confirm_orphan_cleanup'])) {
+                throw new Exception("Marcá la casilla de confirmación antes de ejecutar la limpieza.");
+            }
+            $adminIdentity = rrbbResolveCurrentAdminIdentity($pdo, $_SESSION);
+            $phrase        = (string)($_POST['confirm_phrase'] ?? '');
+            $previewToken  = (string)($_POST['preview_token'] ?? '');
+            $cleanRes      = rrbbExecuteOrphanCleanup($pdo, $adminIdentity, $phrase, $previewToken);
+            if ($cleanRes['total_deleted'] === 0) {
+                $success[] = "No había registros huérfanos pendientes para eliminar.";
+            } else {
+                $success[] = sprintf(
+                    "Limpieza completada por %s: %d variante(s) y %d subproducto(s) huérfanos eliminados.",
+                    $adminIdentity['admin_username'],
+                    $cleanRes['deleted_variants'],
+                    $cleanRes['deleted_subproducts']
+                );
+            }
+
         } elseif ($action === 'deploy_from_github') {
             $cleanObs = !empty($_POST['clean_obsolete']);
             $forceAll = !empty($_POST['force_all']);
@@ -2490,6 +2504,8 @@ $active_editor_tab = in_array($__raw_tab, ['carta', 'ajustes', 'home', 'semanale
 $home_cfg          = rrbbGetHomeConfig($pdo);
 $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary() : ['images' => [], 'videos' => []];
 $home_weekly_catalog = ($active_editor_tab === 'home') ? rrbbArchivoLoadCatalog($pdo) : ['pizzas' => [], 'years' => []];
+$orphan_diag       = ($active_editor_tab === 'ajustes') ? rrbbDiagnoseOrphanMenuRecords($pdo) : null;
+$maintenance_audit_log = ($active_editor_tab === 'ajustes') ? rrbbGetMaintenanceAuditLog($pdo) : [];
 $weekly_veg_overrides = ($active_editor_tab === 'carta')
     ? rrbbLoadWeeklyVegetarianOverrides(__DIR__ . '/data')
     : ['by_id' => [], 'by_name' => []];
