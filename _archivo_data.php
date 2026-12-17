@@ -493,7 +493,9 @@ if (!function_exists('rrbbArchivoLoadCatalog')) {
             string $rawImg,
             ?array $dbRow,
             array $rawFilter = [],
-            ?bool $manualVeg = null
+            ?bool $manualVeg = null,
+            string $explicitSlug = '',
+            array $previousSlugsRaw = []
         ) use (
             $todayYmd,
             $docRoot,
@@ -566,16 +568,38 @@ if (!function_exists('rrbbArchivoLoadCatalog')) {
 
             $vegInfo = rrbbClassifyPizzaVegetarian($rawIngs, $rawFilter, $cleanDesc, $name, $manualVeg);
 
+            $prevSlugs = [];
+            foreach ($previousSlugsRaw as $ps) {
+                $cleanPs = rrbbSlugify((string)$ps, '');
+                if ($cleanPs !== '' && !in_array($cleanPs, $prevSlugs, true)) {
+                    $prevSlugs[] = $cleanPs;
+                }
+            }
+
+            $pizzaLastmod = $dates['week_end'] !== '' ? $dates['week_end'] : $weekStart;
+            if ($pizzaLastmod > $todayYmd) {
+                $pizzaLastmod = $todayYmd;
+            }
+            if ($dbRow && !empty($dbRow['updated_at'])) {
+                $dbUpd = substr((string)$dbRow['updated_at'], 0, 10);
+                if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $dbUpd) && $dbUpd <= $todayYmd && $dbUpd > $pizzaLastmod) {
+                    $pizzaLastmod = $dbUpd;
+                }
+            }
+
             $coveredKeys[$pizzaKey] = true;
             $pizzas[] = [
                 'key'           => $pizzaKey,
                 'db_id'         => $dbId,
                 'name'          => $name,
+                'requested_slug' => $explicitSlug !== '' ? rrbbSlugify($explicitSlug, '') : '',
+                'previous_slugs' => $prevSlugs,
                 'year'          => (int)substr($weekStart, 0, 4),
                 'week_start'    => $weekStart,
                 'week_end'      => $dates['week_end'],
                 'week_short'    => $dates['week_short'],
                 'week_label'    => $dates['week_label'],
+                'lastmod'       => $pizzaLastmod,
                 'description'   => $cleanDesc,
                 'ingredients'   => $ingList,
                 'ingredients_detail' => !empty($rawFilter)
@@ -625,8 +649,10 @@ if (!function_exists('rrbbArchivoLoadCatalog')) {
                 $manualVeg = (array_key_exists('vegetariana', $entry) && is_bool($entry['vegetariana']))
                     ? $entry['vegetariana']
                     : null;
+                $explicitSlug = is_string($entry['slug'] ?? null) ? trim((string)$entry['slug']) : '';
+                $prevSlugsArr = is_array($entry['previous_slugs'] ?? null) ? $entry['previous_slugs'] : [];
 
-                $registerEntry($name, $weekStart, $weekEnd, $desc, $rawIngs, $rawImg, $dbRow, $rawFilter, $manualVeg);
+                $registerEntry($name, $weekStart, $weekEnd, $desc, $rawIngs, $rawImg, $dbRow, $rawFilter, $manualVeg, $explicitSlug, $prevSlugsArr);
             }
         }
 
@@ -653,6 +679,49 @@ if (!function_exists('rrbbArchivoLoadCatalog')) {
                 $dbRow
             );
         }
+
+        // Asignar slugs determinísticos por año en orden cronológico ascendente para estabilidad
+        usort($pizzas, static function (array $a, array $b): int {
+            $cmp = strcmp($a['week_start'], $b['week_start']);
+            if ($cmp !== 0) return $cmp;
+            return strcmp($a['key'], $b['key']);
+        });
+        $usedSlugsByYear = [];
+        foreach ($pizzas as &$pz) {
+            $yr = (int)$pz['year'];
+            if (!isset($usedSlugsByYear[$yr])) {
+                $usedSlugsByYear[$yr] = [];
+            }
+            $base = (string)($pz['requested_slug'] ?? '');
+            if ($base === '') {
+                $base = rrbbSlugify((string)$pz['name'], '');
+            }
+            if ($base === '') {
+                $base = 'pizza-' . $pz['week_start'];
+            }
+            $base = substr($base, 0, 80);
+
+            $candidate = $base;
+            if (isset($usedSlugsByYear[$yr][$candidate])) {
+                $candidate = substr($base, 0, 68) . '-' . substr((string)$pz['week_start'], 5, 5);
+                $suffix = 2;
+                $seedCandidate = $candidate;
+                while (isset($usedSlugsByYear[$yr][$candidate])) {
+                    $candidate = substr($seedCandidate, 0, 74) . '-' . $suffix;
+                    $suffix++;
+                }
+            }
+            $usedSlugsByYear[$yr][$candidate] = true;
+            $pz['slug']          = $candidate;
+            $pz['url_path']      = '/archivo/' . $yr . '/' . $candidate;
+            $pz['canonical_url'] = 'https://arrabbiata.com.ar' . $pz['url_path'];
+            $pz['previous_slugs'] = array_values(array_filter(
+                $pz['previous_slugs'] ?? [],
+                static fn(string $ps): bool => $ps !== '' && $ps !== $candidate
+            ));
+            unset($pz['requested_slug']);
+        }
+        unset($pz);
 
         // Ordenar cronológicamente más reciente primero; luego alfabético
         usort($pizzas, static function (array $a, array $b): int {
@@ -727,6 +796,165 @@ if (!function_exists('rrbbArchivoLoadCatalog')) {
                 'year_min'          => !empty($years) ? min($years) : null,
                 'year_max'          => !empty($years) ? max($years) : null,
             ],
+        ];
+    }
+}
+
+if (!function_exists('rrbbArchivoIsIndexablePizza')) {
+    /**
+     * Solo se consideran indexables (e incluidas en sitemap.xml) fichas con foto válida y contenido suficiente.
+     */
+    function rrbbArchivoIsIndexablePizza(array $pizza): bool {
+        if (trim((string)($pizza['name'] ?? '')) === '') return false;
+        if ((int)($pizza['year'] ?? 0) < 2022) return false;
+        if (trim((string)($pizza['slug'] ?? '')) === '') return false;
+        if (empty($pizza['has_photo']) || trim((string)($pizza['img'] ?? '')) === '') return false;
+
+        $descLen  = mb_strlen(trim((string)($pizza['description'] ?? '')), 'UTF-8');
+        $ingCount = is_array($pizza['ingredients'] ?? null) ? count($pizza['ingredients']) : 0;
+        return ($descLen >= 20 || $ingCount >= 2);
+    }
+}
+
+if (!function_exists('rrbbArchivoResolvePizzaRoute')) {
+    /**
+     * Resuelve ruta permanente /archivo/{año}/{slug} o parámetro legado ?pizza=<key>,
+     * detectando redirecciones 301 de slugs históricos y 404 reales para fichas inexistentes.
+     */
+    function rrbbArchivoResolvePizzaRoute(array $catalog, int $year, string $slug, ?PDO $pdo = null, ?string $legacyKey = null): array {
+        $pizzas  = is_array($catalog['pizzas'] ?? null) ? $catalog['pizzas'] : [];
+        $byKey   = [];
+        $byRoute = [];
+        foreach ($pizzas as $pz) {
+            $byKey[(string)$pz['key']] = $pz;
+            $byRoute[(int)$pz['year'] . '/' . strtolower((string)$pz['slug'])] = $pz;
+        }
+
+        // Mapa opcional de redirects en site_settings (archivo_slug_redirects)
+        $redirectsMap = [];
+        if ($pdo instanceof PDO) {
+            try {
+                $raw = $pdo->query("SELECT setting_value FROM site_settings WHERE setting_key = 'archivo_slug_redirects' LIMIT 1")->fetchColumn();
+                $dec = is_string($raw) ? json_decode($raw, true) : null;
+                if (is_array($dec)) {
+                    $redirectsMap = $dec;
+                }
+            } catch (Throwable $e) {}
+        }
+
+        if ($legacyKey !== null && trim($legacyKey) !== '') {
+            $lk = trim($legacyKey);
+            if (isset($byKey[$lk])) {
+                return ['status' => 'redirect', 'pizza' => $byKey[$lk], 'target' => $byKey[$lk]['url_path']];
+            }
+            if (isset($redirectsMap[$lk])) {
+                $mapped = ltrim((string)$redirectsMap[$lk], '/');
+                $mappedRoute = preg_replace('#^archivo/#', '', $mapped);
+                if (isset($byKey[(string)$redirectsMap[$lk]])) {
+                    $tp = $byKey[(string)$redirectsMap[$lk]];
+                    return ['status' => 'redirect', 'pizza' => $tp, 'target' => $tp['url_path']];
+                }
+                if (isset($byRoute[strtolower((string)$mappedRoute)])) {
+                    $tp = $byRoute[strtolower((string)$mappedRoute)];
+                    return ['status' => 'redirect', 'pizza' => $tp, 'target' => $tp['url_path']];
+                }
+            }
+            return ['status' => 'not_found', 'pizza' => null, 'target' => null];
+        }
+
+        $normSlug = strtolower(trim($slug));
+        if ($year < 2022 || $normSlug === '') {
+            return ['status' => 'not_found', 'pizza' => null, 'target' => null];
+        }
+
+        $exactKey = $year . '/' . $normSlug;
+        if (isset($byRoute[$exactKey])) {
+            return ['status' => 'found', 'pizza' => $byRoute[$exactKey], 'target' => $byRoute[$exactKey]['url_path']];
+        }
+
+        // Slugs históricos declarados en el registro
+        foreach ($pizzas as $pz) {
+            if ((int)$pz['year'] === $year && in_array($normSlug, $pz['previous_slugs'] ?? [], true)) {
+                return ['status' => 'redirect', 'pizza' => $pz, 'target' => $pz['url_path']];
+            }
+        }
+
+        // Redirects administrados en site_settings (clave "/archivo/YYYY/old" o "YYYY/old")
+        $candidateKeys = ['/archivo/' . $exactKey, 'archivo/' . $exactKey, $exactKey];
+        foreach ($candidateKeys as $ck) {
+            if (isset($redirectsMap[$ck])) {
+                $dst = (string)$redirectsMap[$ck];
+                if (isset($byKey[$dst])) {
+                    return ['status' => 'redirect', 'pizza' => $byKey[$dst], 'target' => $byKey[$dst]['url_path']];
+                }
+                $dstRoute = strtolower(ltrim(preg_replace('#^/?archivo/#', '', $dst) ?? '', '/'));
+                if (isset($byRoute[$dstRoute])) {
+                    return ['status' => 'redirect', 'pizza' => $byRoute[$dstRoute], 'target' => $byRoute[$dstRoute]['url_path']];
+                }
+                if (strpos($dst, '/') === false && isset($byRoute[$year . '/' . strtolower($dst)])) {
+                    $tp = $byRoute[$year . '/' . strtolower($dst)];
+                    return ['status' => 'redirect', 'pizza' => $tp, 'target' => $tp['url_path']];
+                }
+            }
+        }
+
+        return ['status' => 'not_found', 'pizza' => null, 'target' => null];
+    }
+}
+
+if (!function_exists('rrbbArchivoRelatedPizzas')) {
+    /**
+     * Devuelve pizza anterior/siguiente en orden cronológico y pizzas relacionadas por ingredientes.
+     */
+    function rrbbArchivoRelatedPizzas(array $catalog, array $current, int $limit = 4): array {
+        $pizzas   = is_array($catalog['pizzas'] ?? null) ? $catalog['pizzas'] : [];
+        $curKey   = (string)($current['key'] ?? '');
+        $curIdx   = null;
+        foreach ($pizzas as $idx => $pz) {
+            if ((string)($pz['key'] ?? '') === $curKey) {
+                $curIdx = $idx;
+                break;
+            }
+        }
+
+        // Lista está ordenada más reciente primero: idx+1 es edición anterior, idx-1 es más reciente
+        $prevPizza = ($curIdx !== null && isset($pizzas[$curIdx + 1])) ? $pizzas[$curIdx + 1] : null;
+        $nextPizza = ($curIdx !== null && $curIdx > 0 && isset($pizzas[$curIdx - 1])) ? $pizzas[$curIdx - 1] : null;
+
+        $curIngSlugs = [];
+        foreach ($current['ingredients'] ?? [] as $ing) {
+            if (!empty($ing['slug'])) $curIngSlugs[(string)$ing['slug']] = true;
+        }
+
+        $scored = [];
+        foreach ($pizzas as $pz) {
+            $pk = (string)($pz['key'] ?? '');
+            if ($pk === '' || $pk === $curKey) continue;
+            $score = 0;
+            foreach ($pz['ingredients'] ?? [] as $ing) {
+                if (isset($curIngSlugs[(string)($ing['slug'] ?? '')])) {
+                    $score += 3;
+                }
+            }
+            if ((int)$pz['year'] === (int)($current['year'] ?? 0)) {
+                $score += 1;
+            }
+            if (!empty($pz['has_photo'])) {
+                $score += 2;
+            }
+            $scored[] = ['score' => $score, 'week_start' => (string)$pz['week_start'], 'pizza' => $pz];
+        }
+
+        usort($scored, static function (array $a, array $b): int {
+            if ($a['score'] !== $b['score']) return $b['score'] <=> $a['score'];
+            return strcmp($b['week_start'], $a['week_start']);
+        });
+
+        $related = array_map(static fn(array $row): array => $row['pizza'], array_slice($scored, 0, max(1, $limit)));
+        return [
+            'prev'    => $prevPizza,
+            'next'    => $nextPizza,
+            'related' => $related,
         ];
     }
 }

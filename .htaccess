@@ -31,7 +31,9 @@ RewriteRule ^carta\.php$ /carta/ [R=301,L,QSA]
 # --- Unificar tienda.php legado hacia /tienda/ ---
 RewriteRule ^tienda\.php$ /tienda/ [R=301,L,QSA]
 
-# --- Archivo público de Pizzas de la semana (/archivo y /archivo/) ---
+# --- Archivo público: fichas individuales /archivo/{año}/{slug} y galería /archivo ---
+RewriteRule ^archivo/([0-9]{4})/([a-zA-Z0-9_-]+)/$ /archivo/$1/$2 [R=301,L,QSA]
+RewriteRule ^archivo/([0-9]{4})/([a-zA-Z0-9_-]+)$ archivo.php?arch_year=$1&arch_slug=$2 [L,QSA]
 RewriteRule ^archivo/?$ archivo.php [L,QSA]
 
 # --- Bloquear acceso directo a JSONs internos en /data/ ---

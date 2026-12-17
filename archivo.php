@@ -15,42 +15,104 @@ require_once __DIR__ . '/_archivo_votes_helpers.php';
 
 date_default_timezone_set('America/Argentina/Cordoba');
 
-header('Cache-Control: private, no-store, no-cache, must-revalidate');
-header('Pragma: no-cache');
+header('X-Content-Type-Options: nosniff');
 
-$votesConfig    = (isset($config) && is_array($config)) ? $config : null;
+$votesConfig     = (isset($config) && is_array($config)) ? $config : null;
 $votesConfigured = rrbbVotesIsConfigured($votesConfig);
-$voterCtx       = rrbbGetVoterContext($votesConfig, false);
+$voterCtx        = rrbbGetVoterContext($votesConfig, false);
 
 $catalog = rrbbArchivoLoadCatalog($pdo);
 $pizzas  = $catalog['pizzas'];
 $allKeys = array_column($pizzas, 'key');
 
+// Normalizar basePrefix incluso bajo rutas amigables /archivo/{año}/{slug}
+$scriptName = (string)($_SERVER['SCRIPT_NAME'] ?? '/archivo.php');
+$scriptDir  = (basename($scriptName) === 'archivo.php')
+    ? rtrim(str_replace('\\', '/', dirname($scriptName)), '/')
+    : '';
+$basePath   = ($scriptDir === '' || $scriptDir === '.') ? '' : $scriptDir;
+$basePrefix = $basePath . '/';
+
+// Detectar modo de vista (/archivo, /archivo/{año}/{slug}, ?pizza= legado, o 404)
+$reqPath    = (string)(parse_url((string)($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH) ?: '');
+$relReqPath = ($basePath !== '' && strpos($reqPath, $basePath . '/') === 0)
+    ? substr($reqPath, strlen($basePath))
+    : $reqPath;
+$archYear   = (int)($_GET['arch_year'] ?? 0);
+$archSlug   = strtolower(trim((string)($_GET['arch_slug'] ?? '')));
+$legacyKey  = trim((string)($_GET['pizza'] ?? ''));
+
+if ($archYear === 0 && $archSlug === '' && preg_match('#^/archivo/(\d{4})/([a-zA-Z0-9_-]+)(/?)$#i', $relReqPath, $mPath)) {
+    if ($mPath[3] === '/') {
+        header('HTTP/1.1 301 Moved Permanently');
+        header('Location: ' . $basePrefix . 'archivo/' . $mPath[1] . '/' . strtolower($mPath[2]));
+        exit;
+    }
+    $archYear = (int)$mPath[1];
+    $archSlug = strtolower($mPath[2]);
+}
+
+$viewMode        = 'gallery'; // 'gallery' | 'detail' | 'not_found'
+$detailPizza     = null;
+$detailNeighbors = ['prev' => null, 'next' => null, 'related' => []];
+
+if ($legacyKey !== '') {
+    $routeRes = rrbbArchivoResolvePizzaRoute($catalog, 0, '', $pdo, $legacyKey);
+    if ($routeRes['status'] === 'redirect' && !empty($routeRes['target'])) {
+        header('HTTP/1.1 301 Moved Permanently');
+        header('Location: ' . $basePrefix . ltrim((string)$routeRes['target'], '/'));
+        exit;
+    }
+    $viewMode = 'not_found';
+} elseif ($archYear > 0 || $archSlug !== '' || preg_match('#^/archivo/.+#i', $relReqPath)) {
+    $routeRes = rrbbArchivoResolvePizzaRoute($catalog, $archYear, $archSlug, $pdo);
+    if ($routeRes['status'] === 'redirect' && !empty($routeRes['target'])) {
+        header('HTTP/1.1 301 Moved Permanently');
+        header('Location: ' . $basePrefix . ltrim((string)$routeRes['target'], '/'));
+        exit;
+    }
+    if ($routeRes['status'] === 'found' && is_array($routeRes['pizza'])) {
+        $viewMode        = 'detail';
+        $detailPizza     = $routeRes['pizza'];
+        $detailNeighbors = rrbbArchivoRelatedPizzas($catalog, $detailPizza, 4);
+    } else {
+        $viewMode = 'not_found';
+    }
+}
+
+if ($viewMode === 'not_found') {
+    http_response_code(404);
+}
+
+$isPersonalized = ($votesConfigured && !empty($voterCtx['has_cookie']));
+if ($viewMode === 'not_found' || $isPersonalized) {
+    header('Cache-Control: private, no-store, no-cache, must-revalidate');
+    header('Pragma: no-cache');
+} else {
+    header('Cache-Control: public, max-age=300, stale-while-revalidate=60');
+}
+
 $revealedRatings = [];
 if ($votesConfigured) {
     try {
-        $revealedRatings = rrbbGetRevealedRatingsForVoter($pdo, $voterCtx, $allKeys);
+        $keysToLoad = ($viewMode === 'detail' && $detailPizza) ? [$detailPizza['key']] : $allKeys;
+        $revealedRatings = rrbbGetRevealedRatingsForVoter($pdo, $voterCtx, $keysToLoad);
     } catch (Throwable $e) {
         error_log('archivo votes load: ' . $e->getMessage());
         $revealedRatings = [];
     }
 }
 
-$scriptDir  = rtrim(str_replace('\\', '/', dirname((string)($_SERVER['SCRIPT_NAME'] ?? '/archivo.php'))), '/');
-$basePath   = ($scriptDir === '' || $scriptDir === '.') ? '' : $scriptDir;
-$basePrefix = $basePath . '/';
+$cssVer       = (int)(@filemtime(__DIR__ . '/archivo.css') ?: 1);
+$cartaUrl     = 'https://carta.arrabbiata.com.ar/';
+$tiendaUrl    = 'https://tienda.arrabbiata.com.ar/';
+$voteEndpoint = $basePrefix . 'archivo_vote.php';
 
-$cssVer        = (int)(@filemtime(__DIR__ . '/archivo.css') ?: 1);
-$cartaUrl      = 'https://carta.arrabbiata.com.ar/';
-$tiendaUrl     = 'https://tienda.arrabbiata.com.ar/';
-$canonicalUrl  = 'https://arrabbiata.com.ar/archivo';
-$voteEndpoint  = $basePrefix . 'archivo_vote.php';
-
-// Imagen destacada para Open Graph / Twitter
-$ogImage = 'https://arrabbiata.com.ar/Uploads/Img005.webp';
+// Imagen destacada fallback para Open Graph / Twitter
+$defaultOgImage = 'https://arrabbiata.com.ar/Uploads/Img005.webp';
 foreach ($pizzas as $pz) {
     if (!empty($pz['has_photo']) && !empty($pz['img'])) {
-        $ogImage = rrbbNormalizeAbsUrl((string)$pz['img']);
+        $defaultOgImage = rrbbNormalizeAbsUrl((string)$pz['img']);
         break;
     }
 }
@@ -66,30 +128,59 @@ if (!empty($stats['year_min']) && !empty($stats['year_max'])) {
 
 // Payload público para JS (NUNCA incluye promedios ni conteos de pizzas no votadas)
 $clientPizzas = [];
-foreach ($pizzas as $pz) {
-    $pk = $pz['key'];
+if ($viewMode === 'detail' && $detailPizza) {
+    $pk = $detailPizza['key'];
     $clientPizzas[] = [
-        'key'         => $pk,
-        'name'        => $pz['name'],
-        'year'        => $pz['year'],
-        'week_start'  => $pz['week_start'],
-        'week_short'  => $pz['week_short'],
-        'week_label'  => $pz['week_label'],
-        'description' => $pz['description'],
-        'ingredients' => $pz['ingredients'],
-        'ingredients_detail' => $pz['ingredients_detail'] ?? [],
-        'img'         => $pz['img'],
-        'img_srcset'  => $pz['img_srcset'],
-        'img_alt'     => $pz['img_alt'],
-        'has_photo'     => $pz['has_photo'],
-        'has_vegan'     => $pz['has_vegan'],
-        'is_vegetarian' => !empty($pz['is_vegetarian']),
-        'is_current'    => $pz['is_current'],
-        'rating'        => $revealedRatings[$pk] ?? null,
+        'key'                => $pk,
+        'slug'               => $detailPizza['slug'],
+        'url_path'           => $detailPizza['url_path'],
+        'name'               => $detailPizza['name'],
+        'year'               => $detailPizza['year'],
+        'week_start'         => $detailPizza['week_start'],
+        'week_short'         => $detailPizza['week_short'],
+        'week_label'         => $detailPizza['week_label'],
+        'description'        => $detailPizza['description'],
+        'ingredients'        => $detailPizza['ingredients'],
+        'ingredients_detail' => $detailPizza['ingredients_detail'] ?? [],
+        'img'                => $detailPizza['img'],
+        'img_srcset'         => $detailPizza['img_srcset'],
+        'img_alt'            => $detailPizza['img_alt'],
+        'has_photo'          => $detailPizza['has_photo'],
+        'has_vegan'          => $detailPizza['has_vegan'],
+        'is_vegetarian'      => !empty($detailPizza['is_vegetarian']),
+        'is_current'         => $detailPizza['is_current'],
+        'rating'             => $revealedRatings[$pk] ?? null,
     ];
+} else {
+    foreach ($pizzas as $pz) {
+        $pk = $pz['key'];
+        $clientPizzas[] = [
+            'key'                => $pk,
+            'slug'               => $pz['slug'],
+            'url_path'           => $pz['url_path'],
+            'name'               => $pz['name'],
+            'year'               => $pz['year'],
+            'week_start'         => $pz['week_start'],
+            'week_short'         => $pz['week_short'],
+            'week_label'         => $pz['week_label'],
+            'description'        => $pz['description'],
+            'ingredients'        => $pz['ingredients'],
+            'ingredients_detail' => $pz['ingredients_detail'] ?? [],
+            'img'                => $pz['img'],
+            'img_srcset'         => $pz['img_srcset'],
+            'img_alt'            => $pz['img_alt'],
+            'has_photo'          => $pz['has_photo'],
+            'has_vegan'          => $pz['has_vegan'],
+            'is_vegetarian'      => !empty($pz['is_vegetarian']),
+            'is_current'         => $pz['is_current'],
+            'rating'             => $revealedRatings[$pk] ?? null,
+        ];
+    }
 }
 
 $clientPayload = [
+    'view_mode'     => $viewMode,
+    'detail_key'    => $detailPizza['key'] ?? null,
     'pizzas'        => $clientPizzas,
     'ingredients'   => $catalog['ingredients'],
     'years'         => $years,
@@ -97,40 +188,119 @@ $clientPayload = [
     'vote_endpoint' => $voteEndpoint,
     'votes_enabled' => $votesConfigured,
     'carta_url'     => $cartaUrl,
+    'base_prefix'   => $basePrefix,
 ];
 
-$collectionSchema = [
-    '@context'    => 'https://schema.org',
-    '@type'       => 'CollectionPage',
-    'name'        => 'Archivo de Pizzas de la Semana — Pizzería Arrabbiata',
-    'description' => 'Galería histórica de las pizzas especiales de cada semana en Pizzería Arrabbiata (Alberdi, Córdoba). Filtrá por ingredientes y puntuá tus favoritas.',
-    'url'         => $canonicalUrl,
-    'inLanguage'  => 'es-AR',
-    'isPartOf'    => [
-        '@type' => 'WebSite',
-        'name'  => 'Pizzería Arrabbiata',
-        'url'   => 'https://arrabbiata.com.ar/',
-    ],
-];
+// Metadatos SEO según modo de vista
+$hasFilterParams = false;
+foreach (['q', 'anio', 'year', 'ing', 'foto', 'photo', 'veg', 'orden', 'sort', 'page'] as $fpKey) {
+    if (isset($_GET[$fpKey]) && trim((string)$_GET[$fpKey]) !== '') {
+        $hasFilterParams = true;
+        break;
+    }
+}
 
-$breadcrumbSchema = [
-    '@context'        => 'https://schema.org',
-    '@type'           => 'BreadcrumbList',
-    'itemListElement' => [
-        [
-            '@type'    => 'ListItem',
-            'position' => 1,
-            'name'     => 'Pizzería Arrabbiata',
-            'item'     => 'https://arrabbiata.com.ar/',
+if ($viewMode === 'detail' && $detailPizza) {
+    $isIndexable   = rrbbArchivoIsIndexablePizza($detailPizza);
+    $canonicalUrl  = 'https://arrabbiata.com.ar' . $detailPizza['url_path'];
+    $metaRobots    = $isIndexable ? 'index, follow' : 'noindex, follow';
+    $pageTitle     = $detailPizza['name'] . ' (' . $detailPizza['year'] . ') — Pizza de la Semana | Pizzería Arrabbiata';
+    $ingLabelsList = array_column($detailPizza['ingredients'] ?? [], 'label');
+    $descBase      = trim((string)$detailPizza['description']);
+    if ($descBase === '') {
+        $descBase = 'Edición limitada ' . $detailPizza['week_label'] . ($ingLabelsList ? ' con ' . implode(', ', array_slice($ingLabelsList, 0, 5)) : '') . ' en Pizzería Arrabbiata, Alberdi, Córdoba.';
+    } else {
+        $descBase = $detailPizza['week_label'] . ' · ' . $descBase;
+    }
+    $pageDesc    = mb_strlen($descBase, 'UTF-8') > 158 ? (mb_substr($descBase, 0, 155, 'UTF-8') . '...') : $descBase;
+    $ogTitle     = $detailPizza['name'] . ' — Pizzería Arrabbiata';
+    $ogDesc      = $pageDesc;
+    $ogUrl       = $canonicalUrl;
+    $ogImage     = (!empty($detailPizza['has_photo']) && !empty($detailPizza['img']))
+        ? rrbbNormalizeAbsUrl((string)$detailPizza['img'])
+        : $defaultOgImage;
+    $ogImageAlt  = (string)$detailPizza['img_alt'];
+} elseif ($viewMode === 'not_found') {
+    $canonicalUrl = '';
+    $metaRobots   = 'noindex, follow';
+    $pageTitle    = 'Pizza no encontrada | Archivo — Pizzería Arrabbiata';
+    $pageDesc     = 'La ficha de pizza solicitada no existe o fue movida. Explorá todas las pizzas de la semana de Pizzería Arrabbiata.';
+    $ogTitle      = $pageTitle;
+    $ogDesc       = $pageDesc;
+    $ogUrl        = 'https://arrabbiata.com.ar/archivo';
+    $ogImage      = $defaultOgImage;
+    $ogImageAlt   = 'Archivo de Pizzas de la Semana de Pizzería Arrabbiata';
+} else {
+    $canonicalUrl = 'https://arrabbiata.com.ar/archivo';
+    $metaRobots   = $hasFilterParams ? 'noindex, follow' : 'index, follow';
+    $pageTitle    = 'Archivo de Pizzas de la Semana | Pizzería Arrabbiata Córdoba';
+    $pageDesc     = 'Explorá el archivo histórico de las pizzas de la semana de Pizzería Arrabbiata en Alberdi, Córdoba. Filtrá por ingredientes, mirá las fotos y puntuá tus favoritas.';
+    $ogTitle      = 'Archivo de Pizzas de la Semana — Pizzería Arrabbiata';
+    $ogDesc       = 'Todas las ediciones especiales de jueves a domingo en Alberdi, Córdoba. Filtrá por ingredientes y dejá tu puntaje.';
+    $ogUrl        = $canonicalUrl;
+    $ogImage      = $defaultOgImage;
+    $ogImageAlt   = 'Archivo de Pizzas de la Semana de Pizzería Arrabbiata';
+}
+
+$headSchemas = [];
+if ($viewMode === 'gallery') {
+    $headSchemas[] = [
+        '@context'    => 'https://schema.org',
+        '@type'       => 'CollectionPage',
+        'name'        => 'Archivo de Pizzas de la Semana — Pizzería Arrabbiata',
+        'description' => 'Galería histórica de las pizzas especiales de cada semana en Pizzería Arrabbiata (Alberdi, Córdoba). Filtrá por ingredientes y puntuá tus favoritas.',
+        'url'         => $canonicalUrl,
+        'inLanguage'  => 'es-AR',
+        'isPartOf'    => [
+            '@type' => 'WebSite',
+            'name'  => 'Pizzería Arrabbiata',
+            'url'   => 'https://arrabbiata.com.ar/',
         ],
-        [
-            '@type'    => 'ListItem',
-            'position' => 2,
-            'name'     => 'Archivo de Pizzas',
-            'item'     => $canonicalUrl,
+    ];
+    $headSchemas[] = [
+        '@context'        => 'https://schema.org',
+        '@type'           => 'BreadcrumbList',
+        'itemListElement' => [
+            [
+                '@type'    => 'ListItem',
+                'position' => 1,
+                'name'     => 'Pizzería Arrabbiata',
+                'item'     => 'https://arrabbiata.com.ar/',
+            ],
+            [
+                '@type'    => 'ListItem',
+                'position' => 2,
+                'name'     => 'Archivo de Pizzas',
+                'item'     => $canonicalUrl,
+            ],
         ],
-    ],
-];
+    ];
+} elseif ($viewMode === 'detail' && $detailPizza) {
+    $headSchemas[] = [
+        '@context'        => 'https://schema.org',
+        '@type'           => 'BreadcrumbList',
+        'itemListElement' => [
+            [
+                '@type'    => 'ListItem',
+                'position' => 1,
+                'name'     => 'Pizzería Arrabbiata',
+                'item'     => 'https://arrabbiata.com.ar/',
+            ],
+            [
+                '@type'    => 'ListItem',
+                'position' => 2,
+                'name'     => 'Archivo de Pizzas',
+                'item'     => 'https://arrabbiata.com.ar/archivo',
+            ],
+            [
+                '@type'    => 'ListItem',
+                'position' => 3,
+                'name'     => $detailPizza['name'],
+                'item'     => $canonicalUrl,
+            ],
+        ],
+    ];
+}
 
 $jsonFlags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
 
@@ -145,24 +315,27 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Archivo de Pizzas de la Semana | Pizzería Arrabbiata Córdoba</title>
-    <meta name="description" content="Explorá el archivo histórico de las pizzas de la semana de Pizzería Arrabbiata en Alberdi, Córdoba. Filtrá por ingredientes, mirá las fotos y puntuá tus favoritas.">
+    <title><?php echo $h($pageTitle); ?></title>
+    <meta name="description" content="<?php echo $h($pageDesc); ?>">
+    <meta name="robots" content="<?php echo $h($metaRobots); ?>">
+<?php if ($canonicalUrl !== ''): ?>
     <link rel="canonical" href="<?php echo $h($canonicalUrl); ?>">
+<?php endif; ?>
     <link rel="icon" type="image/png" href="<?php echo $h($basePrefix . 'favicon.png'); ?>">
 <?php require __DIR__ . '/_analytics.php'; ?>
     <!-- Open Graph -->
-    <meta property="og:type" content="website">
+    <meta property="og:type" content="<?php echo $viewMode === 'detail' ? 'article' : 'website'; ?>">
     <meta property="og:locale" content="es_AR">
     <meta property="og:site_name" content="Pizzería Arrabbiata">
-    <meta property="og:title" content="Archivo de Pizzas de la Semana — Pizzería Arrabbiata">
-    <meta property="og:description" content="Todas las ediciones especiales de jueves a domingo en Alberdi, Córdoba. Filtrá por ingredientes y dejá tu puntaje.">
-    <meta property="og:url" content="<?php echo $h($canonicalUrl); ?>">
+    <meta property="og:title" content="<?php echo $h($ogTitle); ?>">
+    <meta property="og:description" content="<?php echo $h($ogDesc); ?>">
+    <meta property="og:url" content="<?php echo $h($ogUrl); ?>">
     <meta property="og:image" content="<?php echo $h($ogImage); ?>">
-    <meta property="og:image:alt" content="Archivo de Pizzas de la Semana de Pizzería Arrabbiata">
+    <meta property="og:image:alt" content="<?php echo $h($ogImageAlt); ?>">
     <!-- Twitter -->
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="Archivo de Pizzas de la Semana — Pizzería Arrabbiata">
-    <meta name="twitter:description" content="Galería histórica de las pizzas especiales de jueves a domingo en Pizzería Arrabbiata, Córdoba.">
+    <meta name="twitter:title" content="<?php echo $h($ogTitle); ?>">
+    <meta name="twitter:description" content="<?php echo $h($ogDesc); ?>">
     <meta name="twitter:image" content="<?php echo $h($ogImage); ?>">
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -172,8 +345,9 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" media="print" onload="this.media='all'">
     <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&display=swap"></noscript>
 
-    <script type="application/ld+json"><?php echo json_encode($collectionSchema, $jsonFlags); ?></script>
-    <script type="application/ld+json"><?php echo json_encode($breadcrumbSchema, $jsonFlags); ?></script>
+<?php foreach ($headSchemas as $schemaObj): ?>
+    <script type="application/ld+json"><?php echo json_encode($schemaObj, $jsonFlags); ?></script>
+<?php endforeach; ?>
 </head>
 <body class="archivo-page">
 <?php renderAnalyticsBodyNoscript(); ?>
@@ -187,6 +361,182 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
         </ul>
     </nav>
 
+<?php if ($viewMode === 'detail' && $detailPizza):
+    $__dp      = $detailPizza;
+    $__dpIngs  = is_array($__dp['ingredients'] ?? null) ? $__dp['ingredients'] : [];
+    $__dpDet   = is_array($__dp['ingredients_detail'] ?? null) ? $__dp['ingredients_detail'] : [];
+    $__dpUrl   = $basePrefix . ltrim((string)$__dp['url_path'], '/');
+    $__relPrev = $detailNeighbors['prev'] ?? null;
+    $__relNext = $detailNeighbors['next'] ?? null;
+    $__related = is_array($detailNeighbors['related'] ?? null) ? $detailNeighbors['related'] : [];
+?>
+    <header class="arch-hero arch-detail-hero">
+        <div class="arch-hero-inner">
+            <nav class="arch-breadcrumb" aria-label="Migas de pan">
+                <a href="<?php echo $h($basePrefix); ?>">Inicio</a>
+                <span aria-hidden="true">/</span>
+                <a href="<?php echo $h($basePrefix . 'archivo'); ?>">Archivo</a>
+                <span aria-hidden="true">/</span>
+                <a href="<?php echo $h($basePrefix . 'archivo?anio=' . (int)$__dp['year']); ?>"><?php echo (int)$__dp['year']; ?></a>
+                <span aria-hidden="true">/</span>
+                <span aria-current="page"><?php echo $h($__dp['name']); ?></span>
+            </nav>
+            <p class="arch-kicker">Pizza de la Semana · Edición <?php echo (int)$__dp['year']; ?></p>
+        </div>
+    </header>
+
+    <main id="arch-main" class="arch-main">
+        <article class="arch-detail-card">
+            <div class="arch-detail-media">
+                <?php if (!empty($__dp['has_photo']) && !empty($__dp['img'])): ?>
+                <img src="<?php echo $h($__dp['img']); ?>"
+                     <?php if (!empty($__dp['img_srcset'])): ?>
+                     srcset="<?php echo $h($__dp['img_srcset']); ?>"
+                     sizes="(max-width: 820px) 94vw, 460px"
+                     <?php endif; ?>
+                     alt="<?php echo $h($__dp['img_alt']); ?>"
+                     width="800"
+                     height="800">
+                <?php else: ?>
+                <div class="arch-no-photo">
+                    <span class="arch-no-photo-label"><?php echo $h($__dp['name']); ?></span>
+                    <span class="arch-no-photo-sub">Edición de archivo · <?php echo $h($__dp['week_label']); ?></span>
+                </div>
+                <?php endif; ?>
+            </div>
+
+            <div class="arch-detail-body">
+                <div class="arch-detail-meta">
+                    <time class="arch-detail-date" datetime="<?php echo $h($__dp['week_start']); ?>"><?php echo $h($__dp['week_label']); ?></time>
+                    <?php if (!empty($__dp['is_current'])): ?>
+                    <span class="arch-detail-badge arch-detail-badge--current">¡En carta esta semana!</span>
+                    <?php endif; ?>
+                    <?php if (!empty($__dp['is_vegetarian'])): ?>
+                    <span class="arch-detail-badge">🥬 Vegetariana</span>
+                    <?php endif; ?>
+                    <?php if (!empty($__dp['has_vegan'])): ?>
+                    <span class="arch-detail-badge">🌱 Opción vegana</span>
+                    <?php endif; ?>
+                </div>
+
+                <h1 class="arch-detail-title"><?php echo $h($__dp['name']); ?></h1>
+
+                <p class="arch-detail-desc">
+                    <?php echo $h($__dp['description'] !== '' ? $__dp['description'] : 'Pizza especial semanal de Pizzería Arrabbiata en Alberdi, Córdoba.'); ?>
+                </p>
+
+                <?php if (!empty($__dpIngs)): ?>
+                <div class="arch-detail-ings">
+                    <h2>Ingredientes principales</h2>
+                    <div class="arch-detail-ing-links">
+                        <?php foreach ($__dpIngs as $__ing): ?>
+                        <a class="arch-detail-ing-link" href="<?php echo $h($basePrefix . 'archivo?ing=' . rawurlencode((string)$__ing['slug'])); ?>">
+                            <?php echo $h($__ing['label']); ?>
+                        </a>
+                        <?php endforeach; ?>
+                    </div>
+                    <?php if (!empty($__dpDet)): ?>
+                    <p class="arch-modal-desc" style="font-size:.9rem;margin-top:10px;">
+                        Detalle completo: <?php echo $h(implode(', ', $__dpDet)); ?>
+                    </p>
+                    <?php endif; ?>
+                </div>
+                <?php endif; ?>
+
+                <div class="arch-rating" id="arch-detail-rating" data-rating-key="<?php echo $h($__dp['key']); ?>">
+                    <noscript>
+                        <p class="arch-rating-hint">Activá JavaScript para puntuar esta pizza del 1 al 5.</p>
+                    </noscript>
+                </div>
+
+                <div class="arch-detail-actions">
+                    <?php if (!empty($__dp['is_current'])): ?>
+                    <a href="<?php echo $h($cartaUrl); ?>" class="arch-btn-primary" data-cta="pedir-archivo-ficha">Pedirla ahora en la carta →</a>
+                    <?php endif; ?>
+                    <a href="<?php echo $h($basePrefix . 'archivo'); ?>" class="arch-btn-secondary">← Explorar todo el Archivo</a>
+                    <a href="<?php echo $h($basePrefix . 'archivo?anio=' . (int)$__dp['year']); ?>" class="arch-btn-secondary">Ver pizzas <?php echo (int)$__dp['year']; ?></a>
+                </div>
+            </div>
+        </article>
+
+        <?php if ($__relPrev || $__relNext): ?>
+        <nav class="arch-detail-pager" aria-label="Ediciones cercanas">
+            <?php if ($__relPrev): ?>
+            <a class="arch-pager-link" href="<?php echo $h($basePrefix . ltrim((string)$__relPrev['url_path'], '/')); ?>">
+                <span class="arch-pager-label">← Edición anterior</span>
+                <strong><?php echo $h($__relPrev['name']); ?></strong>
+                <small><?php echo $h($__relPrev['week_short']); ?></small>
+            </a>
+            <?php endif; ?>
+            <?php if ($__relNext): ?>
+            <a class="arch-pager-link" href="<?php echo $h($basePrefix . ltrim((string)$__relNext['url_path'], '/')); ?>">
+                <span class="arch-pager-label">Edición posterior →</span>
+                <strong><?php echo $h($__relNext['name']); ?></strong>
+                <small><?php echo $h($__relNext['week_short']); ?></small>
+            </a>
+            <?php endif; ?>
+        </nav>
+        <?php endif; ?>
+
+        <?php if (!empty($__related)): ?>
+        <section class="arch-related" aria-label="Pizzas relacionadas">
+            <h2>Otras pizzas semanales relacionadas</h2>
+            <div class="arch-grid">
+                <?php foreach ($__related as $__rp):
+                    $__rpUrl = $basePrefix . ltrim((string)$__rp['url_path'], '/');
+                ?>
+                <article class="arch-card">
+                    <a class="arch-card-media" href="<?php echo $h($__rpUrl); ?>">
+                        <?php if (!empty($__rp['has_photo']) && !empty($__rp['img'])): ?>
+                        <img src="<?php echo $h($__rp['img']); ?>"
+                             <?php if (!empty($__rp['img_srcset'])): ?>srcset="<?php echo $h($__rp['img_srcset']); ?>" sizes="(max-width: 640px) 92vw, 320px"<?php endif; ?>
+                             alt="<?php echo $h($__rp['img_alt']); ?>"
+                             width="640" height="640" loading="lazy" decoding="async">
+                        <?php else: ?>
+                        <div class="arch-no-photo"><span class="arch-no-photo-label"><?php echo $h($__rp['name']); ?></span></div>
+                        <?php endif; ?>
+                    </a>
+                    <div class="arch-card-body">
+                        <a class="arch-card-title-link" href="<?php echo $h($__rpUrl); ?>">
+                            <h3 class="arch-card-title"><?php echo $h($__rp['name']); ?></h3>
+                        </a>
+                        <div class="arch-card-week"><?php echo $h($__rp['week_label']); ?></div>
+                        <?php if ($__rp['description'] !== ''): ?>
+                        <p class="arch-card-desc"><?php echo $h($__rp['description']); ?></p>
+                        <?php endif; ?>
+                    </div>
+                </article>
+                <?php endforeach; ?>
+            </div>
+        </section>
+        <?php endif; ?>
+    </main>
+
+<?php elseif ($viewMode === 'not_found'): ?>
+    <header class="arch-hero arch-detail-hero">
+        <div class="arch-hero-inner">
+            <nav class="arch-breadcrumb" aria-label="Migas de pan">
+                <a href="<?php echo $h($basePrefix); ?>">Inicio</a>
+                <span aria-hidden="true">/</span>
+                <a href="<?php echo $h($basePrefix . 'archivo'); ?>">Archivo</a>
+                <span aria-hidden="true">/</span>
+                <span aria-current="page">No encontrada</span>
+            </nav>
+            <p class="arch-kicker">Archivo histórico · 404</p>
+        </div>
+    </header>
+
+    <main id="arch-main" class="arch-main">
+        <div class="arch-404-card">
+            <h1>Esta pizza no está en el archivo</h1>
+            <p>La URL solicitada no corresponde a ninguna pizza semanal registrada o fue dada de baja.</p>
+            <p style="margin-top:16px;">
+                <a href="<?php echo $h($basePrefix . 'archivo'); ?>" class="arch-btn-primary">Volver al Archivo completo</a>
+            </p>
+        </div>
+    </main>
+
+<?php else: ?>
     <header class="arch-hero">
         <div class="arch-hero-inner">
             <p class="arch-kicker">Pizzería Arrabbiata · Alberdi, Córdoba</p>
@@ -206,7 +556,7 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
         </div>
     </header>
 
-    <main class="arch-main">
+    <main id="arch-main" class="arch-main">
         <section class="arch-controls" aria-label="Filtros de búsqueda">
             <div class="arch-controls-top">
                 <div class="arch-search-box">
@@ -261,7 +611,36 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
         </section>
 
         <section aria-label="Galería de pizzas">
-            <div class="arch-grid" id="arch-grid"></div>
+            <div class="arch-grid" id="arch-grid">
+                <?php foreach (array_slice($pizzas, 0, 24) as $pz):
+                    $__pzUrl = $basePrefix . ltrim((string)$pz['url_path'], '/');
+                ?>
+                <article class="arch-card arch-card--ssr">
+                    <a class="arch-card-media" href="<?php echo $h($__pzUrl); ?>">
+                        <?php if (!empty($pz['has_photo']) && !empty($pz['img'])): ?>
+                        <img src="<?php echo $h($pz['img']); ?>"
+                             <?php if (!empty($pz['img_srcset'])): ?>srcset="<?php echo $h($pz['img_srcset']); ?>" sizes="(max-width: 640px) 92vw, 360px"<?php endif; ?>
+                             alt="<?php echo $h($pz['img_alt']); ?>"
+                             width="640" height="640" loading="lazy" decoding="async">
+                        <?php else: ?>
+                        <div class="arch-no-photo">
+                            <span class="arch-no-photo-label"><?php echo $h($pz['name']); ?></span>
+                            <span class="arch-no-photo-sub">Edición de archivo</span>
+                        </div>
+                        <?php endif; ?>
+                    </a>
+                    <div class="arch-card-body">
+                        <a class="arch-card-title-link" href="<?php echo $h($__pzUrl); ?>">
+                            <h2 class="arch-card-title"><?php echo $h($pz['name']); ?></h2>
+                        </a>
+                        <div class="arch-card-week"><?php echo $h($pz['week_label']); ?></div>
+                        <?php if ($pz['description'] !== ''): ?>
+                        <p class="arch-card-desc"><?php echo $h($pz['description']); ?></p>
+                        <?php endif; ?>
+                    </div>
+                </article>
+                <?php endforeach; ?>
+            </div>
 
             <div class="arch-empty" id="arch-empty" hidden>
                 <h2>No encontramos pizzas con esos filtros</h2>
@@ -276,21 +655,7 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
         </section>
 
         <noscript>
-            <p>Activá JavaScript para filtrar por ingredientes, ver la galería interactiva y puntuar las pizzas.</p>
-            <div class="arch-noscript-grid">
-                <?php foreach (array_slice($pizzas, 0, 60) as $pz): ?>
-                <article class="arch-noscript-card">
-                    <h2><?php echo $h($pz['name']); ?></h2>
-                    <p><small><?php echo $h($pz['week_label']); ?></small></p>
-                    <?php if ($pz['description'] !== ''): ?>
-                    <p><?php echo $h($pz['description']); ?></p>
-                    <?php endif; ?>
-                    <?php if (!empty($pz['ingredients'])): ?>
-                    <p><small>Ingredientes: <?php echo $h(implode(', ', array_column($pz['ingredients'], 'label'))); ?></small></p>
-                    <?php endif; ?>
-                </article>
-                <?php endforeach; ?>
-            </div>
+            <p>Podés abrir cualquier pizza en su página individual para ver ingredientes y detalles completos.</p>
         </noscript>
     </main>
 
@@ -314,12 +679,16 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
                     <p class="arch-modal-desc" id="arch-modal-ings-detail" style="font-size:.85rem;margin-top:8px" hidden></p>
                 </div>
                 <div class="arch-rating" id="arch-modal-rating"></div>
-                <div class="arch-modal-cta" id="arch-modal-cta" hidden>
-                    <a href="<?php echo $h($cartaUrl); ?>" class="arch-btn-primary" data-cta="pedir-archivo-modal">Pedirla ahora en la carta →</a>
+                <div class="arch-detail-actions">
+                    <a id="arch-modal-permalink" href="<?php echo $h($basePrefix . 'archivo'); ?>" class="arch-btn-secondary">Abrir página permanente →</a>
+                    <div class="arch-modal-cta" id="arch-modal-cta" hidden>
+                        <a href="<?php echo $h($cartaUrl); ?>" class="arch-btn-primary" data-cta="pedir-archivo-modal">Pedirla ahora en la carta →</a>
+                    </div>
                 </div>
             </div>
         </div>
     </div>
+<?php endif; ?>
 
     <footer class="arch-footer">
         <div class="arch-footer-inner">
@@ -436,13 +805,20 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
         var elModalIngs     = document.getElementById('arch-modal-ings');
         var elModalRating   = document.getElementById('arch-modal-rating');
         var elModalCta      = document.getElementById('arch-modal-cta');
+        var elModalPermalink = document.getElementById('arch-modal-permalink');
+
+        function buildPizzaHref(pz) {
+            var bp = (DATA.base_prefix || '/').replace(/\/+$/, '/');
+            var path = String((pz && pz.url_path) || ('archivo?pizza=' + encodeURIComponent(pz ? pz.key : '')));
+            return bp + path.replace(/^\/+/, '');
+        }
 
         function readUrlParams() {
             if (!window.URLSearchParams) return;
             var sp = new URLSearchParams(window.location.search);
             var q = sp.get('q');
             if (q) state.q = q;
-            var yr = sp.get('anio');
+            var yr = sp.get('anio') || sp.get('year');
             if (yr && ALL_YEARS.indexOf(Number(yr)) !== -1) state.year = Number(yr);
             var ing = sp.get('ing');
             if (ing) {
@@ -453,13 +829,14 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
                     }
                 });
             }
-            if (sp.get('foto') === '1') state.onlyPhoto = true;
+            if (sp.get('foto') === '1' || sp.get('photo') === '1') state.onlyPhoto = true;
             if (sp.get('veg') === '1') state.onlyVeg = true;
-            var ord = sp.get('orden');
+            var ord = sp.get('orden') || sp.get('sort');
             if (ord === 'oldest' || ord === 'alpha' || ord === 'newest') state.sort = ord;
         }
 
         function syncUrlParams() {
+            if (DATA.view_mode !== 'gallery') return;
             if (!window.history || !window.history.replaceState || !window.URLSearchParams) return;
             var sp = new URLSearchParams();
             if (state.q.trim() !== '') sp.set('q', state.q.trim());
@@ -943,6 +1320,7 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
         }
 
         function renderGrid() {
+            if (!elGrid) return;
             elGrid.innerHTML = '';
             var list = state.filtered;
 
@@ -959,31 +1337,26 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
             visible.forEach(function(pz) {
                 var card = document.createElement('article');
                 card.className = 'arch-card';
+                var pizzaHref = buildPizzaHref(pz);
 
-                var mediaBtn = document.createElement('button');
-                mediaBtn.type = 'button';
-                mediaBtn.className = 'arch-card-media';
-                mediaBtn.setAttribute('aria-label', 'Ver ficha de ' + pz.name);
-                populateMediaContainer(mediaBtn, pz, true);
-                mediaBtn.addEventListener('click', function() {
-                    openModal(pz.key, mediaBtn);
-                });
-                card.appendChild(mediaBtn);
+                var mediaLink = document.createElement('a');
+                mediaLink.className = 'arch-card-media';
+                mediaLink.href = pizzaHref;
+                mediaLink.setAttribute('aria-label', 'Ver página de ' + pz.name);
+                populateMediaContainer(mediaLink, pz, true);
+                card.appendChild(mediaLink);
 
                 var body = document.createElement('div');
                 body.className = 'arch-card-body';
 
-                var titleBtn = document.createElement('button');
-                titleBtn.type = 'button';
-                titleBtn.className = 'arch-card-title-btn';
-                titleBtn.addEventListener('click', function() {
-                    openModal(pz.key, titleBtn);
-                });
+                var titleLink = document.createElement('a');
+                titleLink.className = 'arch-card-title-link';
+                titleLink.href = pizzaHref;
                 var h2 = document.createElement('h2');
                 h2.className = 'arch-card-title';
                 h2.textContent = pz.name;
-                titleBtn.appendChild(h2);
-                body.appendChild(titleBtn);
+                titleLink.appendChild(h2);
+                body.appendChild(titleLink);
 
                 var weekEl = document.createElement('div');
                 weekEl.className = 'arch-card-week';
@@ -1026,6 +1399,24 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
                     }
                     body.appendChild(ingsWrap);
                 }
+
+                var quickRow = document.createElement('div');
+                quickRow.className = 'arch-card-quick-row';
+                var perma = document.createElement('a');
+                perma.className = 'arch-card-permalink';
+                perma.href = pizzaHref;
+                perma.textContent = 'Ver ficha →';
+                var quickBtn = document.createElement('button');
+                quickBtn.type = 'button';
+                quickBtn.className = 'arch-card-quickbtn';
+                quickBtn.textContent = 'Vista rápida';
+                quickBtn.setAttribute('aria-label', 'Vista rápida de ' + pz.name);
+                quickBtn.addEventListener('click', function() {
+                    openModal(pz.key, quickBtn);
+                });
+                quickRow.appendChild(perma);
+                quickRow.appendChild(quickBtn);
+                body.appendChild(quickRow);
 
                 card.appendChild(body);
 
@@ -1077,6 +1468,7 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
         }
 
         function openModal(key, triggerEl) {
+            if (!elModal) return;
             var pz = pizzaByKey[key];
             if (!pz) return;
             if (triggerEl) lastTriggerEl = triggerEl;
@@ -1105,6 +1497,7 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
                     var isSel = state.ings.indexOf(ing.slug) !== -1;
                     chip.className = 'arch-card-ing' + (isSel ? ' is-active' : '');
                     chip.textContent = ing.label;
+                    chip.setAttribute('aria-pressed', isSel ? 'true' : 'false');
                     chip.addEventListener('click', function() {
                         closeModal();
                         toggleIngredient(ing.slug);
@@ -1116,6 +1509,9 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
             }
 
             renderRatingSlot(elModalRating, pz);
+            if (elModalPermalink) {
+                elModalPermalink.href = buildPizzaHref(pz);
+            }
             elModalCta.hidden = !pz.is_current;
 
             var idx = -1;
@@ -1131,7 +1527,7 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
         }
 
         function closeModal() {
-            if (elModal.hidden) return;
+            if (!elModal || elModal.hidden) return;
             elModal.hidden = true;
             state.modalKey = null;
             document.body.style.overflow = '';
@@ -1152,7 +1548,20 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
             if (next) openModal(next.key);
         }
 
-        // Event bindings
+        // Inicialización para ficha individual (/archivo/{año}/{slug}) o 404
+        if (DATA.view_mode === 'detail') {
+            var detailSlot = document.getElementById('arch-detail-rating');
+            var detailPz = DATA.detail_key ? pizzaByKey[DATA.detail_key] : ALL_PIZZAS[0];
+            if (detailSlot && detailPz) {
+                renderRatingSlot(detailSlot, detailPz);
+            }
+            return;
+        }
+        if (DATA.view_mode !== 'gallery' || !elGrid) {
+            return;
+        }
+
+        // Event bindings (modo galería)
         var searchTimer = null;
         elSearch.addEventListener('input', function() {
             state.q = elSearch.value;
@@ -1209,7 +1618,7 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
             if (ev.target === elModal) closeModal();
         });
         document.addEventListener('keydown', function(ev) {
-            if (elModal.hidden) return;
+            if (!elModal || elModal.hidden) return;
             if (ev.key === 'Escape') {
                 ev.preventDefault();
                 closeModal();
@@ -1220,16 +1629,10 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
             }
         });
 
-        // Inicializar
-        var initialPizzaKey = window.URLSearchParams
-            ? (new URLSearchParams(window.location.search)).get('pizza')
-            : null;
+        // Inicializar galería
         readUrlParams();
         elSearch.value = state.q;
         applyAndRender();
-        if (initialPizzaKey && pizzaByKey[initialPizzaKey]) {
-            openModal(initialPizzaKey);
-        }
     })();
     </script>
 </body>

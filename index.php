@@ -297,6 +297,7 @@ $analytics_defer_third_party = true;
                     <div class="home-wk-track<?php echo $wk_total <= 2 ? ' home-wk-track--centered' : ''; ?>" tabindex="0">
                         <?php foreach ($wk_items as $wkIdx => $pz):
                             $pzKey     = (string)($pz['key'] ?? '');
+                            $pzUrl     = ltrim((string)($pz['url_path'] ?? ('archivo?pizza=' . rawurlencode($pzKey))), '/');
                             $pzName    = (string)($pz['name'] ?? '');
                             $pzShort   = (string)($pz['week_short'] ?? '');
                             $pzDesc    = trim((string)($pz['description'] ?? ''));
@@ -308,7 +309,7 @@ $analytics_defer_third_party = true;
                         ?>
                         <article class="home-wk-slide" aria-roledescription="diapositiva" aria-label="<?php echo htmlspecialchars(($wkIdx + 1) . ' de ' . $wk_total . ': ' . $pzName, ENT_QUOTES, 'UTF-8'); ?>">
                             <a class="home-wk-card"
-                               href="archivo?pizza=<?php echo rawurlencode($pzKey); ?>"
+                               href="<?php echo htmlspecialchars($pzUrl, ENT_QUOTES, 'UTF-8'); ?>"
                                data-cta="ver-semanal-home">
                                 <?php if (!empty($pz['has_photo']) && $pzImg !== ''): ?>
                                 <img class="home-wk-img"
