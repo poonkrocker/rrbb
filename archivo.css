@@ -363,6 +363,17 @@ body.archivo-page {
   color: #fff;
 }
 
+.arch-pill--veg:hover {
+  border-color: var(--verde);
+  color: var(--verde);
+}
+
+.arch-pill--veg[aria-pressed="true"] {
+  background: var(--verde);
+  border-color: var(--verde);
+  color: #fff;
+}
+
 .arch-sort-wrap {
   display: inline-flex;
   align-items: center;
@@ -690,10 +701,30 @@ body.archivo-page {
   box-shadow: 0 3px 8px rgba(0, 0, 0, .28);
 }
 
-.arch-vegan-badge {
+.arch-media-badges-bottom {
   position: absolute;
   bottom: 10px;
   left: 10px;
+  right: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.arch-veg-badge {
+  background: rgba(240, 253, 244, .95);
+  color: var(--verde);
+  border: 1px solid var(--verde-bd);
+  font-size: .72rem;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 999px;
+  backdrop-filter: blur(4px);
+}
+
+.arch-vegan-badge {
+  position: static;
   background: var(--verde-bg);
   color: var(--verde);
   border: 1px solid var(--verde-bd);

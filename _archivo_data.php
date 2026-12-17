@@ -71,6 +71,229 @@ if (!function_exists('rrbbArchivoBuildPizzaKey')) {
     }
 }
 
+if (!function_exists('rrbbNormalizeDietText')) {
+    function rrbbNormalizeDietText(string $s): string {
+        $s = mb_strtolower($s, 'UTF-8');
+        $s = strtr($s, [
+            'á' => 'a', 'à' => 'a', 'ä' => 'a', 'â' => 'a', 'ã' => 'a',
+            'é' => 'e', 'è' => 'e', 'ë' => 'e', 'ê' => 'e',
+            'í' => 'i', 'ì' => 'i', 'ï' => 'i', 'î' => 'i',
+            'ó' => 'o', 'ò' => 'o', 'ö' => 'o', 'ô' => 'o', 'õ' => 'o',
+            'ú' => 'u', 'ù' => 'u', 'ü' => 'u', 'û' => 'u',
+            'ñ' => 'n', 'ç' => 'c',
+        ]);
+        $s = preg_replace('/[^a-z0-9]+/', ' ', $s) ?? '';
+        return trim($s);
+    }
+}
+
+if (!function_exists('rrbbIsPizzaCategoryName')) {
+    function rrbbIsPizzaCategoryName(string $catName): bool {
+        $norm = rrbbNormalizeDietText($catName);
+        if ($norm === '') {
+            return false;
+        }
+        if (preg_match('/\b(bebida|bebidas|cerveza|cervezas|trago|tragos|vino|vinos|vermut|postre|postres|extra|extras|topping|toppings|adicional|adicionales|tienda|merch|delivery|envio|envios)\b/', $norm)) {
+            return false;
+        }
+        return (bool)preg_match('/\b(pizza|pizzas|secreta|especial|especiales|clasica|clasicas|semana|semanal|semanales)\b/', $norm);
+    }
+}
+
+if (!function_exists('rrbbLoadWeeklyVegetarianOverrides')) {
+    function rrbbLoadWeeklyVegetarianOverrides(?string $dataDir = null): array {
+        $dirCandidates = [];
+        if ($dataDir !== null && $dataDir !== '') {
+            $dirCandidates[] = rtrim($dataDir, '/\\');
+        } else {
+            $dirCandidates[] = __DIR__ . '/data';
+            $dirCandidates[] = dirname(__DIR__) . '/data';
+        }
+
+        $byId   = [];
+        $byName = [];
+
+        foreach ($dirCandidates as $candDir) {
+            if (!is_dir($candDir)) continue;
+            $files = glob($candDir . '/pizzas_semana_*.json') ?: [];
+            if (empty($files)) continue;
+            rsort($files);
+            foreach ($files as $filePath) {
+                if (!preg_match('/^pizzas_semana_(\d{4})\.json$/', basename($filePath))) continue;
+                $decoded = json_decode((string)@file_get_contents($filePath), true);
+                $list    = is_array($decoded['pizzas_de_la_semana'] ?? null) ? $decoded['pizzas_de_la_semana'] : [];
+                foreach ($list as $entry) {
+                    if (!is_array($entry)) continue;
+                    if (!array_key_exists('vegetariana', $entry) || !is_bool($entry['vegetariana'])) continue;
+                    $val = $entry['vegetariana'];
+                    $dbId = (int)($entry['db_id'] ?? 0);
+                    if ($dbId > 0 && !isset($byId[$dbId])) {
+                        $byId[$dbId] = $val;
+                    }
+                    $nk = rrbbArchivoNormName((string)($entry['nombre'] ?? ''));
+                    if ($nk !== '' && !isset($byName[$nk])) {
+                        $byName[$nk] = $val;
+                    }
+                }
+            }
+            break;
+        }
+
+        return [
+            'by_id'   => $byId,
+            'by_name' => $byName,
+        ];
+    }
+}
+
+if (!function_exists('rrbbClassifyPizzaVegetarian')) {
+    /**
+     * Clasifica si una pizza es vegetariana (sin carnes, pescados, mariscos ni fiambres;
+     * permite lácteos, huevos, miel, etc., independientemente de si tiene opción vegana).
+     */
+    function rrbbClassifyPizzaVegetarian(
+        array $rawIngs = [],
+        array $rawFilter = [],
+        string $desc = '',
+        string $name = '',
+        ?bool $manualOverride = null
+    ): array {
+        $collectPhrases = static function (string $text): array {
+            $parts = preg_split('/[,;•\|+]|\r?\n|\.\s+|\s+(?:y|e|con|sobre)\s+/iu', $text) ?: [];
+            $out   = [];
+            foreach ($parts as $part) {
+                $norm = rrbbNormalizeDietText((string)$part);
+                if ($norm !== '') {
+                    $out[] = $norm;
+                }
+            }
+            return $out;
+        };
+
+        $phrases = [];
+        foreach ([$rawIngs, $rawFilter] as $arr) {
+            foreach ($arr as $item) {
+                if (!is_scalar($item)) continue;
+                foreach ($collectPhrases((string)$item) as $ph) {
+                    $phrases[] = $ph;
+                }
+            }
+        }
+        if (trim($desc) !== '') {
+            foreach ($collectPhrases($desc) as $ph) {
+                $phrases[] = $ph;
+            }
+        }
+        if (empty($phrases) && trim($name) !== '') {
+            foreach ($collectPhrases($name) as $ph) {
+                $phrases[] = $ph;
+            }
+        }
+
+        $meatPattern = '/\b('
+            // Fiambres / chacinados / embutidos
+            . 'jamon|jamones|prosciutto|speck|culatello|presunto|panceta|pancetas|bacon|tocino|tocineta|guanciale|lardo|'
+            . 'bondiola|capocollo|coppa|bresaola|cecina|mortadela|mortadella|salame|salami|salames|salamin|salamines|'
+            . 'pepperoni|peperoni|spianata|soppressata|sopressata|finocchiona|ventricina|nduja|longaniza|cantimpalo|'
+            . 'fuet|chistorra|chorizo|chorizos|choricito|choricitos|morcilla|morcillas|butifarra|codeguin|cotechino|zampone|'
+            . 'salchicha|salchichas|salchichon|frankfurt|bratwurst|krakauer|leberwurst|leber|pastrami|pastron|'
+            . 'paleta|lomito|lomo|porchetta|porcheta|chicharron|chicharrones|calabresa|calabresas|'
+            . 'fiambre|fiambres|embutido|embutidos|chacinado|chacinados|'
+            // Carnes rojas / cerdo / achuras / formatos cárnicos / fondos
+            . 'carne|carnes|carnitas|vaca|vacuno|vacuna|ternera|novillo|cerdo|chancho|cochinillo|lechon|pork|beef|steak|'
+            . 'wagyu|angus|kobe|cordero|chivito|cabrito|conejo|liebre|jabali|ciervo|venado|'
+            . 'vacio|entrana|matambre|costilla|costillas|costillita|costillitas|ribs|brisket|roast\s+beef|roastbeef|'
+            . 'picanha|picana|cuadril|peceto|nalga|osobuco|ossobuco|bife|bifes|churrasco|entrecot|entrecote|solomillo|'
+            . 'carrillera|carrillada|cachete|rabo|mondongo|molleja|mollejas|chinchulin|chinchulines|rinon|rinones|'
+            . 'higado|foie|lengua|seso|tripa|achura|achuras|tuetano|caracu|'
+            . 'milanesa|milanesas|milanecita|escalope|hamburguesa|hamburguesas|hamburguesita|hamburguesitas|'
+            . 'burger|burgers|patty|albondiga|albondigas|polpetta|polpette|meatball|meatballs|'
+            . 'bolognesa|bolonesa|bolognese|demi\s+glace|demiglace|fondo\s+oscuro|'
+            // Expresiones compuestas
+            . 'de\s+res|tira\s+de\s+asado|tapa\s+de\s+asado|tapa\s+de\s+nalga|asado\s+de\s+tira|asado\s+banderita|'
+            . 'asado\s+braseado|asado\s+al\s+asador|pecho\s+(?:de\s+vaca|de\s+cerdo|vacuno|braseado|ahumado)|'
+            . 'short\s+rib|prime\s+rib|rib\s+eye|'
+            . 'pata\s+(?:muslo|de\s+(?:cerdo|jamon|cordero|pollo|pavo|vaca|ternera))|'
+            . 'grasa\s+(?:vacuna|de\s+cerdo|de\s+pella|animal|de\s+pato|de\s+panceta|de\s+bacon)|manteca\s+de\s+cerdo|'
+            . '(?:caldo|fondo)\s+de\s+(?:carne|pollo|ave|res|vaca|huesos?|cerdo|pescado|mariscos?|langostinos?|camarones?|jamon|bonito)|'
+            . 'dashi\s+de\s+(?:bonito|pescado)|(?:escamas|copos)\s+de\s+bonito|bonito\s+del\s+norte|filet\s+de\s+dorado|medallon\s+de\s+carne|'
+            // Aves
+            . 'pollo|pollito|pechuga|pechugas|muslo|muslos|contramuslo|alitas|chicken|pavo|pavita|turkey|pato|magret|duck|codorniz|perdiz|gallina|ganso|faisan|'
+            // Pescados y mariscos
+            . 'pescado|pescados|marisco|mariscos|frutos\s+de\s+mar|anchoa|anchoas|boqueron|boquerones|sardina|sardinas|caballa|'
+            . 'atun|katsuobushi|salmon|trucha|bacalao|merluza|abadejo|lenguado|surubi|pacu|pejerrey|corvina|lubina|robalo|pez\s+espada|'
+            . 'arenque|anguila|caviar|huevas|bottarga|botarga|camaron|camarones|langostino|langostinos|gamba|gambas|'
+            . 'calamar|calamares|rabas|chipiron|chipirones|pulpo|sepia|mejillon|mejillones|almeja|almejas|vieira|vieiras|'
+            . 'berberecho|berberechos|ostra|ostras|cangrejo|centolla|langosta|bogavante|kanikama|surimi|fish\s+sauce|colatura|garum'
+            . ')\b/';
+
+        $matchedMeat = [];
+        $seenMeat    = [];
+
+        foreach ($phrases as $phrase) {
+            if (preg_match('/\b(vegan[ao]s?|vegetarian[ao]s?|vegetal(?:es)?|veggie|plant\s+based|a\s+base\s+de\s+plantas|not\s+(?:chicken|burger|meat|bacon|ham|beef|pork|mila))\b/', $phrase)) {
+                continue;
+            }
+            if (!preg_match_all($meatPattern, $phrase, $matches, PREG_OFFSET_CAPTURE)) {
+                continue;
+            }
+            foreach ($matches[0] as $match) {
+                $tok = (string)$match[0];
+                $pos = (int)$match[1];
+                $prefix = substr($phrase, 0, $pos);
+                $suffix = substr($phrase, $pos + strlen($tok));
+
+                // Negación ("sin jamon", "sin nada de carne", "sin pollo ni panceta")
+                if (preg_match('/\bsin\s+(?:nada\s+de\s+)?(?:[a-z]+\s+){0,2}$/', $prefix)
+                    || preg_match('/\bsin\s+.*\bni\s+$/', $prefix)) {
+                    continue;
+                }
+
+                // Sustituto vegetal posterior ("milanesa de berenjena", "hamburguesa de lentejas", etc.)
+                if (preg_match('/^\s+(?:[a-z]+\s+){0,2}de\s+(?:soja|seitan|tofu|lentejas?|garbanzos?|porotos?|hongos?|portobellos?|champignones?|champinones?|girgolas?|shiitake|berenjenas?|zucchinis?|calabacines?|coliflor|brocoli|espinacas?|acelga|remolachas?|zanahorias?|zapallo|calabaza|papas?|batatas?|quinoa|avena|arroz|arvejas?|ricota|ricotta|queso|nueces?|almendras?|coco|yaca|jackfruit|verduras?)\b/', $suffix)) {
+                    continue;
+                }
+
+                // Exclusiones específicas por token
+                if (($tok === 'calabresa' || $tok === 'calabresas')
+                    && preg_match('/\b(?:salsa|aceite|aji|chile|peperoncino|crema|pasta|pesto|miel|pimenton|tomate)\s+(?:de\s+)?$/', $prefix)) {
+                    continue;
+                }
+                if (($tok === 'ostra' || $tok === 'ostras')
+                    && preg_match('/\b(?:hongo|hongos|seta|setas)\s+(?:de\s+)?$/', $prefix)) {
+                    continue;
+                }
+                if ($tok === 'vacio' && preg_match('/\bal\s+$/', $prefix)) {
+                    continue;
+                }
+                if ($tok === 'vaca'
+                    && preg_match('/\b(?:leche|queso|manteca|crema|ricota|ricotta|yogur|yogurt|burrata|muzzarella|mozzarella)\s+(?:de\s+)?$/', $prefix)) {
+                    continue;
+                }
+                if (($tok === 'rinon' || $tok === 'rinones') && preg_match('/\bporotos?\s+$/', $prefix)) {
+                    continue;
+                }
+
+                if (!isset($seenMeat[$tok])) {
+                    $seenMeat[$tok] = true;
+                    $matchedMeat[]  = $tok;
+                }
+            }
+        }
+
+        $autoVal = empty($matchedMeat);
+        $isVeg   = ($manualOverride !== null) ? $manualOverride : $autoVal;
+
+        return [
+            'is_vegetarian' => $isVeg,
+            'source'        => ($manualOverride !== null) ? 'manual' : 'auto',
+            'manual'        => $manualOverride,
+            'auto_value'    => $autoVal,
+            'matched_meat'  => array_values($matchedMeat),
+        ];
+    }
+}
+
 if (!function_exists('rrbbArchivoResolveImage')) {
     function rrbbArchivoResolveImage(string $rawUrl, string $docRoot = ''): array {
         $rawUrl = trim($rawUrl);
@@ -269,7 +492,8 @@ if (!function_exists('rrbbArchivoLoadCatalog')) {
             array $rawIngs,
             string $rawImg,
             ?array $dbRow,
-            array $rawFilter = []
+            array $rawFilter = [],
+            ?bool $manualVeg = null
         ) use (
             $todayYmd,
             $docRoot,
@@ -340,27 +564,30 @@ if (!function_exists('rrbbArchivoLoadCatalog')) {
                 ? trim((string)$dbRow['image_alt'])
                 : rrbbBuildItemAlt(['name' => $name, 'description' => $cleanDesc, 'image_alt' => ''], 'Pizzas de la semana');
 
+            $vegInfo = rrbbClassifyPizzaVegetarian($rawIngs, $rawFilter, $cleanDesc, $name, $manualVeg);
+
             $coveredKeys[$pizzaKey] = true;
             $pizzas[] = [
-                'key'         => $pizzaKey,
-                'db_id'       => $dbId,
-                'name'        => $name,
-                'year'        => (int)substr($weekStart, 0, 4),
-                'week_start'  => $weekStart,
-                'week_end'    => $dates['week_end'],
-                'week_short'  => $dates['week_short'],
-                'week_label'  => $dates['week_label'],
-                'description' => $cleanDesc,
-                'ingredients' => $ingList,
+                'key'           => $pizzaKey,
+                'db_id'         => $dbId,
+                'name'          => $name,
+                'year'          => (int)substr($weekStart, 0, 4),
+                'week_start'    => $weekStart,
+                'week_end'      => $dates['week_end'],
+                'week_short'    => $dates['week_short'],
+                'week_label'    => $dates['week_label'],
+                'description'   => $cleanDesc,
+                'ingredients'   => $ingList,
                 'ingredients_detail' => !empty($rawFilter)
                     ? array_values(array_filter(array_map(static fn($v) => is_scalar($v) ? trim((string)$v) : '', $rawIngs), static fn($v) => $v !== ''))
                     : [],
-                'img'         => $imgInfo['src'],
-                'img_srcset'  => $imgInfo['srcset'],
-                'img_alt'     => $imgAlt,
-                'has_photo'   => $imgInfo['has_photo'],
-                'has_vegan'   => $dbRow ? !empty($dbRow['has_vegan_option']) : false,
-                'is_current'  => $isCurrent,
+                'img'           => $imgInfo['src'],
+                'img_srcset'    => $imgInfo['srcset'],
+                'img_alt'       => $imgAlt,
+                'has_photo'     => $imgInfo['has_photo'],
+                'has_vegan'     => $dbRow ? !empty($dbRow['has_vegan_option']) : false,
+                'is_vegetarian' => $vegInfo['is_vegetarian'],
+                'is_current'    => $isCurrent,
             ];
         };
 
@@ -395,8 +622,11 @@ if (!function_exists('rrbbArchivoLoadCatalog')) {
                 $rawFilter = is_array($entry['ingredientes_filtro'] ?? null) ? $entry['ingredientes_filtro'] : [];
                 $desc    = trim((string)($entry['descripcion'] ?? ''));
                 $weekEnd = trim((string)($entry['semana_fin'] ?? ''));
+                $manualVeg = (array_key_exists('vegetariana', $entry) && is_bool($entry['vegetariana']))
+                    ? $entry['vegetariana']
+                    : null;
 
-                $registerEntry($name, $weekStart, $weekEnd, $desc, $rawIngs, $rawImg, $dbRow, $rawFilter);
+                $registerEntry($name, $weekStart, $weekEnd, $desc, $rawIngs, $rawImg, $dbRow, $rawFilter, $manualVeg);
             }
         }
 
@@ -470,12 +700,16 @@ if (!function_exists('rrbbArchivoLoadCatalog')) {
             return strcasecmp($a['label'], $b['label']);
         });
 
-        $yearsMap  = [];
-        $withPhoto = 0;
+        $yearsMap        = [];
+        $withPhoto       = 0;
+        $totalVegetarian = 0;
         foreach ($pizzas as $pz) {
             $yearsMap[(int)$pz['year']] = true;
             if (!empty($pz['has_photo'])) {
                 $withPhoto++;
+            }
+            if (!empty($pz['is_vegetarian'])) {
+                $totalVegetarian++;
             }
         }
         $years = array_keys($yearsMap);
@@ -488,6 +722,7 @@ if (!function_exists('rrbbArchivoLoadCatalog')) {
             'stats'       => [
                 'total_pizzas'      => count($pizzas),
                 'total_with_photo'  => $withPhoto,
+                'total_vegetarian'  => $totalVegetarian,
                 'total_ingredients' => count($ingredients),
                 'year_min'          => !empty($years) ? min($years) : null,
                 'year_max'          => !empty($years) ? max($years) : null,

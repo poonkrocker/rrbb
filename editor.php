@@ -14,6 +14,7 @@ require_once __DIR__ . '/_seo_helpers.php';
 require_once __DIR__ . '/_home_config.php';
 require_once __DIR__ . '/_pizzalog_sync.php';
 require_once __DIR__ . '/_weekly_pizza_helpers.php';
+require_once __DIR__ . '/_archivo_data.php';
 
 define('UPLOAD_DIR', $_SERVER['DOCUMENT_ROOT'] . '/Uploads/');
 define('UPLOAD_URL', '/Uploads/');
@@ -885,7 +886,7 @@ if (isset($_GET['weekly_template'])) {
     $rows = [];
     for ($n = 1; (int)$d->format('Y') === $ty; $n++, $d = $d->modify('+7 days')) {
         $rows[] = ['semana_inicio' => $d->format('Y-m-d'), 'semana_fin' => $d->modify('+3 days')->format('Y-m-d'), 'nombre' => '',
-            'ingredientes' => [], 'ingredientes_filtro' => [], 'descripcion' => '', 'precio' => null, 'image_url' => null, 'notas' => ''];
+            'ingredientes' => [], 'ingredientes_filtro' => [], 'vegetariana' => null, 'descripcion' => '', 'precio' => null, 'image_url' => null, 'notas' => ''];
     }
     header('Content-Type: application/json; charset=utf-8');
     header('Content-Disposition: attachment; filename="pizzas_semana_' . $ty . '_plantilla.json"');
@@ -1190,11 +1191,95 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                         if ($isAjax) $sendJson(['ok' => false, 'error' => 'No se pudo escribir el archivo JSON (permisos).'], 500);
                         $errors[] = 'No se pudo escribir el archivo JSON (permisos).';
                     } else {
-                        $pName = (string)($cur['pizzas_de_la_semana'][$idx]['nombre'] ?? '');
+                        $entry  = $cur['pizzas_de_la_semana'][$idx];
+                        $pName  = (string)($entry['nombre'] ?? '');
+                        $manVeg = (array_key_exists('vegetariana', $entry) && is_bool($entry['vegetariana'])) ? $entry['vegetariana'] : null;
+                        $vegInfo = rrbbClassifyPizzaVegetarian(
+                            is_array($entry['ingredientes'] ?? null) ? $entry['ingredientes'] : [],
+                            $clean,
+                            (string)($entry['descripcion'] ?? ''),
+                            $pName,
+                            $manVeg
+                        );
                         if ($isAjax) {
-                            $sendJson(['ok' => true, 'filtros' => $clean, 'nombre' => $pName]);
+                            $sendJson([
+                                'ok'         => true,
+                                'filtros'    => $clean,
+                                'nombre'     => $pName,
+                                'veg'        => $vegInfo['is_vegetarian'],
+                                'veg_source' => $vegInfo['source'],
+                                'veg_manual' => $vegInfo['manual'],
+                                'veg_auto'   => $vegInfo['auto_value'],
+                                'veg_meat'   => $vegInfo['matched_meat'],
+                            ]);
                         }
                         $success[] = "Filtros de «$pName» guardados (" . count($clean) . ').';
+                    }
+                }
+            }
+
+        } elseif ($action === 'weekly_board_save_vegetarian') {
+            $y      = (int)($_POST['year'] ?? 0);
+            $idx    = isset($_POST['idx']) ? (int)$_POST['idx'] : -1;
+            $isAjax = !empty($_POST['ajax']);
+            $mode   = strtolower(trim((string)($_POST['vegetariana'] ?? 'auto')));
+            $f      = __DIR__ . '/data/pizzas_semana_' . $y . '.json';
+
+            $sendJson = static function (array $payload, int $status = 200): void {
+                http_response_code($status);
+                header('Content-Type: application/json; charset=utf-8');
+                echo json_encode($payload, JSON_UNESCAPED_UNICODE);
+                exit;
+            };
+
+            if ($y < 2022 || $y > 2100 || !is_file($f)) {
+                if ($isAjax) $sendJson(['ok' => false, 'error' => 'No existe el JSON para el año ' . $y . '.'], 404);
+                $errors[] = 'No existe el JSON para el año ' . $y . '.';
+            } else {
+                $cur = json_decode((string)file_get_contents($f), true);
+                if (!is_array($cur) || !is_array($cur['pizzas_de_la_semana'] ?? null) || !isset($cur['pizzas_de_la_semana'][$idx]) || !is_array($cur['pizzas_de_la_semana'][$idx])) {
+                    if ($isAjax) $sendJson(['ok' => false, 'error' => 'No se encontró la pizza en el JSON.'], 404);
+                    $errors[] = 'No se encontró la pizza en el JSON.';
+                } elseif (!in_array($mode, ['1', 'true', '0', 'false', 'auto', ''], true)) {
+                    if ($isAjax) $sendJson(['ok' => false, 'error' => 'Valor inválido para vegetariana.'], 400);
+                    $errors[] = 'Valor inválido para vegetariana.';
+                } else {
+                    if ($mode === '1' || $mode === 'true') {
+                        $cur['pizzas_de_la_semana'][$idx]['vegetariana'] = true;
+                        $manualVal = true;
+                    } elseif ($mode === '0' || $mode === 'false') {
+                        $cur['pizzas_de_la_semana'][$idx]['vegetariana'] = false;
+                        $manualVal = false;
+                    } else {
+                        unset($cur['pizzas_de_la_semana'][$idx]['vegetariana']);
+                        $manualVal = null;
+                    }
+                    $written = @file_put_contents($f, json_encode($cur, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+                    if ($written === false) {
+                        if ($isAjax) $sendJson(['ok' => false, 'error' => 'No se pudo escribir el archivo JSON (permisos).'], 500);
+                        $errors[] = 'No se pudo escribir el archivo JSON (permisos).';
+                    } else {
+                        $entry   = $cur['pizzas_de_la_semana'][$idx];
+                        $pName   = (string)($entry['nombre'] ?? '');
+                        $vegInfo = rrbbClassifyPizzaVegetarian(
+                            is_array($entry['ingredientes'] ?? null) ? $entry['ingredientes'] : [],
+                            is_array($entry['ingredientes_filtro'] ?? null) ? $entry['ingredientes_filtro'] : [],
+                            (string)($entry['descripcion'] ?? ''),
+                            $pName,
+                            $manualVal
+                        );
+                        if ($isAjax) {
+                            $sendJson([
+                                'ok'         => true,
+                                'nombre'     => $pName,
+                                'veg'        => $vegInfo['is_vegetarian'],
+                                'veg_source' => $vegInfo['source'],
+                                'veg_manual' => $vegInfo['manual'],
+                                'veg_auto'   => $vegInfo['auto_value'],
+                                'veg_meat'   => $vegInfo['matched_meat'],
+                            ]);
+                        }
+                        $success[] = "Clasificación vegetariana de «$pName» actualizada.";
                     }
                 }
             }
@@ -2363,6 +2448,28 @@ $__raw_tab = (string)($_GET['tab'] ?? $_POST['active_tab'] ?? 'carta');
 $active_editor_tab = in_array($__raw_tab, ['carta', 'ajustes', 'home', 'semanales'], true) ? $__raw_tab : 'carta';
 $home_cfg          = rrbbGetHomeConfig($pdo);
 $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary() : ['images' => [], 'videos' => []];
+$weekly_veg_overrides = ($active_editor_tab === 'carta')
+    ? rrbbLoadWeeklyVegetarianOverrides(__DIR__ . '/data')
+    : ['by_id' => [], 'by_name' => []];
+$evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($weekly_pizza_meta, $weekly_veg_overrides): bool {
+    $isPizza = rrbbIsPizzaCategoryName($catName)
+        || rrbbIsWeeklyPizzaCandidate($it, $weekly_pizza_meta, $isArch);
+    if (!$isPizza) {
+        return false;
+    }
+    $iid    = (int)($it['id'] ?? 0);
+    $manual = null;
+    if ($iid > 0 && array_key_exists($iid, $weekly_veg_overrides['by_id'])) {
+        $manual = $weekly_veg_overrides['by_id'][$iid];
+    } else {
+        $nk = rrbbArchivoNormName((string)($it['name'] ?? ''));
+        if ($nk !== '' && array_key_exists($nk, $weekly_veg_overrides['by_name'])) {
+            $manual = $weekly_veg_overrides['by_name'][$nk];
+        }
+    }
+    $res = rrbbClassifyPizzaVegetarian([], [], (string)($it['description'] ?? ''), (string)($it['name'] ?? ''), $manual);
+    return !empty($res['is_vegetarian']);
+};
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -2559,6 +2666,9 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
         }
         .edit-cat-pill:hover { background: #eef4ff; }
         .edit-cat-pill.active { background: var(--azul-elec); color: #fff; }
+        .edit-veg-pill { border-color: #166534; color: #166534; }
+        .edit-veg-pill:hover { background: #dcfce7; }
+        .edit-veg-pill.active { background: #166534; color: #fff; border-color: #166534; }
         .edit-cat-search {
             flex: 0 1 230px; min-width: 170px; padding: 7px 11px;
             border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: .88rem;
@@ -2646,6 +2756,7 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
         .mini-badge.dest { background: #fee2e2; color: #b91c1c; }
         .mini-badge.sec  { background: #ede9fe; color: #6d28d9; }
         .mini-badge.veg  { background: #dcfce7; color: #15803d; }
+        .mini-badge.veg-sin-carne { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
         .mini-badge.hid  { background: #e5e7eb; color: #374151; }
         .mini-badge.cat  { background: #f7efdf; color: #6b5a45; }
 
@@ -3198,6 +3309,7 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                             </button>
                         <?php endforeach; ?>
                     </div>
+                    <button type="button" class="edit-cat-pill edit-veg-pill" id="edit-only-veg" aria-pressed="false" title="Ver solo pizzas sin carnes (pueden incluir queso, huevo o miel)">🥬 Solo vegetarianas</button>
                     <input type="search" id="edit-items-search" class="edit-cat-search" placeholder="🔎 Buscar producto...">
                 </div>
 
@@ -3233,11 +3345,13 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                                             }
                                         }
                                     }
+                                    $__isVegCard = $evalCardVeg($item, (string)$__ec['name'], false);
                                 ?>
                                     <div class="item-card <?php echo !$item['is_visible'] ? 'is-hidden-item' : ''; ?>"
                                          data-id="<?php echo (int)$item['id']; ?>"
                                          data-cat-id="<?php echo (int)$item['category_id']; ?>"
                                          data-name-lower="<?php echo htmlspecialchars(mb_strtolower((string)$item['name'], 'UTF-8'), ENT_QUOTES, 'UTF-8'); ?>"
+                                         data-is-veg-pizza="<?php echo $__isVegCard ? '1' : '0'; ?>"
                                          role="button" tabindex="0"
                                          aria-label="<?php echo htmlspecialchars('Editar ' . (string)$item['name'], ENT_QUOTES, 'UTF-8'); ?>">
                                         <img src="<?php echo htmlspecialchars($item['image_url'] ?: 'https://via.placeholder.com/150?text=Sin+Imagen', ENT_QUOTES, 'UTF-8'); ?>" alt="<?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?>" loading="lazy">
@@ -3246,6 +3360,7 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                                             <?php if (!$item['is_visible']): ?><span class="mini-badge hid">🚫 Oculto</span><?php endif; ?>
                                             <?php if (!empty($item['is_weekly_special'])): ?><span class="mini-badge dest">⭐ <?php echo htmlspecialchars((string)($item['weekly_special_text'] ?: 'Destacado'), ENT_QUOTES, 'UTF-8'); ?></span><?php endif; ?>
                                             <?php if (!empty($item['is_secret_menu'])): ?><span class="mini-badge sec">🕵️ Secreta</span><?php endif; ?>
+                                            <?php if ($__isVegCard): ?><span class="mini-badge veg-sin-carne" title="Sin carnes">🥬 Vegetariana</span><?php endif; ?>
                                             <?php if (!empty($item['has_vegan_option'])): ?><span class="mini-badge veg">🌿 Vegana</span><?php endif; ?>
                                             <?php if ($__exBadgeTxt !== ''): ?><span class="mini-badge hid" title="Extras desactivados en esta pizza">🚫 <?php echo htmlspecialchars($__exBadgeTxt, ENT_QUOTES, 'UTF-8'); ?></span><?php endif; ?>
                                         </div>
@@ -3258,6 +3373,7 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                     <?php if (!$hasActiveAny): ?>
                         <p class="note" style="padding:18px 20px;">No hay productos activos en este momento.</p>
                     <?php endif; ?>
+                    <p id="edit-items-empty" class="note" style="display:none;padding:18px 20px;text-align:center;">No hay productos que coincidan con el filtro seleccionado.</p>
                 </div>
             </details>
 
@@ -3305,6 +3421,11 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                 </div>
 
                 <?php if ($archived_items_count > 0): ?>
+                    <div class="edit-cat-toolbar">
+                        <button type="button" class="edit-cat-pill edit-veg-pill" id="arch-items-only-veg" aria-pressed="false" title="Ver solo pizzas archivadas sin carnes (pueden incluir queso, huevo o miel)">🥬 Solo pizzas vegetarianas</button>
+                        <input type="search" id="arch-items-search" class="edit-cat-search" placeholder="🔎 Buscar en archivados...">
+                    </div>
+                    <div id="archived-items-by-cat">
                     <?php foreach ($categories as $__ac):
                         $__acid  = (int)$__ac['id'];
                         $aItems  = $archived_items_by_category[$__acid] ?? [];
@@ -3322,13 +3443,19 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                                     $__wkThu    = (string)($weekly_pizza_meta[(string)$__aid]['week_start'] ?? ($inferred_weekly_weeks[$__aid] ?? ''));
                                     $__wkLbl    = $__wkThu !== '' ? rrbbFormatWeekFromThursday($__wkThu) : 'Sin semana';
                                     $__wkIsManual = !empty($weekly_pizza_meta[(string)$__aid]['week_start']);
+                                    $__isArchVegCard = $evalCardVeg($ait, (string)$__ac['name'], true);
                                 ?>
-                                    <div class="item-card is-hidden-item archived-card" data-id="<?php echo $__aid; ?>" style="cursor:default;">
+                                    <div class="item-card is-hidden-item archived-card"
+                                         data-id="<?php echo $__aid; ?>"
+                                         data-name-lower="<?php echo htmlspecialchars(mb_strtolower((string)$ait['name'], 'UTF-8'), ENT_QUOTES, 'UTF-8'); ?>"
+                                         data-is-veg-pizza="<?php echo $__isArchVegCard ? '1' : '0'; ?>"
+                                         style="cursor:default;">
                                         <img src="<?php echo htmlspecialchars($ait['image_url'] ?: 'https://via.placeholder.com/150?text=Sin+Imagen', ENT_QUOTES, 'UTF-8'); ?>" alt="<?php echo htmlspecialchars((string)$ait['name'], ENT_QUOTES, 'UTF-8'); ?>" loading="lazy">
                                         <h3><?php echo htmlspecialchars((string)$ait['name'], ENT_QUOTES, 'UTF-8'); ?></h3>
                                         <div class="item-card-badges">
                                             <span class="mini-badge cat">$<?php echo number_format((float)$ait['price'], 0, ',', '.'); ?></span>
                                             <span class="mini-badge hid">📦 Archivado</span>
+                                            <?php if ($__isArchVegCard): ?><span class="mini-badge veg-sin-carne" title="Sin carnes">🥬 Vegetariana</span><?php endif; ?>
                                             <?php if (!empty($ait['has_vegan_option'])): ?><span class="mini-badge veg">🌿 Vegana</span><?php endif; ?>
                                         </div>
                                         <?php if ($__isWkCand): ?>
@@ -3378,6 +3505,8 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                             </div>
                         </div>
                     <?php endforeach; ?>
+                    <p id="arch-items-empty" class="note" style="display:none;padding:18px 20px;text-align:center;">No hay productos archivados que coincidan con el filtro.</p>
+                    </div>
                 <?php else: ?>
                     <p class="note" style="padding:10px 20px 20px;">Todavía no hay productos archivados. Podés archivar cualquier producto con el ícono <strong>📦</strong> en la tabla de categorías o desde el botón <strong>📦 Archivar</strong> dentro de su ficha.</p>
                 <?php endif; ?>
@@ -4266,28 +4395,38 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
             if (mm) openModal(mm[1]);
         })();
 
-        // ── Filtro por categoría y búsqueda en «Editar productos existentes» ──
+        // ── Filtro por categoría, vegetarianas y búsqueda en «Editar productos existentes» ──
         (function() {
             const pillsWrap = document.getElementById('edit-cat-pills');
+            const vegBtn    = document.getElementById('edit-only-veg');
             const searchEl  = document.getElementById('edit-items-search');
             const container = document.getElementById('edit-items-by-cat');
+            const emptyEl   = document.getElementById('edit-items-empty');
             if (!container) return;
             let activeCat = 'all';
+            let onlyVeg   = false;
 
             function applyEditFilter() {
                 const q = (searchEl ? searchEl.value : '').trim().toLowerCase();
-                container.querySelectorAll('.edit-cat-group').forEach(grp => {
+                const groups = container.querySelectorAll('.edit-cat-group');
+                let totalVisible = 0;
+                groups.forEach(grp => {
                     const catId = grp.dataset.catGroup || '';
                     const catMatch = (activeCat === 'all' || activeCat === catId);
                     let visibleCards = 0;
                     grp.querySelectorAll('.item-card').forEach(card => {
                         const name = card.dataset.nameLower || '';
-                        const show = catMatch && (!q || name.indexOf(q) !== -1);
+                        const vegMatch = !onlyVeg || card.dataset.isVegPizza === '1';
+                        const show = catMatch && vegMatch && (!q || name.indexOf(q) !== -1);
                         card.style.display = show ? '' : 'none';
                         if (show) visibleCards++;
                     });
                     grp.style.display = visibleCards > 0 ? '' : 'none';
+                    totalVisible += visibleCards;
                 });
+                if (emptyEl) {
+                    emptyEl.style.display = (groups.length > 0 && totalVisible === 0) ? '' : 'none';
+                }
             }
 
             if (pillsWrap) {
@@ -4299,8 +4438,59 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                     applyEditFilter();
                 });
             }
+            if (vegBtn) {
+                vegBtn.addEventListener('click', () => {
+                    onlyVeg = !onlyVeg;
+                    vegBtn.classList.toggle('active', onlyVeg);
+                    vegBtn.setAttribute('aria-pressed', onlyVeg ? 'true' : 'false');
+                    applyEditFilter();
+                });
+            }
             if (searchEl) {
                 searchEl.addEventListener('input', applyEditFilter);
+            }
+        })();
+
+        // ── Filtro de pizzas vegetarianas y búsqueda en «📦 Archivo de productos» ──
+        (function() {
+            const vegBtn    = document.getElementById('arch-items-only-veg');
+            const searchEl  = document.getElementById('arch-items-search');
+            const container = document.getElementById('archived-items-by-cat');
+            const emptyEl   = document.getElementById('arch-items-empty');
+            if (!container) return;
+            let onlyVeg = false;
+
+            function applyArchFilter() {
+                const q = (searchEl ? searchEl.value : '').trim().toLowerCase();
+                const groups = container.querySelectorAll('.edit-cat-group');
+                let totalVisible = 0;
+                groups.forEach(grp => {
+                    let visibleCards = 0;
+                    grp.querySelectorAll('.item-card').forEach(card => {
+                        const name = card.dataset.nameLower || '';
+                        const vegMatch = !onlyVeg || card.dataset.isVegPizza === '1';
+                        const show = vegMatch && (!q || name.indexOf(q) !== -1);
+                        card.style.display = show ? '' : 'none';
+                        if (show) visibleCards++;
+                    });
+                    grp.style.display = visibleCards > 0 ? '' : 'none';
+                    totalVisible += visibleCards;
+                });
+                if (emptyEl) {
+                    emptyEl.style.display = (groups.length > 0 && totalVisible === 0) ? '' : 'none';
+                }
+            }
+
+            if (vegBtn) {
+                vegBtn.addEventListener('click', () => {
+                    onlyVeg = !onlyVeg;
+                    vegBtn.classList.toggle('active', onlyVeg);
+                    vegBtn.setAttribute('aria-pressed', onlyVeg ? 'true' : 'false');
+                    applyArchFilter();
+                });
+            }
+            if (searchEl) {
+                searchEl.addEventListener('input', applyArchFilter);
             }
         })();
 

@@ -77,10 +77,11 @@ foreach ($pizzas as $pz) {
         'img'         => $pz['img'],
         'img_srcset'  => $pz['img_srcset'],
         'img_alt'     => $pz['img_alt'],
-        'has_photo'   => $pz['has_photo'],
-        'has_vegan'   => $pz['has_vegan'],
-        'is_current'  => $pz['is_current'],
-        'rating'      => $revealedRatings[$pk] ?? null,
+        'has_photo'     => $pz['has_photo'],
+        'has_vegan'     => $pz['has_vegan'],
+        'is_vegetarian' => !empty($pz['is_vegetarian']),
+        'is_current'    => $pz['is_current'],
+        'rating'        => $revealedRatings[$pk] ?? null,
     ];
 }
 
@@ -217,6 +218,8 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
 
                 <button type="button" id="arch-only-photo" class="arch-pill arch-pill--photo" aria-pressed="false">Solo con foto</button>
 
+                <button type="button" id="arch-only-veg" class="arch-pill arch-pill--veg" aria-pressed="false" title="Pizzas sin carnes (pueden incluir quesos, huevo o miel)">🥬 Solo vegetarianas</button>
+
                 <div class="arch-sort-wrap">
                     <label for="arch-sort" class="arch-sr-only">Ordenar resultados</label>
                     <select id="arch-sort" class="arch-sort-select">
@@ -257,7 +260,7 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
 
             <div class="arch-empty" id="arch-empty" hidden>
                 <h2>No encontramos pizzas con esos filtros</h2>
-                <p>Probá quitando alguno de los ingredientes seleccionados o cambiando el año.</p>
+                <p>Probá quitando alguno de los filtros seleccionados o cambiando el año.</p>
                 <button type="button" id="arch-empty-clear" class="arch-btn-primary">Limpiar todos los filtros</button>
             </div>
 
@@ -382,6 +385,7 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
             year: 'all',
             ings: [],
             onlyPhoto: false,
+            onlyVeg: false,
             sort: 'newest',
             limit: PAGE_SIZE,
             filtered: [],
@@ -397,6 +401,7 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
         var elSearchClear   = document.getElementById('arch-search-clear');
         var elYearPills     = document.getElementById('arch-year-pills');
         var elOnlyPhoto     = document.getElementById('arch-only-photo');
+        var elOnlyVeg       = document.getElementById('arch-only-veg');
         var elSort          = document.getElementById('arch-sort');
         var elQuickIngs     = document.getElementById('arch-quick-ings');
         var elIngDrawerBtn  = document.getElementById('arch-ing-drawer-btn');
@@ -444,6 +449,7 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
                 });
             }
             if (sp.get('foto') === '1') state.onlyPhoto = true;
+            if (sp.get('veg') === '1') state.onlyVeg = true;
             var ord = sp.get('orden');
             if (ord === 'oldest' || ord === 'alpha' || ord === 'newest') state.sort = ord;
         }
@@ -455,6 +461,7 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
             if (state.year !== 'all') sp.set('anio', String(state.year));
             if (state.ings.length) sp.set('ing', state.ings.join(','));
             if (state.onlyPhoto) sp.set('foto', '1');
+            if (state.onlyVeg) sp.set('veg', '1');
             if (state.sort !== 'newest') sp.set('orden', state.sort);
             var qs = sp.toString();
             var nextUrl = window.location.pathname + (qs ? '?' + qs : '') + window.location.hash;
@@ -548,11 +555,23 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
                     container.appendChild(curBadge);
                 }
 
-                if (pz.has_vegan) {
-                    var vegBadge = document.createElement('span');
-                    vegBadge.className = 'arch-vegan-badge';
-                    vegBadge.textContent = '🌿 Opción vegana';
-                    container.appendChild(vegBadge);
+                if (pz.is_vegetarian || pz.has_vegan) {
+                    var btmBadges = document.createElement('div');
+                    btmBadges.className = 'arch-media-badges-bottom';
+                    if (pz.is_vegetarian) {
+                        var vegetarianBadge = document.createElement('span');
+                        vegetarianBadge.className = 'arch-veg-badge';
+                        vegetarianBadge.title = 'Sin carnes';
+                        vegetarianBadge.textContent = '🥬 Vegetariana';
+                        btmBadges.appendChild(vegetarianBadge);
+                    }
+                    if (pz.has_vegan) {
+                        var vegBadge = document.createElement('span');
+                        vegBadge.className = 'arch-vegan-badge';
+                        vegBadge.textContent = '🌿 Opción vegana';
+                        btmBadges.appendChild(vegBadge);
+                    }
+                    container.appendChild(btmBadges);
                 }
             }
         }
@@ -718,6 +737,7 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
         function matchesBaseFilters(pz) {
             if (state.year !== 'all' && Number(pz.year) !== Number(state.year)) return false;
             if (state.onlyPhoto && !pz.has_photo) return false;
+            if (state.onlyVeg && !pz.is_vegetarian) return false;
             var qNorm = normText(state.q);
             if (qNorm !== '') {
                 var words = qNorm.split(' ');
@@ -752,6 +772,7 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
             state.year = 'all';
             state.ings = [];
             state.onlyPhoto = false;
+            state.onlyVeg = false;
             state.limit = PAGE_SIZE;
             elSearch.value = '';
             applyAndRender();
@@ -881,6 +902,13 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
             if (state.onlyPhoto) {
                 addRemovableTag('Solo con foto', function() {
                     state.onlyPhoto = false;
+                    state.limit = PAGE_SIZE;
+                    applyAndRender();
+                });
+            }
+            if (state.onlyVeg) {
+                addRemovableTag('Solo vegetarianas (sin carnes)', function() {
+                    state.onlyVeg = false;
                     state.limit = PAGE_SIZE;
                     applyAndRender();
                 });
@@ -1026,6 +1054,7 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
 
             elSearchClear.hidden = (state.q.trim() === '');
             elOnlyPhoto.setAttribute('aria-pressed', state.onlyPhoto ? 'true' : 'false');
+            if (elOnlyVeg) elOnlyVeg.setAttribute('aria-pressed', state.onlyVeg ? 'true' : 'false');
             elSort.value = state.sort;
 
             renderYearPills();
@@ -1044,6 +1073,7 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
             populateMediaContainer(elModalMedia, pz, false);
             elModalWeek.textContent = pz.week_label
                 + (pz.is_current ? ' · ¡En carta esta semana!' : '')
+                + (pz.is_vegetarian ? ' · Vegetariana (sin carnes)' : '')
                 + (pz.has_vegan ? ' · Opción vegana' : '');
             elModalTitle.textContent = pz.name;
             elModalDesc.textContent = pz.description || 'Pizza especial semanal de Pizzería Arrabbiata.';
@@ -1130,6 +1160,13 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
             state.limit = PAGE_SIZE;
             applyAndRender();
         });
+        if (elOnlyVeg) {
+            elOnlyVeg.addEventListener('click', function() {
+                state.onlyVeg = !state.onlyVeg;
+                state.limit = PAGE_SIZE;
+                applyAndRender();
+            });
+        }
         elSort.addEventListener('change', function() {
             state.sort = elSort.value;
             applyAndRender();
