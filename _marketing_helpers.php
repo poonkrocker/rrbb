@@ -88,23 +88,27 @@ if (!function_exists('rrbbMarketingUploadsRoot')) {
 if (!function_exists('rrbbMarketingEnsureBaseDir')) {
     function rrbbMarketingEnsureBaseDir(): string {
         $base = rrbbMarketingUploadsRoot() . '/marketing';
-        if (!is_dir($base)) {
-            @mkdir($base, 0755, true);
+        if (!is_dir($base) && !@mkdir($base, 0755, true) && !is_dir($base)) {
+            throw new RuntimeException('No se pudo crear la carpeta base de marketing.');
         }
         $ht = $base . '/.htaccess';
-        if (is_dir($base) && !is_file($ht)) {
+        if (is_dir($base)) {
             $rules = implode("\n", [
                 'Options -Indexes',
-                '<FilesMatch "\.(json|php\d?|phtml|phar|shtml|cgi|pl|svg)$">',
+                '<FilesMatch "\.(json|lock|php\d?|phtml|phar|shtml|cgi|pl|svg)$">',
                 '  Require all denied',
                 '</FilesMatch>',
                 '',
             ]);
-            @file_put_contents($ht, $rules);
+            if (!is_file($ht) || strpos((string)@file_get_contents($ht), 'lock') === false) {
+                if (@file_put_contents($ht, $rules) === false) {
+                    throw new RuntimeException('No se pudo proteger la carpeta de marketing (.htaccess).');
+                }
+            }
         }
         $weekly = $base . '/weekly-pizzas';
-        if (!is_dir($weekly)) {
-            @mkdir($weekly, 0755, true);
+        if (!is_dir($weekly) && !@mkdir($weekly, 0755, true) && !is_dir($weekly)) {
+            throw new RuntimeException('No se pudo crear la carpeta weekly-pizzas.');
         }
         return $weekly;
     }
@@ -687,5 +691,416 @@ if (!function_exists('rrbbMarketingSafeDeleteManagedFile')) {
             return false;
         }
         return @unlink($real);
+    }
+}
+
+if (!function_exists('rrbbMarketingWriteFileAtomic')) {
+    function rrbbMarketingWriteFileAtomic(string $destAbs, string $bytes): void {
+        $dir = dirname($destAbs);
+        if (!is_dir($dir) || !is_writable($dir)) {
+            throw new RuntimeException('La carpeta de destino no tiene permisos de escritura.');
+        }
+        $tmpAbs = $dir . '/.tmp-' . bin2hex(random_bytes(6)) . '-' . basename($destAbs);
+        $written = @file_put_contents($tmpAbs, $bytes, LOCK_EX);
+        if ($written === false || $written !== strlen($bytes) || @filesize($tmpAbs) !== strlen($bytes)) {
+            if (is_file($tmpAbs)) {
+                @unlink($tmpAbs);
+            }
+            throw new RuntimeException('Error al escribir archivo de forma íntegra.');
+        }
+        @chmod($tmpAbs, 0644);
+        if (!@rename($tmpAbs, $destAbs)) {
+            if (is_file($tmpAbs)) {
+                @unlink($tmpAbs);
+            }
+            throw new RuntimeException('No se pudo confirmar la escritura atómica del archivo.');
+        }
+    }
+}
+
+if (!function_exists('rrbbMarketingAcquireEntryLock')) {
+    function rrbbMarketingAcquireEntryLock(string $absDir) {
+        $lockPath = rtrim(str_replace('\\', '/', $absDir), '/') . '/.entry.lock';
+        $fp = @fopen($lockPath, 'c+');
+        if ($fp === false) {
+            throw new RuntimeException('No se pudo obtener bloqueo de concurrencia para la edición.');
+        }
+        if (!@flock($fp, LOCK_EX)) {
+            @fclose($fp);
+            throw new RuntimeException('No se pudo bloquear la edición para escritura segura.');
+        }
+        return $fp;
+    }
+}
+
+if (!function_exists('rrbbMarketingReleaseLock')) {
+    function rrbbMarketingReleaseLock($fp): void {
+        if (is_resource($fp)) {
+            @flock($fp, LOCK_UN);
+            @fclose($fp);
+        }
+    }
+}
+
+if (!function_exists('rrbbMarketingSelectForUpdateClause')) {
+    function rrbbMarketingSelectForUpdateClause(PDO $pdo): string {
+        $driver = strtolower((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
+        return ($driver === 'sqlite') ? '' : ' FOR UPDATE';
+    }
+}
+
+if (!function_exists('rrbbMarketingCreativeJsonFromOutput')) {
+    function rrbbMarketingCreativeJsonFromOutput(string $outputRel): string {
+        $jsonPath = preg_replace('#/[^/]+-([0-9]{8}-[0-9]{6}-[a-f0-9]{6})\.(png|jpg)$#i', '/creative-$1.json', $outputRel);
+        return (is_string($jsonPath) && $jsonPath !== $outputRel) ? $jsonPath : '';
+    }
+}
+
+if (!function_exists('rrbbMarketingSaveCreative')) {
+    /**
+     * Persiste atómicamente una creatividad de Instagram (fuente congelada, imagen exportada,
+     * JSON de metadatos validado y registro SQL en transacción) con rollback completo ante fallos.
+     */
+    function rrbbMarketingSaveCreative(PDO $pdo, array $params, ?array $config = null, ?array $hooks = null): array {
+        $entryKey   = rrbbMarketingValidateEntryKey((string)($params['entry_key'] ?? ''));
+        $sourceYear = (int)($params['source_year'] ?? 0);
+        $weekStart  = trim((string)($params['source_week_start'] ?? ''));
+        $sourceName = trim((string)($params['source_name'] ?? ''));
+        $templateId = trim((string)($params['template_id'] ?? ''));
+        $formatId   = trim((string)($params['format'] ?? ''));
+        $configArr  = $params['config_arr'] ?? null;
+        $creativeId = (int)($params['creative_id'] ?? 0);
+        $overwrite  = !empty($params['confirm_overwrite']);
+        $outBytes   = (string)($params['output_bytes'] ?? '');
+        $outMime    = (string)($params['output_mime'] ?? '');
+        $outExt     = (string)($params['output_ext'] ?? '');
+        $srcUpload  = $params['source_upload'] ?? null;
+        $sourceUrl  = trim((string)($params['source_photo_url'] ?? ''));
+        $replaceSrc = !empty($params['replace_source_photo']);
+        $maxSrcBytes = 10 * 1024 * 1024;
+
+        $templates = rrbbMarketingGetTemplates();
+        $formats   = rrbbMarketingGetFormats();
+        if ($entryKey === '') {
+            throw new InvalidArgumentException('Clave histórica de edición inválida.');
+        }
+        if ($sourceYear < 2022 || $sourceYear > 2100) {
+            throw new InvalidArgumentException('Año de edición inválido.');
+        }
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $weekStart)) {
+            throw new InvalidArgumentException('Fecha de inicio de semana inválida.');
+        }
+        if ($sourceName === '' || mb_strlen($sourceName, 'UTF-8') > 200) {
+            throw new InvalidArgumentException('Nombre de pizza inválido.');
+        }
+        if (!isset($templates[$templateId]) || !isset($formats[$formatId])) {
+            throw new InvalidArgumentException('Plantilla o formato no válido.');
+        }
+        if (!is_array($configArr)) {
+            throw new InvalidArgumentException('Configuración de diseño inválida.');
+        }
+        if ($outBytes === '' || !in_array($outMime, ['image/png', 'image/jpeg'], true) || !in_array($outExt, ['png', 'jpg'], true)) {
+            throw new InvalidArgumentException('Imagen exportada inválida.');
+        }
+
+        $dirInfo    = rrbbMarketingEnsureEntryDir($sourceYear, $entryKey);
+        $absDir     = $dirInfo['abs'];
+        $relDir     = $dirInfo['rel'];
+        $lockHandle = rrbbMarketingAcquireEntryLock($absDir);
+
+        $createdTempArtifacts = [];
+        $createdSourceAbs     = null;
+        $forUpdate            = rrbbMarketingSelectForUpdateClause($pdo);
+
+        try {
+            $pdo->beginTransaction();
+
+            $existingRow = null;
+            if ($creativeId > 0) {
+                $st = $pdo->prepare("SELECT * FROM weekly_pizza_creatives WHERE id = ? AND entry_key = ? LIMIT 1{$forUpdate}");
+                $st->execute([$creativeId, $entryKey]);
+                $existingRow = $st->fetch(PDO::FETCH_ASSOC) ?: null;
+                if (!$existingRow) {
+                    $pdo->rollBack();
+                    return ['ok' => false, 'status' => 404, 'error' => 'La publicación a actualizar no existe.'];
+                }
+                if (!$overwrite) {
+                    $pdo->rollBack();
+                    return [
+                        'ok'            => false,
+                        'status'        => 409,
+                        'needs_confirm' => true,
+                        'error'         => 'Ya existe esta versión guardada. Confirmá si querés sobrescribirla o guardala como una nueva versión.',
+                    ];
+                }
+            }
+
+            $oldSourcePhotoRel = $existingRow ? (string)$existingRow['source_photo_path'] : '';
+            $oldOutputRel      = $existingRow ? (string)$existingRow['output_path'] : '';
+            $sourcePhotoRel    = $oldSourcePhotoRel;
+
+            $hasUploadedSource = is_array($srcUpload) && !empty($srcUpload['tmp_name']) && (
+                !empty($srcUpload['_allow_local_test']) || is_uploaded_file((string)$srcUpload['tmp_name'])
+            );
+            $needNewSource = $hasUploadedSource || $sourcePhotoRel === '' || $replaceSrc;
+
+            if ($needNewSource) {
+                $srcBytes = '';
+                $srcExt   = '';
+
+                if ($hasUploadedSource) {
+                    if ((int)($srcUpload['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+                        throw new InvalidArgumentException('Error al recibir la fotografía original.');
+                    }
+                    $sz = (int)($srcUpload['size'] ?? 0);
+                    if ($sz <= 0 || $sz > $maxSrcBytes) {
+                        throw new InvalidArgumentException('La fotografía original supera el límite permitido (10 MB).');
+                    }
+                    $srcBytes = (string)file_get_contents((string)$srcUpload['tmp_name']);
+                    $srcMime  = rrbbMarketingDetectMimeFromBytes($srcBytes);
+                    $srcExt   = rrbbMarketingMimeToExt($srcMime);
+                    $srcInfo  = @getimagesizefromstring($srcBytes);
+                    if ($srcExt === '' || !is_array($srcInfo) || ($srcInfo[0] ?? 0) <= 0) {
+                        throw new InvalidArgumentException('La fotografía original debe ser JPG, PNG, WEBP o GIF válido.');
+                    }
+                } elseif ($sourceUrl !== '') {
+                    if (stripos($sourceUrl, '/Uploads/') === 0) {
+                        $localAbs = rrbbMarketingResolveLocalUploadFile($sourceUrl);
+                        if ($localAbs === null || filesize($localAbs) > $maxSrcBytes) {
+                            throw new InvalidArgumentException('Fotografía local no encontrada o demasiado grande.');
+                        }
+                        $srcBytes = (string)file_get_contents($localAbs);
+                        $srcMime  = rrbbMarketingDetectMimeFromBytes($srcBytes);
+                        $srcExt   = rrbbMarketingMimeToExt($srcMime);
+                        if ($srcExt === '') {
+                            throw new InvalidArgumentException('La fotografía local no tiene un formato de imagen válido.');
+                        }
+                    } elseif (preg_match('#^https://#i', $sourceUrl)) {
+                        $fetched  = rrbbMarketingFetchRemoteImage($sourceUrl, $maxSrcBytes, $config, $hooks);
+                        $srcBytes = $fetched['bytes'];
+                        $srcExt   = $fetched['ext'];
+                    } else {
+                        throw new InvalidArgumentException('URL de fotografía fuente no permitida (solo rutas locales /Uploads/ o HTTPS autorizado).');
+                    }
+                }
+
+                if ($srcBytes !== '' && $srcExt !== '') {
+                    $srcHash = substr(sha1($srcBytes), 0, 10);
+                    $srcName = 'source-' . $srcHash . '.' . $srcExt;
+                    $srcAbs  = $absDir . '/' . $srcName;
+                    if (!is_file($srcAbs)) {
+                        rrbbMarketingWriteFileAtomic($srcAbs, $srcBytes);
+                        $createdSourceAbs = $srcAbs;
+                    }
+                    $sourcePhotoRel = $relDir . '/' . $srcName;
+                }
+            }
+
+            // Imagen exportada con nombre único
+            $versionTag = date('Ymd-His') . '-' . substr(bin2hex(random_bytes(3)), 0, 6);
+            $fmtSlug    = $formats[$formatId]['file'];
+            $outName    = $fmtSlug . '-' . $versionTag . '.' . $outExt;
+            $outAbs     = $absDir . '/' . $outName;
+            rrbbMarketingWriteFileAtomic($outAbs, $outBytes);
+            $createdTempArtifacts[] = $outAbs;
+            $outRel                 = $relDir . '/' . $outName;
+
+            // Validar y escribir JSON de metadatos
+            $metaPayload = [
+                'entry_key'         => $entryKey,
+                'source_year'       => $sourceYear,
+                'source_week_start' => $weekStart,
+                'source_name'       => $sourceName,
+                'template_id'       => $templateId,
+                'format'            => $formatId,
+                'source_photo_path' => $sourcePhotoRel,
+                'output_path'       => $outRel,
+                'output_mime'       => $outMime,
+                'config'            => $configArr,
+                'saved_at'          => date('c'),
+            ];
+            $metaJson = json_encode($metaPayload, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR);
+            if (!is_string($metaJson) || $metaJson === '' || !is_array(json_decode($metaJson, true))) {
+                throw new RuntimeException('El JSON de metadatos generado no es válido.');
+            }
+            if (is_array($hooks) && isset($hooks['before_json_write']) && is_callable($hooks['before_json_write'])) {
+                ($hooks['before_json_write'])($metaPayload);
+            }
+            $jsonName = 'creative-' . $versionTag . '.json';
+            $jsonAbs  = $absDir . '/' . $jsonName;
+            rrbbMarketingWriteFileAtomic($jsonAbs, $metaJson);
+            $createdTempArtifacts[] = $jsonAbs;
+
+            $cleanCfgJson = json_encode($configArr, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+            if (strlen($cleanCfgJson) > 65536) {
+                throw new InvalidArgumentException('Configuración de diseño excede el máximo permitido.');
+            }
+
+            if (is_array($hooks) && isset($hooks['before_db_write']) && is_callable($hooks['before_db_write'])) {
+                ($hooks['before_db_write'])($outRel, $metaJson);
+            }
+
+            $now = date('Y-m-d H:i:s');
+            if ($existingRow && $overwrite) {
+                $upd = $pdo->prepare("
+                    UPDATE weekly_pizza_creatives
+                    SET template_id = ?, format = ?, config_json = ?, source_photo_path = ?,
+                        output_path = ?, output_mime = ?, updated_at = ?
+                    WHERE id = ? AND entry_key = ?
+                ");
+                $upd->execute([
+                    $templateId, $formatId, $cleanCfgJson, $sourcePhotoRel,
+                    $outRel, $outMime, $now, $creativeId, $entryKey,
+                ]);
+                $savedId = $creativeId;
+            } else {
+                $ins = $pdo->prepare("
+                    INSERT INTO weekly_pizza_creatives
+                        (entry_key, source_year, source_week_start, source_name,
+                         template_id, format, config_json, source_photo_path,
+                         output_path, output_mime, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ");
+                $ins->execute([
+                    $entryKey, $sourceYear, $weekStart, $sourceName,
+                    $templateId, $formatId, $cleanCfgJson, $sourcePhotoRel,
+                    $outRel, $outMime, $now, $now,
+                ]);
+                $savedId = (int)$pdo->lastInsertId();
+            }
+
+            $pdo->commit();
+
+            // Solo después de confirmar el commit en BD, limpiar versión previa si se sobrescribió
+            if ($existingRow && $overwrite) {
+                if ($oldOutputRel !== '' && $oldOutputRel !== $outRel) {
+                    rrbbMarketingSafeDeleteManagedFile($oldOutputRel);
+                    $oldJsonRel = rrbbMarketingCreativeJsonFromOutput($oldOutputRel);
+                    if ($oldJsonRel !== '') {
+                        rrbbMarketingSafeDeleteManagedFile($oldJsonRel);
+                    }
+                }
+                if ($oldSourcePhotoRel !== '' && $oldSourcePhotoRel !== $sourcePhotoRel) {
+                    $chkOldSrc = $pdo->prepare("SELECT COUNT(*) FROM weekly_pizza_creatives WHERE source_photo_path = ?");
+                    $chkOldSrc->execute([$oldSourcePhotoRel]);
+                    if ((int)$chkOldSrc->fetchColumn() === 0) {
+                        rrbbMarketingSafeDeleteManagedFile($oldSourcePhotoRel);
+                    }
+                }
+            }
+
+            return [
+                'ok'     => true,
+                'status' => 200,
+                'item'   => [
+                    'id'                => $savedId,
+                    'entry_key'         => $entryKey,
+                    'source_year'       => $sourceYear,
+                    'source_week_start' => $weekStart,
+                    'source_name'       => $sourceName,
+                    'template_id'       => $templateId,
+                    'format'            => $formatId,
+                    'config'            => $configArr,
+                    'source_photo_path' => $sourcePhotoRel,
+                    'output_path'       => $outRel,
+                    'output_mime'       => $outMime,
+                    'created_at'        => $existingRow ? (string)$existingRow['created_at'] : $now,
+                    'updated_at'        => $now,
+                ],
+            ];
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            foreach ($createdTempArtifacts as $fp) {
+                if (is_file($fp)) {
+                    @unlink($fp);
+                }
+            }
+            if ($createdSourceAbs !== null && is_file($createdSourceAbs)) {
+                $createdSourceRel = $relDir . '/' . basename($createdSourceAbs);
+                try {
+                    $chkSrc = $pdo->prepare("SELECT COUNT(*) FROM weekly_pizza_creatives WHERE source_photo_path = ?");
+                    $chkSrc->execute([$createdSourceRel]);
+                    if ((int)$chkSrc->fetchColumn() === 0) {
+                        @unlink($createdSourceAbs);
+                    }
+                } catch (Throwable $ignore) {
+                    @unlink($createdSourceAbs);
+                }
+            }
+            throw $e;
+        } finally {
+            rrbbMarketingReleaseLock($lockHandle);
+        }
+    }
+}
+
+if (!function_exists('rrbbMarketingDeleteCreative')) {
+    /**
+     * Elimina transaccionalmente una versión guardada asegurando consistencia SQL/archivos
+     * y preservando la fotografía fuente compartida mientras otra versión la utilice.
+     */
+    function rrbbMarketingDeleteCreative(PDO $pdo, int $id, string $entryKey): array {
+        $entryKey = rrbbMarketingValidateEntryKey($entryKey);
+        if ($id <= 0 || $entryKey === '') {
+            throw new InvalidArgumentException('Identificador o clave de edición inválidos.');
+        }
+
+        $sourceYear = (int)substr($entryKey, 0, 4);
+        $dirInfo    = rrbbMarketingEnsureEntryDir($sourceYear, $entryKey);
+        $lockHandle = rrbbMarketingAcquireEntryLock($dirInfo['abs']);
+        $forUpdate  = rrbbMarketingSelectForUpdateClause($pdo);
+
+        try {
+            $pdo->beginTransaction();
+
+            $st = $pdo->prepare("SELECT * FROM weekly_pizza_creatives WHERE id = ? AND entry_key = ? LIMIT 1{$forUpdate}");
+            $st->execute([$id, $entryKey]);
+            $row = $st->fetch(PDO::FETCH_ASSOC);
+            if (!$row) {
+                $pdo->rollBack();
+                return ['ok' => false, 'status' => 404, 'error' => 'Publicación no encontrada.'];
+            }
+
+            $outputPath = (string)($row['output_path'] ?? '');
+            $sourcePath = (string)($row['source_photo_path'] ?? '');
+
+            $del = $pdo->prepare("DELETE FROM weekly_pizza_creatives WHERE id = ? AND entry_key = ?");
+            $del->execute([$id, $entryKey]);
+            if ($del->rowCount() < 1) {
+                $pdo->rollBack();
+                return ['ok' => false, 'status' => 404, 'error' => 'Publicación no encontrada.'];
+            }
+
+            $remainingSourceRefs = 0;
+            if ($sourcePath !== '') {
+                $chk = $pdo->prepare("SELECT COUNT(*) FROM weekly_pizza_creatives WHERE source_photo_path = ?");
+                $chk->execute([$sourcePath]);
+                $remainingSourceRefs = (int)$chk->fetchColumn();
+            }
+
+            $pdo->commit();
+
+            if ($outputPath !== '') {
+                rrbbMarketingSafeDeleteManagedFile($outputPath);
+                $jsonPath = rrbbMarketingCreativeJsonFromOutput($outputPath);
+                if ($jsonPath !== '') {
+                    rrbbMarketingSafeDeleteManagedFile($jsonPath);
+                }
+            }
+            if ($sourcePath !== '' && $remainingSourceRefs === 0) {
+                rrbbMarketingSafeDeleteManagedFile($sourcePath);
+            }
+
+            return ['ok' => true, 'status' => 200, 'deleted_id' => $id];
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        } finally {
+            rrbbMarketingReleaseLock($lockHandle);
+        }
     }
 }

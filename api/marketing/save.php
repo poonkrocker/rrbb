@@ -1,7 +1,6 @@
 <?php
 /**
- * api/marketing/save.php — Guarda una publicación generada, congela copia independiente
- *                          de la fotografía original, persiste el archivo exportado y su JSON.
+ * api/marketing/save.php — Guarda una publicación generada de forma transaccional y atómica.
  */
 
 declare(strict_types=1);
@@ -56,8 +55,6 @@ if (!is_array($configArr) || strlen($configRaw) > 65536) {
 }
 
 $maxOutputBytes = 12 * 1024 * 1024;
-$maxSourceBytes = 10 * 1024 * 1024;
-
 if (empty($_FILES['output_file']) || !is_uploaded_file($_FILES['output_file']['tmp_name'])) {
     rrbbMarketingJsonResponse(['ok' => false, 'error' => 'Falta la imagen exportada.'], 400);
 }
@@ -67,196 +64,48 @@ if ((int)$outFile['error'] !== UPLOAD_ERR_OK || (int)$outFile['size'] <= 0 || (i
 }
 $outBytes = (string)file_get_contents($outFile['tmp_name']);
 $outMime  = rrbbMarketingDetectMimeFromBytes($outBytes);
-if (!in_array($outMime, ['image/png', 'image/jpeg'], true)) {
-    rrbbMarketingJsonResponse(['ok' => false, 'error' => 'El resultado exportado debe ser PNG o JPG.'], 400);
+$outInfo  = @getimagesizefromstring($outBytes);
+if (!in_array($outMime, ['image/png', 'image/jpeg'], true) || !is_array($outInfo) || ($outInfo[0] ?? 0) <= 0) {
+    rrbbMarketingJsonResponse(['ok' => false, 'error' => 'El resultado exportado debe ser PNG o JPG válido.'], 400);
 }
 $outExt = rrbbMarketingMimeToExt($outMime);
 
-$createdFiles = [];
-
 try {
-    $existingRow = null;
-    if ($creativeId > 0) {
-        $st = $pdo->prepare("SELECT * FROM weekly_pizza_creatives WHERE id = ? AND entry_key = ? LIMIT 1");
-        $st->execute([$creativeId, $entryKey]);
-        $existingRow = $st->fetch(PDO::FETCH_ASSOC) ?: null;
-        if (!$existingRow) {
-            rrbbMarketingJsonResponse(['ok' => false, 'error' => 'La publicación a actualizar no existe.'], 404);
-        }
-        if (!$overwrite) {
-            rrbbMarketingJsonResponse([
-                'ok'               => false,
-                'needs_confirm'    => true,
-                'error'            => 'Ya existe esta versión guardada. Confirmá si querés sobrescribirla o guardala como una nueva versión.',
-            ], 409);
-        }
-    }
-
-    $dirInfo = rrbbMarketingEnsureEntryDir($sourceYear, $entryKey);
-    $absDir  = $dirInfo['abs'];
-    $relDir  = $dirInfo['rel'];
-
-    // 1. Congelar fotografía fuente independiente
-    $sourcePhotoRel = $existingRow ? (string)$existingRow['source_photo_path'] : '';
-
-    $hasUploadedSource = !empty($_FILES['source_photo_file']) && is_uploaded_file($_FILES['source_photo_file']['tmp_name']);
-    $needNewSource     = $hasUploadedSource || $sourcePhotoRel === '' || !empty($_POST['replace_source_photo']);
-
-    if ($needNewSource) {
-        $srcBytes = '';
-        $srcExt   = '';
-
-        if ($hasUploadedSource) {
-            $sf = $_FILES['source_photo_file'];
-            if ((int)$sf['error'] === UPLOAD_ERR_OK && (int)$sf['size'] > 0 && (int)$sf['size'] <= $maxSourceBytes) {
-                $srcBytes = (string)file_get_contents($sf['tmp_name']);
-                $srcMime  = rrbbMarketingDetectMimeFromBytes($srcBytes);
-                $srcExt   = rrbbMarketingMimeToExt($srcMime);
-                if ($srcExt === '') {
-                    throw new InvalidArgumentException('La fotografía original debe ser JPG, PNG, WEBP o GIF.');
-                }
-            }
-        } elseif ($sourceUrl !== '') {
-            if (stripos($sourceUrl, '/Uploads/') === 0) {
-                $localAbs = rrbbMarketingResolveLocalUploadFile($sourceUrl);
-                if ($localAbs !== null && filesize($localAbs) <= $maxSourceBytes) {
-                    $srcBytes = (string)file_get_contents($localAbs);
-                    $srcMime  = rrbbMarketingDetectMimeFromBytes($srcBytes);
-                    $srcExt   = rrbbMarketingMimeToExt($srcMime);
-                }
-            } elseif (preg_match('#^https://#i', $sourceUrl)) {
-                $fetched  = rrbbMarketingFetchRemoteImage($sourceUrl, $maxSourceBytes, isset($config) && is_array($config) ? $config : null);
-                $srcBytes = $fetched['bytes'];
-                $srcExt   = $fetched['ext'];
-            } else {
-                throw new InvalidArgumentException('URL de fotografía fuente no permitida (solo rutas locales /Uploads/ o HTTPS autorizado).');
-            }
-        }
-
-        if ($srcBytes !== '' && $srcExt !== '') {
-            $srcHash = substr(sha1($srcBytes), 0, 10);
-            $srcName = 'source-' . $srcHash . '.' . $srcExt;
-            $srcAbs  = $absDir . '/' . $srcName;
-            if (!is_file($srcAbs)) {
-                if (@file_put_contents($srcAbs, $srcBytes) === false) {
-                    throw new RuntimeException('No se pudo congelar la copia de la fotografía.');
-                }
-                $createdFiles[] = $srcAbs;
-            }
-            $sourcePhotoRel = $relDir . '/' . $srcName;
-        }
-    }
-
-    // 2. Guardar imagen exportada con nombre seguro y único
-    $versionTag = date('Ymd-His') . '-' . substr(bin2hex(random_bytes(3)), 0, 6);
-    $fmtSlug    = $formats[$formatId]['file'];
-    $outName    = $fmtSlug . '-' . $versionTag . '.' . $outExt;
-    $outAbs     = $absDir . '/' . $outName;
-    if (@file_put_contents($outAbs, $outBytes) === false) {
-        throw new RuntimeException('No se pudo guardar la imagen exportada.');
-    }
-    $createdFiles[] = $outAbs;
-    $outRel         = $relDir . '/' . $outName;
-
-    // 3. Guardar JSON de metadata junto a los archivos (bloqueado por .htaccess)
-    $metaPayload = [
-        'entry_key'         => $entryKey,
-        'source_year'       => $sourceYear,
-        'source_week_start' => $weekStart,
-        'source_name'       => $sourceName,
-        'template_id'       => $templateId,
-        'format'            => $formatId,
-        'source_photo_path' => $sourcePhotoRel,
-        'output_path'       => $outRel,
-        'output_mime'       => $outMime,
-        'config'            => $configArr,
-        'saved_at'          => date('c'),
-    ];
-    $jsonName = 'creative-' . $versionTag . '.json';
-    $jsonAbs  = $absDir . '/' . $jsonName;
-    @file_put_contents($jsonAbs, json_encode($metaPayload, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
-    if (is_file($jsonAbs)) {
-        $createdFiles[] = $jsonAbs;
-    }
-
-    // 4. Persistir en base de datos
-    $now = date('Y-m-d H:i:s');
-    $cleanCfgJson = json_encode($configArr, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-
-    if ($existingRow && $overwrite) {
-        $oldOutput = (string)$existingRow['output_path'];
-        $upd = $pdo->prepare("
-            UPDATE weekly_pizza_creatives
-            SET template_id = ?, format = ?, config_json = ?, source_photo_path = ?,
-                output_path = ?, output_mime = ?, updated_at = ?
-            WHERE id = ? AND entry_key = ?
-        ");
-        $upd->execute([
-            $templateId, $formatId, $cleanCfgJson, $sourcePhotoRel,
-            $outRel, $outMime, $now, $creativeId, $entryKey,
-        ]);
-        if ($oldOutput !== '' && $oldOutput !== $outRel) {
-            rrbbMarketingSafeDeleteManagedFile($oldOutput);
-            $oldJson = preg_replace('#/[^/]+-([0-9]{8}-[0-9]{6}-[a-f0-9]{6})\.(png|jpg)$#i', '/creative-$1.json', $oldOutput);
-            if (is_string($oldJson) && $oldJson !== $oldOutput) {
-                rrbbMarketingSafeDeleteManagedFile($oldJson);
-            }
-        }
-        $savedId = $creativeId;
-    } else {
-        $ins = $pdo->prepare("
-            INSERT INTO weekly_pizza_creatives
-                (entry_key, source_year, source_week_start, source_name,
-                 template_id, format, config_json, source_photo_path,
-                 output_path, output_mime, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ");
-        $ins->execute([
-            $entryKey, $sourceYear, $weekStart, $sourceName,
-            $templateId, $formatId, $cleanCfgJson, $sourcePhotoRel,
-            $outRel, $outMime, $now, $now,
-        ]);
-        $savedId = (int)$pdo->lastInsertId();
-    }
-
-    rrbbMarketingJsonResponse([
-        'ok'   => true,
-        'item' => [
-            'id'                => $savedId,
-            'entry_key'         => $entryKey,
-            'source_year'       => $sourceYear,
-            'source_week_start' => $weekStart,
-            'source_name'       => $sourceName,
-            'template_id'       => $templateId,
-            'format'            => $formatId,
-            'config'            => $configArr,
-            'source_photo_path' => $sourcePhotoRel,
-            'output_path'       => $outRel,
-            'output_mime'       => $outMime,
-            'created_at'        => $existingRow ? (string)$existingRow['created_at'] : $now,
-            'updated_at'        => $now,
+    $res = rrbbMarketingSaveCreative(
+        $pdo,
+        [
+            'entry_key'            => $entryKey,
+            'source_year'          => $sourceYear,
+            'source_week_start'    => $weekStart,
+            'source_name'          => $sourceName,
+            'template_id'          => $templateId,
+            'format'               => $formatId,
+            'config_arr'           => $configArr,
+            'creative_id'          => $creativeId,
+            'confirm_overwrite'    => $overwrite,
+            'output_bytes'         => $outBytes,
+            'output_mime'          => $outMime,
+            'output_ext'           => $outExt,
+            'source_upload'        => $_FILES['source_photo_file'] ?? null,
+            'source_photo_url'     => $sourceUrl,
+            'replace_source_photo' => !empty($_POST['replace_source_photo']),
         ],
-    ]);
+        isset($config) && is_array($config) ? $config : null
+    );
+
+    $status = (int)($res['status'] ?? 200);
+    unset($res['status']);
+    rrbbMarketingJsonResponse($res, $status);
 } catch (PDOException $e) {
-    foreach ($createdFiles as $fp) {
-        if (is_file($fp)) {
-            @unlink($fp);
-        }
-    }
     error_log('marketing save db: ' . $e->getMessage());
     $isMissingTbl = ($e->getCode() === '42S02' || stripos($e->getMessage(), '1146') !== false || stripos($e->getMessage(), 'no such table') !== false);
     rrbbMarketingJsonResponse([
         'ok'    => false,
         'error' => $isMissingTbl ? 'Tabla de publicaciones pendiente de migración.' : 'No se pudo guardar la publicación.',
     ], $isMissingTbl ? 503 : 500);
+} catch (InvalidArgumentException $e) {
+    rrbbMarketingJsonResponse(['ok' => false, 'error' => $e->getMessage()], 400);
 } catch (Throwable $e) {
-    foreach ($createdFiles as $fp) {
-        if (is_file($fp)) {
-            @unlink($fp);
-        }
-    }
     error_log('marketing save: ' . $e->getMessage());
-    $isBadInput = ($e instanceof InvalidArgumentException);
-    $msg = $isBadInput ? $e->getMessage() : 'No se pudo guardar la publicación.';
-    rrbbMarketingJsonResponse(['ok' => false, 'error' => $msg], $isBadInput ? 400 : 500);
+    rrbbMarketingJsonResponse(['ok' => false, 'error' => 'No se pudo guardar la publicación.'], 500);
 }
