@@ -14,6 +14,7 @@
 declare(strict_types=1);
 session_start();
 require_once __DIR__ . '/db_connect.php';
+require_once __DIR__ . '/_archivo_votes_helpers.php';
 require_once __DIR__ . '/_carta_data.php';
 require_once __DIR__ . '/_mp_store_helpers.php';
 require_once __DIR__ . '/_mp_carta_helpers.php';
@@ -66,6 +67,14 @@ $raw  = (string)file_get_contents('php://input');
 $data = json_decode($raw, true);
 if (!is_array($data)) cartaMpFail('Solicitud inválida.');
 
+$cookieAttr = [];
+if (!empty($_COOKIE['rrbb_attr']) && is_string($_COOKIE['rrbb_attr'])) {
+    $decodedAttr = json_decode($_COOKIE['rrbb_attr'], true);
+    if (is_array($decodedAttr)) {
+        $cookieAttr = $decodedAttr;
+    }
+}
+
 $items         = $data['items'] ?? [];
 $customerName  = substr(trim((string)($data['customer_name'] ?? '')), 0, 140);
 $customerPhone = substr(trim((string)($data['customer_phone'] ?? '')), 0, 48);
@@ -74,9 +83,16 @@ $address       = substr(trim((string)($data['address'] ?? '')), 0, 200);
 $floor         = substr(trim((string)($data['floor'] ?? '')), 0, 80);
 $pickupTime    = substr(trim((string)($data['pickup_time'] ?? 'Ahora')), 0, 48) ?: 'Ahora';
 $extraComments = substr(trim((string)($data['extra_comments'] ?? '')), 0, 600);
-$sessionId     = substr(preg_replace('/[^a-zA-Z0-9_\-]/', '', (string)($data['session_id'] ?? '')), 0, 40) ?: null;
-$utmSource     = substr(trim((string)($data['utm_source'] ?? '')), 0, 64) ?: null;
-$utmCampaign   = substr(trim((string)($data['utm_campaign'] ?? '')), 0, 96) ?: null;
+$rawSid        = trim((string)($data['session_id'] ?? ($_COOKIE['rrbb_sid'] ?? '')));
+$sessionId     = substr(preg_replace('/[^a-zA-Z0-9_\-]/', '', $rawSid), 0, 40) ?: null;
+$rawUtmSource  = trim((string)($data['utm_source'] ?? ($cookieAttr['utm_source'] ?? '')));
+if ($rawUtmSource === '' && !empty($cookieAttr['fbclid'])) {
+    $rawUtmSource = 'facebook_ads';
+} elseif ($rawUtmSource === '' && (!empty($cookieAttr['gclid']) || !empty($cookieAttr['gbraid']) || !empty($cookieAttr['wbraid']))) {
+    $rawUtmSource = 'google_ads';
+}
+$utmSource     = substr($rawUtmSource, 0, 64) ?: null;
+$utmCampaign   = substr(trim((string)($data['utm_campaign'] ?? ($cookieAttr['utm_campaign'] ?? ''))), 0, 96) ?: null;
 
 if (empty($items) || !is_array($items)) cartaMpFail('El carrito está vacío.');
 if ($customerName === '') cartaMpFail('Ingresá tu nombre para el pedido.');
@@ -291,9 +307,10 @@ if ($extraComments !== '') {
 }
 $waMessage .= "\n{$entregaTxt}\n🕒 *{$horarioLabel}:* {$horarioDisplay}\nTotal: $" . fmtArs($total) . "\nForma de pago: Mercado Pago";
 
-$ipRaw = $_SERVER['HTTP_CF_CONNECTING_IP'] ?? $_SERVER['REMOTE_ADDR'] ?? '';
-if (strpos($ipRaw, ',') !== false) { $ipRaw = trim(explode(',', $ipRaw)[0]); }
-$ipHash = hash('sha256', 'rrbb-track-2026-cambia-esto|' . $ipRaw);
+$__cfgArr    = (isset($config) && is_array($config)) ? $config : null;
+$ipRaw       = rrbbResolveClientIp($__cfgArr);
+$trackSecret = rrbbTrackSecretKey($__cfgArr);
+$ipHash      = ($trackSecret !== null && $ipRaw !== '') ? hash_hmac('sha256', $ipRaw, $trackSecret) : null;
 
 $initialStatus = ($MP_ACCESS_TOKEN === '') ? 'demo' : 'pending';
 $nowStr        = date('Y-m-d H:i:s');

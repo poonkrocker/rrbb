@@ -306,8 +306,11 @@ document.addEventListener('DOMContentLoaded', function() {
         var dedupKey = 'rrbb_carta_mp_tracked_' + orderRef;
         var already = false;
         try {
-            if (sessionStorage.getItem(dedupKey)) already = true;
-            else sessionStorage.setItem(dedupKey, '1');
+            if (localStorage.getItem(dedupKey) || sessionStorage.getItem(dedupKey)) already = true;
+            else {
+                sessionStorage.setItem(dedupKey, '1');
+                localStorage.setItem(dedupKey, '1');
+            }
         } catch (e) {}
 
         if (!already) {

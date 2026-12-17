@@ -15,6 +15,8 @@
  */
 
 require_once dirname(__DIR__) . '/db_connect.php';
+require_once dirname(__DIR__) . '/_archivo_votes_helpers.php';
+require_once dirname(__DIR__) . '/_mp_store_helpers.php';
 date_default_timezone_set('America/Argentina/Cordoba');
 
 header('Content-Type: application/json; charset=utf-8');
@@ -36,14 +38,26 @@ if ($originHeader !== '') {
     }
 }
 
-// Clave derivada de la config privada del servidor (sin exponer secretos en el repo)
-const TRACK_IP_SALT = 'rrbb-track-2026-cambia-esto';
-$__secretKey = (string)($config['track_salt'] ?? ($config['db']['password'] ?? TRACK_IP_SALT));
+// Clave derivada de configuración privada del servidor (sin secretos fijos en el repo)
+$__cfgArr    = (isset($config) && is_array($config)) ? $config : null;
+$__secretKey = rrbbTrackSecretKey($__cfgArr);
 
 function trackEnsureSchema(PDO $pdo, bool $force = false): void {
     $flagFile = rtrim(sys_get_temp_dir(), '/\\') . '/rrbb_track_schema_v2.ok';
     if (!$force && @is_file($flagFile) && (time() - (int)@filemtime($flagFile) < 86400)) {
         return;
+    }
+
+    if (!$force) {
+        try {
+            $pdo->query("SELECT 1 FROM site_visits LIMIT 0");
+            $pdo->query("SELECT 1 FROM funnel_events LIMIT 0");
+            $pdo->query("SELECT 1 FROM order_events LIMIT 0");
+            @file_put_contents($flagFile, (string)time());
+            return;
+        } catch (Throwable $e) {
+            // Intentar crear si faltara en instalación nueva
+        }
     }
 
     $pdo->exec("
@@ -130,15 +144,19 @@ function trackEnsureSchema(PDO $pdo, bool $force = false): void {
     @file_put_contents($flagFile, (string)time());
 }
 
-function clientIpHash(): string {
-    $ip = $_SERVER['HTTP_CF_CONNECTING_IP']
-        ?? $_SERVER['REMOTE_ADDR']
-        ?? '';
-    if (strpos($ip, ',') !== false) { $ip = trim(explode(',', $ip)[0]); }
-    return hash('sha256', TRACK_IP_SALT . '|' . $ip);
+function clientIpHash(?array $config = null, ?string $secretKey = null): ?string {
+    if ($secretKey === null || $secretKey === '') {
+        return null;
+    }
+    $ip = rrbbResolveClientIp($config);
+    if ($ip === '') {
+        return null;
+    }
+    return hash_hmac('sha256', $ip, $secretKey);
 }
 
-function normalizePhoneHash(string $rawPhone, string $secretKey): ?string {
+function normalizePhoneHash(string $rawPhone, ?string $secretKey): ?string {
+    if ($secretKey === null || $secretKey === '') return null;
     $digits = preg_replace('/\D+/', '', $rawPhone);
     if ($digits === null || strlen($digits) < 7) return null;
     // Normaliza prefijos argentinos (+54 9 351 ... / 0351 ...) quedándose con los últimos 10 dígitos
@@ -184,7 +202,7 @@ try {
     $type        = (string)($data['type'] ?? '');
     $source      = substr((string)($data['source'] ?? 'carta'), 0, 16);
     $ua          = substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255);
-    $iph         = clientIpHash();
+    $iph         = clientIpHash($__cfgArr, $__secretKey);
     $sessionId   = substr(preg_replace('/[^a-zA-Z0-9_\-]/', '', (string)($data['session_id'] ?? '')), 0, 40) ?: null;
     $utmSource   = substr(trim((string)($data['utm_source'] ?? '')), 0, 64) ?: null;
     $utmMedium   = substr(trim((string)($data['utm_medium'] ?? '')), 0, 64) ?: null;
@@ -291,12 +309,14 @@ try {
             echo '{"ok":true}';
             exit;
         }
-        $rlStmt = $pdo->prepare("SELECT COUNT(*) FROM order_events WHERE ip_hash = ? AND created_at >= DATE_SUB(?, INTERVAL 5 MINUTE)");
-        $rlStmt->execute([$iph, $now]);
-        if ((int)$rlStmt->fetchColumn() >= 6) {
-            http_response_code(429);
-            echo '{"ok":false,"error":"rate_limited"}';
-            exit;
+        if ($iph !== null) {
+            $rlStmt = $pdo->prepare("SELECT COUNT(*) FROM order_events WHERE ip_hash = ? AND created_at >= DATE_SUB(?, INTERVAL 5 MINUTE)");
+            $rlStmt->execute([$iph, $now]);
+            if ((int)$rlStmt->fetchColumn() >= 6) {
+                http_response_code(429);
+                echo '{"ok":false,"error":"rate_limited"}';
+                exit;
+            }
         }
 
         $items = (isset($data['items']) && is_array($data['items'])) ? $data['items'] : [];
@@ -308,6 +328,15 @@ try {
         }
 
         $orderCode  = substr(preg_replace('/[^a-zA-Z0-9\-]/', '', (string)($data['order_code'] ?? '')), 0, 24) ?: null;
+        if ($orderCode !== null) {
+            $dupChk = $pdo->prepare("SELECT id FROM order_events WHERE order_code = ? LIMIT 1");
+            $dupChk->execute([$orderCode]);
+            if ($dupChk->fetchColumn()) {
+                echo '{"ok":true,"duplicate":true}';
+                exit;
+            }
+        }
+
         $rawPhone   = trim((string)($data['customer_phone'] ?? ''));
         $phoneHash  = normalizePhoneHash($rawPhone, $__secretKey);
         $isPreorder = !empty($data['is_preorder']) ? 1 : 0;
@@ -344,7 +373,8 @@ try {
         }
 
         // Sincronizar pedido de pizzería automáticamente con Pizzalog (no para tienda de merch)
-        if ($source !== 'tienda') {
+        $__extDisabled = !empty($__cfgArr['disable_external_sync']) || getenv('RRBB_DISABLE_EXTERNAL_SYNC') === '1';
+        if ($source !== 'tienda' && !$__extDisabled) {
             try {
                 $pizzalogUrl = 'https://api.pizzalog.net/public/arrabbiata/external-order';
                 $notes = trim((string)($data['notes'] ?? ''));

@@ -110,8 +110,10 @@ if ($total !== '' && is_numeric($total)) {
 
 $__in_tienda_dir  = (basename(dirname((string)($_SERVER['SCRIPT_FILENAME'] ?? ''))) === 'tienda');
 $__store_home_url = $__in_tienda_dir ? './' : 'tienda/';
-$analytics_source = 'tienda';
-$track_endpoint   = $__in_tienda_dir ? 'track.php' : 'carta/track.php';
+$analytics_source            = 'tienda';
+$track_endpoint              = $__in_tienda_dir ? 'track.php' : 'carta/track.php';
+$analytics_skip_auto_view    = true;
+$analytics_defer_third_party = false;
 ?>
 <!DOCTYPE html>
 <html lang="es-AR">
@@ -270,8 +272,9 @@ document.addEventListener('DOMContentLoaded', function() {
     const calcTotal = <?php echo json_encode(round((float)$order['total'], 2)); ?>;
     const dedupKey  = 'rrbb_tracked_' + orderRef;
     try {
-        if (sessionStorage.getItem(dedupKey)) return;
+        if (localStorage.getItem(dedupKey) || sessionStorage.getItem(dedupKey)) return;
         sessionStorage.setItem(dedupKey, '1');
+        localStorage.setItem(dedupKey, '1');
     } catch (e) {}
 
     const items = <?php echo json_encode(json_decode((string)$order['items_json'], true) ?: [], JSON_UNESCAPED_UNICODE); ?>;
