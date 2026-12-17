@@ -16,8 +16,8 @@ if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'GET') {
 }
 
 $url = trim((string)($_GET['url'] ?? ''));
-if ($url === '' || !preg_match('#^https?://#i', $url)) {
-    rrbbMarketingJsonResponse(['ok' => false, 'error' => 'URL de imagen inválida.'], 400);
+if ($url === '' || !preg_match('#^https://#i', $url)) {
+    rrbbMarketingJsonResponse(['ok' => false, 'error' => 'URL de imagen inválida (solo HTTPS permitido).'], 400);
 }
 
 try {
@@ -26,6 +26,7 @@ try {
     header('Content-Length: ' . strlen($img['bytes']));
     header('Cache-Control: private, max-age=3600');
     header('X-Content-Type-Options: nosniff');
+    header("Content-Security-Policy: default-src 'none'; sandbox");
     echo $img['bytes'];
     exit;
 } catch (InvalidArgumentException $e) {

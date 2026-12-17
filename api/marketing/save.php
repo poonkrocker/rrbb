@@ -126,10 +126,12 @@ try {
                     $srcMime  = rrbbMarketingDetectMimeFromBytes($srcBytes);
                     $srcExt   = rrbbMarketingMimeToExt($srcMime);
                 }
-            } elseif (preg_match('#^https?://#i', $sourceUrl)) {
-                $fetched  = rrbbMarketingFetchRemoteImage($sourceUrl, $maxSourceBytes);
+            } elseif (preg_match('#^https://#i', $sourceUrl)) {
+                $fetched  = rrbbMarketingFetchRemoteImage($sourceUrl, $maxSourceBytes, isset($config) && is_array($config) ? $config : null);
                 $srcBytes = $fetched['bytes'];
                 $srcExt   = $fetched['ext'];
+            } else {
+                throw new InvalidArgumentException('URL de fotografía fuente no permitida (solo rutas locales /Uploads/ o HTTPS autorizado).');
             }
         }
 

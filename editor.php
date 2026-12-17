@@ -708,34 +708,31 @@ function rrbbWeeklyMetaSnapshot(PDO $pdo, string $why): void {
 }
 
 // ── Copia una imagen remota (https) al hosting (Uploads/, WebP). Devuelve URL local, o '' si falla ──
-function rrbbLocalizeImage(string $url, string $name, array &$fail): string {
+function rrbbLocalizeImage(string $url, string $name, array &$fail, ?array $cfg = null): string {
     $url = trim($url);
     if ($url === '') return '';
     if ($url[0] === '/') return $url;
-    $p = parse_url($url);
-    if (!$p || strtolower($p['scheme'] ?? '') !== 'https' || empty($p['host']) || filter_var($p['host'], FILTER_VALIDATE_IP)) { $fail[] = $name; return ''; }
-    $raw = false;
-    if (function_exists('curl_init')) {
-        $ch = curl_init($url);
-        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 3,
-            CURLOPT_TIMEOUT => 20, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS, CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTPS,
-            CURLOPT_USERAGENT => 'Mozilla/5.0 (compatible; ArrabbiataEditor)']);
-        $raw = curl_exec($ch);
-        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
-        if ($code !== 200) $raw = false;
-    } else {
-        $raw = @file_get_contents($url, false, stream_context_create(['http' => ['timeout' => 20]]));
-    }
-    if ($raw === false || strlen($raw) < 100 || strlen($raw) > 10 * 1024 * 1024) { $fail[] = $name; return ''; }
-    $tmp = tempnam(sys_get_temp_dir(), 'rimg_');
-    file_put_contents($tmp, $raw);
+    require_once __DIR__ . '/_marketing_helpers.php';
+    global $config;
+    $effectiveCfg = $cfg ?? (isset($config) && is_array($config) ? $config : null);
     try {
-        $mime = (new finfo(FILEINFO_MIME_TYPE))->file($tmp);
-        if (!in_array($mime, ['image/jpeg', 'image/png', 'image/webp', 'image/gif'], true)) { $fail[] = $name; return ''; }
+        $fetched = rrbbMarketingFetchRemoteImage($url, 10 * 1024 * 1024, $effectiveCfg);
+    } catch (Throwable $e) {
+        error_log('rrbbLocalizeImage blocked/failed (' . $name . '): ' . $e->getMessage());
+        $fail[] = $name;
+        return '';
+    }
+    $tmp = tempnam(sys_get_temp_dir(), 'rimg_');
+    if ($tmp === false) {
+        $fail[] = $name;
+        return '';
+    }
+    file_put_contents($tmp, $fetched['bytes']);
+    try {
         return uploadImageSecure(['error' => UPLOAD_ERR_OK, 'tmp_name' => $tmp], 'Uploads/', $name);
     } catch (Throwable $e) {
-        $fail[] = $name; return '';
+        $fail[] = $name;
+        return '';
     } finally {
         @unlink($tmp);
     }

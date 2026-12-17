@@ -224,98 +224,445 @@ if (!function_exists('rrbbMarketingDetectMimeFromBytes')) {
     }
 }
 
+if (!function_exists('rrbbMarketingAllowedImageHosts')) {
+    function rrbbMarketingAllowedImageHosts(?array $config = null): array {
+        $exact = [
+            'arrabbiata.com.ar',
+            'carta.arrabbiata.com.ar',
+            'tienda.arrabbiata.com.ar',
+            'lafamosa.com.ar',
+            'lh3.googleusercontent.com',
+            'lh4.googleusercontent.com',
+            'lh5.googleusercontent.com',
+            'lh6.googleusercontent.com',
+            'drive.google.com',
+            'storage.googleapis.com',
+        ];
+        $suffixes = [
+            '.googleusercontent.com',
+            '.arrabbiata.com.ar',
+            '.lafamosa.com.ar',
+            '.pizzalog.net',
+        ];
+
+        $extra = $config['marketing']['allowed_image_hosts'] ?? [];
+        if (is_array($extra)) {
+            foreach ($extra as $item) {
+                if (!is_string($item)) continue;
+                $h = strtolower(rtrim(trim($item), '.'));
+                if ($h === '' || strpos($h, '*') !== false || preg_match('/[\s\/:@\\\\]/', $h)) {
+                    continue;
+                }
+                if ($h[0] === '.') {
+                    if (substr_count($h, '.') >= 2 && !preg_match('/\.(localhost|local|internal|lan|arpa)$/i', $h)) {
+                        $suffixes[] = $h;
+                    }
+                } elseif (strpos($h, '.') !== false && !preg_match('/(^|\.)(localhost|local|internal|lan|arpa)$/i', $h)) {
+                    $exact[] = $h;
+                }
+            }
+        }
+
+        return [
+            'exact'    => array_values(array_unique($exact)),
+            'suffixes' => array_values(array_unique($suffixes)),
+        ];
+    }
+}
+
+if (!function_exists('rrbbMarketingIsHostAllowed')) {
+    function rrbbMarketingIsHostAllowed(string $host, ?array $config = null): bool {
+        $host = strtolower(rtrim(trim($host), '.'));
+        if ($host === '' || strlen($host) > 253) {
+            return false;
+        }
+        if (filter_var(trim($host, '[]'), FILTER_VALIDATE_IP) !== false) {
+            return false;
+        }
+        if ($host === 'localhost' || preg_match('/\.(localhost|local|internal|lan|home\.arpa|arpa)$/i', $host)) {
+            return false;
+        }
+        if (!preg_match('/^[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?)+$/', $host)) {
+            return false;
+        }
+
+        $allowed = rrbbMarketingAllowedImageHosts($config);
+        if (in_array($host, $allowed['exact'], true)) {
+            return true;
+        }
+        foreach ($allowed['suffixes'] as $suf) {
+            if (strlen($host) > strlen($suf) && substr($host, -strlen($suf)) === $suf) {
+                return true;
+            }
+        }
+        return false;
+    }
+}
+
+if (!function_exists('rrbbMarketingIpInCidr')) {
+    function rrbbMarketingIpInCidr(string $ip, string $cidr): bool {
+        $parts = explode('/', $cidr, 2);
+        if (count($parts) !== 2) {
+            return false;
+        }
+        [$net, $maskStr] = $parts;
+        $ipBin  = @inet_pton($ip);
+        $netBin = @inet_pton($net);
+        if ($ipBin === false || $netBin === false || strlen($ipBin) !== strlen($netBin)) {
+            return false;
+        }
+        $maxBits = strlen($ipBin) * 8;
+        $mask    = (int)$maskStr;
+        if ($mask < 0 || $mask > $maxBits) {
+            return false;
+        }
+
+        $fullBytes = intdiv($mask, 8);
+        $remBits   = $mask % 8;
+        if ($fullBytes > 0 && substr($ipBin, 0, $fullBytes) !== substr($netBin, 0, $fullBytes)) {
+            return false;
+        }
+        if ($remBits > 0) {
+            $byteMask = (0xFF << (8 - $remBits)) & 0xFF;
+            if ((ord($ipBin[$fullBytes]) & $byteMask) !== (ord($netBin[$fullBytes]) & $byteMask)) {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
 if (!function_exists('rrbbMarketingIsSafePublicIp')) {
     function rrbbMarketingIsSafePublicIp(string $ip): bool {
-        return filter_var(
-            $ip,
-            FILTER_VALIDATE_IP,
-            FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE
-        ) !== false;
+        $ip = trim($ip);
+        if ($ip === '' || strpos($ip, '%') !== false) {
+            return false;
+        }
+        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+            return false;
+        }
+
+        $isV4 = (strpos($ip, ':') === false);
+        $blocked = $isV4
+            ? [
+                '0.0.0.0/8',
+                '10.0.0.0/8',
+                '100.64.0.0/10',
+                '127.0.0.0/8',
+                '169.254.0.0/16',
+                '172.16.0.0/12',
+                '192.0.0.0/24',
+                '192.0.2.0/24',
+                '192.88.99.0/24',
+                '192.168.0.0/16',
+                '198.18.0.0/15',
+                '198.51.100.0/24',
+                '203.0.113.0/24',
+                '224.0.0.0/4',
+                '240.0.0.0/4',
+                '255.255.255.255/32',
+            ]
+            : [
+                '::/96',
+                '::1/128',
+                '::ffff:0:0/96',
+                '64:ff9b::/96',
+                '64:ff9b:1::/48',
+                '100::/64',
+                '2001::/23',
+                '2001:db8::/32',
+                'fc00::/7',
+                'fe80::/10',
+                'ff00::/8',
+            ];
+
+        foreach ($blocked as $cidr) {
+            if (rrbbMarketingIpInCidr($ip, $cidr)) {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
+if (!function_exists('rrbbMarketingValidateRemoteUrl')) {
+    function rrbbMarketingValidateRemoteUrl(string $url, ?array $config = null): array {
+        $url = trim($url);
+        if ($url === '' || strlen($url) > 2048 || preg_match('/[\x00-\x20\x7f\\\\]/', $url)) {
+            throw new InvalidArgumentException('URL de imagen inválida.');
+        }
+        if (preg_match('#^[a-z][a-z0-9+\-.]*://[^/?\#]*@#i', $url)) {
+            throw new InvalidArgumentException('No se permiten credenciales en la URL.');
+        }
+
+        $parts = @parse_url($url);
+        if (!is_array($parts)) {
+            throw new InvalidArgumentException('URL de imagen inválida.');
+        }
+        if (isset($parts['user']) || isset($parts['pass'])) {
+            throw new InvalidArgumentException('No se permiten credenciales en la URL.');
+        }
+
+        $scheme = strtolower((string)($parts['scheme'] ?? ''));
+        if ($scheme !== 'https') {
+            throw new InvalidArgumentException('Solo se permiten URLs HTTPS seguras.');
+        }
+
+        if (isset($parts['port']) && (int)$parts['port'] !== 443) {
+            throw new InvalidArgumentException('Puerto de imagen no permitido.');
+        }
+
+        $host = strtolower(rtrim((string)($parts['host'] ?? ''), '.'));
+        if (!rrbbMarketingIsHostAllowed($host, $config)) {
+            throw new InvalidArgumentException('Dominio de imagen no autorizado.');
+        }
+
+        $path  = (string)($parts['path'] ?? '/');
+        if ($path === '') {
+            $path = '/';
+        }
+        $query = isset($parts['query']) && $parts['query'] !== '' ? ('?' . $parts['query']) : '';
+
+        return [
+            'url'   => 'https://' . $host . $path . $query,
+            'host'  => $host,
+            'port'  => 443,
+            'path'  => $path,
+            'query' => $query,
+        ];
+    }
+}
+
+if (!function_exists('rrbbMarketingResolveSafeIps')) {
+    function rrbbMarketingResolveSafeIps(string $host, ?callable $dnsResolver = null): array {
+        $ips = [];
+        if ($dnsResolver !== null) {
+            $raw = $dnsResolver($host);
+            if (is_array($raw)) {
+                foreach ($raw as $ip) {
+                    if (is_string($ip) && trim($ip) !== '') {
+                        $ips[] = trim($ip);
+                    }
+                }
+            }
+        } else {
+            if (function_exists('dns_get_record')) {
+                $recs = @dns_get_record($host, DNS_A | DNS_AAAA);
+                if (is_array($recs)) {
+                    foreach ($recs as $r) {
+                        if (!empty($r['ip'])) {
+                            $ips[] = (string)$r['ip'];
+                        }
+                        if (!empty($r['ipv6'])) {
+                            $ips[] = (string)$r['ipv6'];
+                        }
+                    }
+                }
+            }
+            if (empty($ips)) {
+                $v4 = @gethostbynamel($host);
+                if (is_array($v4)) {
+                    foreach ($v4 as $ip) {
+                        $ips[] = (string)$ip;
+                    }
+                }
+            }
+        }
+
+        $ips = array_values(array_unique($ips));
+        if (empty($ips)) {
+            throw new RuntimeException('No se pudo resolver el dominio de la imagen.');
+        }
+
+        $v4List = [];
+        $v6List = [];
+        foreach ($ips as $ip) {
+            if (!rrbbMarketingIsSafePublicIp($ip)) {
+                throw new InvalidArgumentException('Dirección IP no permitida para imagen remota.');
+            }
+            if (strpos($ip, ':') === false) {
+                $v4List[] = $ip;
+            } else {
+                $v6List[] = $ip;
+            }
+        }
+
+        return array_merge($v4List, $v6List);
+    }
+}
+
+if (!function_exists('rrbbMarketingResolveRedirectUrl')) {
+    function rrbbMarketingResolveRedirectUrl(string $baseUrl, string $location): string {
+        $loc = trim($location);
+        if ($loc === '' || preg_match('/[\x00-\x1f\x7f\\\\]/', $loc)) {
+            throw new InvalidArgumentException('Destino de redirección inválido.');
+        }
+        if (preg_match('#^[a-z][a-z0-9+\-.]*://#i', $loc)) {
+            return $loc;
+        }
+        $base = @parse_url($baseUrl);
+        if (!is_array($base) || empty($base['host'])) {
+            throw new InvalidArgumentException('URL base inválida.');
+        }
+        $scheme = strtolower((string)($base['scheme'] ?? 'https'));
+        $host   = (string)$base['host'];
+        if (strpos($loc, '//') === 0) {
+            return $scheme . ':' . $loc;
+        }
+        if ($loc[0] === '/') {
+            return $scheme . '://' . $host . $loc;
+        }
+        $basePath = (string)($base['path'] ?? '/');
+        $dirPath  = substr($basePath, -1) === '/' ? $basePath : (rtrim(dirname($basePath), '/') . '/');
+        if ($dirPath === '//') {
+            $dirPath = '/';
+        }
+        return $scheme . '://' . $host . $dirPath . $loc;
     }
 }
 
 if (!function_exists('rrbbMarketingFetchRemoteImage')) {
     /**
-     * Descarga segura de imagen remota con protección SSRF, límite de tamaño y validación MIME real.
+     * Descarga segura de imagen remota con protección SSRF:
+     * - HTTPS estricto, puertos/credenciales bloqueados y allowlist de dominios.
+     * - Validación completa de registros DNS (A + AAAA) y rangos especiales IPv4/IPv6.
+     * - Redirecciones desactivadas en cURL y seguidas manualmente re-validando cada salto.
+     * - Conexión anclada a IP validada (CURLOPT_RESOLVE) contra DNS rebinding.
+     * - Límite estricto de tamaño, timeouts y MIME/imagen real.
+     *
      * Devuelve ['bytes' => string, 'mime' => string, 'ext' => string].
      */
-    function rrbbMarketingFetchRemoteImage(string $url, int $maxBytes = 8388608): array {
-        $url = trim($url);
-        $parts = parse_url($url);
-        if (!is_array($parts)) {
-            throw new InvalidArgumentException('URL de imagen inválida.');
-        }
-        $scheme = strtolower((string)($parts['scheme'] ?? ''));
-        $host   = strtolower((string)($parts['host'] ?? ''));
-        if (!in_array($scheme, ['http', 'https'], true) || $host === '') {
-            throw new InvalidArgumentException('Protocolo o dominio de imagen no permitido.');
-        }
-        if (in_array($host, ['localhost', '127.0.0.1', '::1'], true)) {
-            throw new InvalidArgumentException('Host local no permitido.');
+    function rrbbMarketingFetchRemoteImage(string $url, int $maxBytes = 8388608, ?array $config = null, ?array $hooks = null): array {
+        if ($maxBytes < 1024) {
+            $maxBytes = 1024;
         }
 
-        $ips = @gethostbynamel($host);
-        if (!$ips || empty($ips)) {
-            throw new RuntimeException('No se pudo resolver el dominio de la imagen.');
+        $dnsHook  = (is_array($hooks) && isset($hooks['dns']) && is_callable($hooks['dns'])) ? $hooks['dns'] : null;
+        $httpHook = (is_array($hooks) && isset($hooks['http']) && is_callable($hooks['http'])) ? $hooks['http'] : null;
+
+        if ($httpHook === null && !function_exists('curl_init')) {
+            throw new RuntimeException('La extensión cURL es obligatoria para descargar imágenes de forma segura.');
         }
-        foreach ($ips as $ip) {
-            if (!rrbbMarketingIsSafePublicIp($ip)) {
-                throw new InvalidArgumentException('Dirección IP no permitida para imagen remota.');
+
+        $maxRedirects = 3;
+        $currentUrl   = trim($url);
+        $bytes        = '';
+
+        for ($hop = 0; $hop <= $maxRedirects; $hop++) {
+            $parsed   = rrbbMarketingValidateRemoteUrl($currentUrl, $config);
+            $cleanUrl = $parsed['url'];
+            $host     = $parsed['host'];
+            $safeIps  = rrbbMarketingResolveSafeIps($host, $dnsHook);
+            $pinnedIp = $safeIps[0];
+
+            $code     = 0;
+            $location = '';
+            $body     = '';
+            $err      = '';
+            $tooLarge = false;
+
+            if ($httpHook !== null) {
+                $resp = $httpHook($cleanUrl, $pinnedIp, $maxBytes, $hop);
+                if (!is_array($resp)) {
+                    throw new RuntimeException('Error en el cliente HTTP.');
+                }
+                $code     = (int)($resp['code'] ?? 0);
+                $location = (string)($resp['location'] ?? '');
+                $body     = (string)($resp['body'] ?? '');
+                $err      = (string)($resp['error'] ?? '');
+                if (strlen($body) > $maxBytes) {
+                    $tooLarge = true;
+                }
+            } else {
+                $resolveIp = (strpos($pinnedIp, ':') !== false) ? ('[' . $pinnedIp . ']') : $pinnedIp;
+                $ch = curl_init($cleanUrl);
+                curl_setopt_array($ch, [
+                    CURLOPT_RETURNTRANSFER     => false,
+                    CURLOPT_FOLLOWLOCATION     => false,
+                    CURLOPT_MAXREDIRS          => 0,
+                    CURLOPT_PROTOCOLS          => CURLPROTO_HTTPS,
+                    CURLOPT_REDIR_PROTOCOLS    => 0,
+                    CURLOPT_RESOLVE            => ["{$host}:443:{$resolveIp}"],
+                    CURLOPT_DNS_USE_GLOBAL_CACHE => false,
+                    CURLOPT_CONNECTTIMEOUT     => 6,
+                    CURLOPT_TIMEOUT            => 12,
+                    CURLOPT_SSL_VERIFYPEER     => true,
+                    CURLOPT_SSL_VERIFYHOST     => 2,
+                    CURLOPT_USERAGENT          => 'ArrabbiataMarketingGenerator/1.0',
+                    CURLOPT_HEADERFUNCTION     => static function ($ch, string $headerLine) use (&$location, &$tooLarge, $maxBytes): int {
+                        if (preg_match('/^Location:\s*(.+)$/i', trim($headerLine), $m)) {
+                            $location = trim($m[1]);
+                        }
+                        if (preg_match('/^Content-Length:\s*(\d+)$/i', trim($headerLine), $m)) {
+                            if ((int)$m[1] > $maxBytes) {
+                                $tooLarge = true;
+                                return 0;
+                            }
+                        }
+                        return strlen($headerLine);
+                    },
+                    CURLOPT_WRITEFUNCTION      => static function ($ch, string $chunk) use (&$body, &$tooLarge, $maxBytes): int {
+                        if (strlen($body) + strlen($chunk) > $maxBytes) {
+                            $tooLarge = true;
+                            return 0;
+                        }
+                        $body .= $chunk;
+                        return strlen($chunk);
+                    },
+                ]);
+
+                $ok        = curl_exec($ch);
+                $code      = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+                $primaryIp = (string)curl_getinfo($ch, CURLINFO_PRIMARY_IP);
+                $err       = curl_error($ch);
+                curl_close($ch);
+
+                if ($tooLarge) {
+                    throw new RuntimeException('La imagen remota excede el límite máximo permitido.');
+                }
+                if ($primaryIp !== '' && !rrbbMarketingIsSafePublicIp($primaryIp)) {
+                    throw new InvalidArgumentException('Conexión bloqueada hacia IP no permitida.');
+                }
+                if ($ok === false && $code === 0) {
+                    throw new RuntimeException('No se pudo obtener la imagen remota' . ($err ? ': ' . $err : '.'));
+                }
             }
-        }
 
-        $bytes = '';
-        if (function_exists('curl_init')) {
-            $ch = curl_init($url);
-            curl_setopt_array($ch, [
-                CURLOPT_RETURNTRANSFER => true,
-                CURLOPT_FOLLOWLOCATION => true,
-                CURLOPT_MAXREDIRS      => 3,
-                CURLOPT_CONNECTTIMEOUT => 6,
-                CURLOPT_TIMEOUT        => 12,
-                CURLOPT_SSL_VERIFYPEER => true,
-                CURLOPT_USERAGENT      => 'ArrabbiataMarketingGenerator/1.0',
-                CURLOPT_NOPROGRESS     => false,
-                CURLOPT_PROGRESSFUNCTION => static function ($res, $dlTotal, $dlNow) use ($maxBytes): int {
-                    return ($dlNow > $maxBytes || $dlTotal > $maxBytes) ? 1 : 0;
-                },
-            ]);
-            $res  = curl_exec($ch);
-            $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-            $err  = curl_error($ch);
-            curl_close($ch);
-            if ($res === false || $code < 200 || $code >= 300) {
+            if ($tooLarge) {
+                throw new RuntimeException('La imagen remota excede el límite máximo permitido.');
+            }
+
+            if (in_array($code, [301, 302, 303, 307, 308], true)) {
+                if ($hop >= $maxRedirects) {
+                    throw new RuntimeException('Demasiadas redirecciones al obtener la imagen remota.');
+                }
+                if ($location === '') {
+                    throw new RuntimeException('Redirección sin destino válido.');
+                }
+                $currentUrl = rrbbMarketingResolveRedirectUrl($cleanUrl, $location);
+                continue;
+            }
+
+            if ($code < 200 || $code >= 300) {
                 throw new RuntimeException('No se pudo obtener la imagen remota' . ($err ? ': ' . $err : ' (HTTP ' . $code . ').'));
             }
-            $bytes = (string)$res;
-        } else {
-            $ctx = stream_context_create([
-                'http' => [
-                    'method'          => 'GET',
-                    'timeout'         => 12,
-                    'follow_location' => 1,
-                    'max_redirects'   => 3,
-                    'header'          => "User-Agent: ArrabbiataMarketingGenerator/1.0\r\n",
-                ],
-                'ssl' => [
-                    'verify_peer'      => true,
-                    'verify_peer_name' => true,
-                ],
-            ]);
-            $res = @file_get_contents($url, false, $ctx, 0, $maxBytes + 1);
-            if ($res === false) {
-                throw new RuntimeException('No se pudo descargar la imagen remota.');
-            }
-            $bytes = $res;
+
+            $bytes = $body;
+            break;
         }
 
+        if ($bytes === '') {
+            throw new RuntimeException('La imagen remota está vacía.');
+        }
         if (strlen($bytes) > $maxBytes) {
-            throw new RuntimeException('La imagen remota excede el límite máximo permitido (8 MB).');
+            throw new RuntimeException('La imagen remota excede el límite máximo permitido.');
         }
 
         $mime = rrbbMarketingDetectMimeFromBytes($bytes);
         $ext  = rrbbMarketingMimeToExt($mime);
-        if ($ext === '') {
+        $info = @getimagesizefromstring($bytes);
+        $imgMime = is_array($info) && !empty($info['mime']) ? strtolower(trim((string)$info['mime'])) : '';
+        if ($ext === '' || !is_array($info) || ($info[0] ?? 0) <= 0 || ($info[1] ?? 0) <= 0 || rrbbMarketingMimeToExt($imgMime) === '') {
             throw new RuntimeException('El recurso remoto no es una imagen válida (JPG, PNG, WEBP o GIF).');
         }
 
