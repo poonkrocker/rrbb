@@ -2297,6 +2297,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     'show_cta'         => !empty($_POST['semanales_show_cta']),
                     'show_ingredients' => !empty($_POST['semanales_show_ingredients']),
                     'autoplay'         => !empty($_POST['semanales_autoplay']),
+                    'max_items'        => (int)($_POST['semanales_max_items'] ?? 6),
                     'pizza_keys'       => $semanalesPizzaKeys,
                 ],
                 'carta' => [

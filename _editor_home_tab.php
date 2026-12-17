@@ -921,10 +921,11 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
     </div>
 
     <!-- 4. CARRUSEL PIZZAS DE LA SEMANA -->
+    <?php $__sem_max_items = max(1, min(30, (int)($__sem['max_items'] ?? 6))); ?>
     <div class="he-card">
         <div class="he-card-head">
             <h3>4. Carrusel de Pizzas de la semana (con ficha sobreimpresa)</h3>
-            <p class="he-card-hint">Elegí todas las pizzas históricas de la semana que quieras para el Home (sin límite). En cada visita a la página, el carrusel muestra hasta 9 al azar con su ficha sobreimpresa (semana, título, descripción e ingredientes) y lleva directo al Archivo.</p>
+            <p class="he-card-hint">Elegí todas las pizzas históricas de la semana que quieras para el Home (sin límite). En cada visita a la página, el carrusel muestra al azar la cantidad que configures abajo con su ficha sobreimpresa (semana, título, descripción e ingredientes) y lleva directo al Archivo.</p>
         </div>
 
         <div class="he-grid-2">
@@ -940,7 +941,11 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
                 <label for="semanales_cta_text">Texto del botón al Archivo completo</label>
                 <input type="text" id="semanales_cta_text" name="semanales_cta_text" maxlength="80" value="<?php echo htmlspecialchars((string)($__sem['cta_text'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>">
             </div>
-            <div class="he-field" style="gap:8px;justify-content:center;">
+            <div class="he-field">
+                <label for="semanales_max_items">Cantidad de pizzas visibles en el Home (rotan al azar)</label>
+                <input type="number" id="semanales_max_items" name="semanales_max_items" min="1" max="30" value="<?php echo $__sem_max_items; ?>" style="max-width:120px;">
+            </div>
+            <div class="he-field" style="gap:8px;justify-content:center;grid-column:1 / -1;">
                 <label class="he-check">
                     <input type="checkbox" name="semanales_show_cta" value="1" <?php echo !empty($__sem['show_cta']) ? 'checked' : ''; ?>>
                     Mostrar botón hacia el Archivo de Pizzas
@@ -960,12 +965,12 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
             <div class="he-wk-sel-head">
                 <h4>
                     Pizzas elegidas para el carrusel del Home
-                    <span class="he-pill"><span id="heWeeklySelCount"><?php echo count($__selected_weekly); ?></span> <span id="heWeeklySelUnit"><?php echo count($__selected_weekly) === 1 ? 'elegida' : 'elegidas'; ?></span> · hasta 9 al azar en Home</span>
+                    <span class="he-pill"><span id="heWeeklySelCount"><?php echo count($__selected_weekly); ?></span> <span id="heWeeklySelUnit"><?php echo count($__selected_weekly) === 1 ? 'elegida' : 'elegidas'; ?></span> · hasta <span id="heWeeklyMaxPreview"><?php echo $__sem_max_items; ?></span> al azar en Home</span>
                 </h4>
                 <button type="button" id="heWeeklyClearBtn" class="he-mini-btn he-mini-btn--danger" onclick="heClearWeeklyPizzas()" <?php echo empty($__selected_weekly) ? 'style="display:none;"' : ''; ?>>Vaciar selección</button>
             </div>
             <p id="heWeeklySelEmpty" class="he-wk-empty" <?php echo !empty($__selected_weekly) ? 'style="display:none;"' : ''; ?>>
-                No elegiste pizzas manualmente todavía: en cada visita el Home muestra automáticamente hasta 9 pizzas de la semana al azar (priorizando las que tienen foto).
+                No elegiste pizzas manualmente todavía: en cada visita el Home muestra automáticamente hasta <span id="heWeeklyMaxEmptyPreview"><?php echo $__sem_max_items; ?></span> pizzas de la semana al azar (priorizando las que tienen foto).
             </p>
             <div id="homeWeeklySelectedSortable" class="he-sortable-list he-wk-sel-list">
                 <?php foreach ($__selected_weekly as $__sw):
@@ -1598,6 +1603,21 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
         el.addEventListener(ev, window.heRenderWeeklyPicker);
     });
     if (wkGridEl) window.heRenderWeeklyPicker();
+
+    var wkMaxInput = document.getElementById('semanales_max_items');
+    if (wkMaxInput) {
+        var syncWkMaxPreview = function() {
+            var v = parseInt(wkMaxInput.value, 10);
+            if (!v || v < 1) v = 6;
+            if (v > 30) v = 30;
+            var p1 = document.getElementById('heWeeklyMaxPreview');
+            var p2 = document.getElementById('heWeeklyMaxEmptyPreview');
+            if (p1) p1.textContent = String(v);
+            if (p2) p2.textContent = String(v);
+        };
+        wkMaxInput.addEventListener('input', syncWkMaxPreview);
+        wkMaxInput.addEventListener('change', syncWkMaxPreview);
+    }
 
     window.heConfirmReset = function() {
         if (confirm('¿Restaurar todos los textos, fotos, video y orden del Home a los valores originales?')) {

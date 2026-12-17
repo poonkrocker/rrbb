@@ -18,7 +18,7 @@ function rrbbHomeSectionDefinitions(): array {
         ],
         'semanales' => [
             'label' => 'Carrusel de Pizzas de la semana',
-            'desc'  => 'Carrusel con ficha sobreimpresa: muestra hasta 9 al azar en cada visita de las pizzas semanales que elijas.',
+            'desc'  => 'Carrusel con ficha sobreimpresa: muestra una cantidad configurable al azar en cada visita de las pizzas semanales que elijas.',
             'nav'   => 'Semanales',
             'href'  => '#semanales',
         ],
@@ -103,6 +103,7 @@ function rrbbDefaultHomeConfig(): array {
             'show_cta'         => true,
             'show_ingredients' => true,
             'autoplay'         => true,
+            'max_items'        => 6,
             'pizza_keys'       => [],
         ],
         'carta' => [
@@ -246,6 +247,10 @@ function rrbbNormalizeHomeConfig(array $raw): array {
             }
         }
     }
+    $semMaxRaw   = $semRaw['max_items'] ?? null;
+    $semMaxItems = (is_numeric($semMaxRaw) && (int)$semMaxRaw > 0)
+        ? max(1, min(30, (int)$semMaxRaw))
+        : (int)$def['semanales']['max_items'];
     $semanales = [
         'title'            => rrbbCleanHomeText($semRaw['title'] ?? null, $def['semanales']['title'], 100),
         'subtitle'         => rrbbCleanHomeText($semRaw['subtitle'] ?? null, $def['semanales']['subtitle'], 240),
@@ -253,6 +258,7 @@ function rrbbNormalizeHomeConfig(array $raw): array {
         'show_cta'         => array_key_exists('show_cta', $semRaw) ? (bool)$semRaw['show_cta'] : $def['semanales']['show_cta'],
         'show_ingredients' => array_key_exists('show_ingredients', $semRaw) ? (bool)$semRaw['show_ingredients'] : $def['semanales']['show_ingredients'],
         'autoplay'         => array_key_exists('autoplay', $semRaw) ? (bool)$semRaw['autoplay'] : $def['semanales']['autoplay'],
+        'max_items'        => $semMaxItems,
         'pizza_keys'       => $pizzaKeys,
     ];
 
@@ -392,7 +398,7 @@ function rrbbResetHomeConfig(PDO $pdo): void {
 }}
 
 if (!function_exists('rrbbResolveHomeWeeklyCarousel')) {
-function rrbbResolveHomeWeeklyCarousel(PDO $pdo, array $semanalesCfg, ?array $preloadedCatalog = null, int $maxItems = 9, bool $randomize = true): array {
+function rrbbResolveHomeWeeklyCarousel(PDO $pdo, array $semanalesCfg, ?array $preloadedCatalog = null, ?int $maxItems = null, bool $randomize = true): array {
     require_once __DIR__ . '/_archivo_data.php';
     $catalog = is_array($preloadedCatalog) ? $preloadedCatalog : rrbbArchivoLoadCatalog($pdo);
     $all     = is_array($catalog['pizzas'] ?? null) ? $catalog['pizzas'] : [];
@@ -427,16 +433,23 @@ function rrbbResolveHomeWeeklyCarousel(PDO $pdo, array $semanalesCfg, ?array $pr
         }
     }
 
+    if ($maxItems !== null && $maxItems > 0) {
+        $limit = $maxItems;
+    } elseif (isset($semanalesCfg['max_items']) && is_numeric($semanalesCfg['max_items']) && (int)$semanalesCfg['max_items'] > 0) {
+        $limit = max(1, min(30, (int)$semanalesCfg['max_items']));
+    } else {
+        $limit = 6;
+    }
+
     $items      = [];
     $poolCount  = 0;
     $isFallback = false;
-    $limit      = $maxItems > 0 ? $maxItems : 9;
 
     if (!empty($pool)) {
         $poolCount = count($pool);
         $items     = ($randomize && $poolCount > 1) ? $shuffleItems($pool) : $pool;
-        if ($maxItems > 0 && count($items) > $maxItems) {
-            $items = array_slice($items, 0, $maxItems);
+        if (count($items) > $limit) {
+            $items = array_slice($items, 0, $limit);
         }
     } elseif (!empty($all)) {
         $isFallback = true;
@@ -463,6 +476,7 @@ function rrbbResolveHomeWeeklyCarousel(PDO $pdo, array $semanalesCfg, ?array $pr
     return [
         'items'            => $items,
         'pool_count'       => $poolCount,
+        'max_items'        => $limit,
         'is_auto_fallback' => $isFallback,
         'total_catalog'    => count($all),
     ];
