@@ -57,6 +57,14 @@ if ($pizzaKey === '' || strlen($pizzaKey) > 96 || $rating === false || $rating <
     exit;
 }
 
+$votesConfig = (isset($config) && is_array($config)) ? $config : null;
+if (!rrbbVotesIsConfigured($votesConfig)) {
+    error_log('archivo_vote: falta votes_secret/track_salt en config.php');
+    http_response_code(503);
+    echo json_encode(['ok' => false, 'error' => 'El sistema de votaciones no está disponible temporalmente.'], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
 try {
     $catalog = rrbbArchivoLoadCatalog($pdo);
     $matched = null;
@@ -79,7 +87,7 @@ try {
         rrbbEnsureVotesSchema($pdo, true);
     }
 
-    $voterCtx = rrbbGetVoterContext(isset($config) && is_array($config) ? $config : null, true);
+    $voterCtx = rrbbGetVoterContext($votesConfig, true);
 
     try {
         $res = rrbbCastPizzaVote(

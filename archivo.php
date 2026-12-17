@@ -18,19 +18,23 @@ date_default_timezone_set('America/Argentina/Cordoba');
 header('Cache-Control: private, no-store, no-cache, must-revalidate');
 header('Pragma: no-cache');
 
-$voterCtx = rrbbGetVoterContext(isset($config) && is_array($config) ? $config : null, true);
+$votesConfig    = (isset($config) && is_array($config)) ? $config : null;
+$votesConfigured = rrbbVotesIsConfigured($votesConfig);
+$voterCtx       = rrbbGetVoterContext($votesConfig, false);
 
 $catalog = rrbbArchivoLoadCatalog($pdo);
 $pizzas  = $catalog['pizzas'];
 $allKeys = array_column($pizzas, 'key');
 
 $revealedRatings = [];
-try {
-    rrbbEnsureVotesSchema($pdo, false);
-    $revealedRatings = rrbbGetRevealedRatingsForVoter($pdo, $voterCtx, $allKeys);
-} catch (Throwable $e) {
-    error_log('archivo votes load: ' . $e->getMessage());
-    $revealedRatings = [];
+if ($votesConfigured) {
+    try {
+        rrbbEnsureVotesSchema($pdo, false);
+        $revealedRatings = rrbbGetRevealedRatingsForVoter($pdo, $voterCtx, $allKeys);
+    } catch (Throwable $e) {
+        error_log('archivo votes load: ' . $e->getMessage());
+        $revealedRatings = [];
+    }
 }
 
 $scriptDir  = rtrim(str_replace('\\', '/', dirname((string)($_SERVER['SCRIPT_NAME'] ?? '/archivo.php'))), '/');
@@ -92,6 +96,7 @@ $clientPayload = [
     'years'         => $years,
     'stats'         => $stats,
     'vote_endpoint' => $voteEndpoint,
+    'votes_enabled' => $votesConfigured,
     'carta_url'     => $cartaUrl,
 ];
 
@@ -618,6 +623,13 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
             }
 
             container.className = 'arch-rating';
+            if (DATA.votes_enabled === false) {
+                var disabledHint = document.createElement('span');
+                disabledHint.className = 'arch-rating-hint';
+                disabledHint.textContent = 'Votaciones temporalmente deshabilitadas.';
+                container.appendChild(disabledHint);
+                return;
+            }
             var inputRow = document.createElement('div');
             inputRow.className = 'arch-rating-row';
 
