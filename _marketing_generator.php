@@ -121,8 +121,8 @@ $__mktCsrf     = (string)($_SESSION['csrf_token'] ?? '');
               <textarea id="mkt-txt-ing"></textarea>
             </div>
             <div class="mkt-field">
-              <label for="mkt-txt-desc">Descripción breve</label>
-              <textarea id="mkt-txt-desc"></textarea>
+              <label for="mkt-txt-desc">Descripción breve (carta) <small id="mkt-desc-source-hint" style="font-weight:400;color:#78716c;margin-left:4px"></small></label>
+              <textarea id="mkt-txt-desc" maxlength="360" rows="3" placeholder="Descripción breve tal como figura en la carta"></textarea>
             </div>
             <div class="mkt-field">
               <label for="mkt-txt-price">Precio</label>
@@ -137,7 +137,7 @@ $__mktCsrf     = (string)($_SESSION['csrf_token'] ?? '');
               <label class="mkt-toggle"><input type="checkbox" id="mkt-show-edition" checked> Edición</label>
               <label class="mkt-toggle"><input type="checkbox" id="mkt-show-subtitle" checked> Subtítulo</label>
               <label class="mkt-toggle"><input type="checkbox" id="mkt-show-ing" checked> Ingredientes</label>
-              <label class="mkt-toggle"><input type="checkbox" id="mkt-show-desc"> Descripción</label>
+              <label class="mkt-toggle"><input type="checkbox" id="mkt-show-desc" checked> Descripción breve</label>
               <label class="mkt-toggle"><input type="checkbox" id="mkt-show-price"> Precio</label>
               <label class="mkt-toggle"><input type="checkbox" id="mkt-show-cta" checked> URL / CTA</label>
             </div>

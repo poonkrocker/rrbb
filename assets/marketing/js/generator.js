@@ -24,16 +24,28 @@
   var canvas   = document.getElementById('mkt-preview-canvas');
   var statusEl = document.getElementById('mkt-status');
 
-  var currentPizza   = null;
-  var currentSavedId = 0;
-  var savedItems     = [];
-  var sourceBlobFile = null; // File subido desde el dispositivo (si corresponde)
-  var assets         = { photo: null, logo: null };
-  var state          = createDefaultState();
-  var rafId          = 0;
-  var imageCache     = new Map();
+  var currentPizza           = null;
+  var currentSavedId         = 0;
+  var userToggledDescription = false;
+  var savedItems             = [];
+  var sourceBlobFile         = null; // File subido desde el dispositivo (si corresponde)
+  var assets                 = { photo: null, logo: null };
+  var state                  = createDefaultState();
+  var rafId                  = 0;
+  var imageCache             = new Map();
 
   function $(id) { return document.getElementById(id); }
+
+  function getTemplateDefaultShow(tplId) {
+    var tpls = Array.isArray(MANIFEST.templates) ? MANIFEST.templates : [];
+    for (var i = 0; i < tpls.length; i++) {
+      if (tpls[i] && tpls[i].id === tplId && tpls[i].default_show) {
+        return tpls[i].default_show;
+      }
+    }
+    if (tplId === 'ingredients') return { description: false, ingredients: true };
+    return { description: true };
+  }
 
   function createDefaultState() {
     var d = MANIFEST.defaults || {};
@@ -49,7 +61,7 @@
         logo: true,
         edition: true,
         subtitle: true,
-        description: false,
+        description: true,
         ingredients: true,
         price: false,
         cta: true
@@ -348,6 +360,7 @@
   function applySavedItem(it, asDuplicate) {
     if (!it || !currentPizza) return;
     currentSavedId = asDuplicate ? 0 : it.id;
+    userToggledDescription = true;
     sourceBlobFile = null;
 
     var cfg = it.config || {};
@@ -541,8 +554,14 @@
     if (!pizza) return;
     currentPizza = pizza;
     currentSavedId = 0;
+    userToggledDescription = false;
     sourceBlobFile = null;
     state = createDefaultState();
+
+    var tplDefaults = getTemplateDefaultShow(state.template_id);
+    if (typeof tplDefaults.description === 'boolean') {
+      state.show.description = tplDefaults.description;
+    }
 
     state.text.name = pizza.name || '';
     state.text.edition = formatEditionShort(pizza);
@@ -553,6 +572,16 @@
 
     $('mkt-header-title').textContent = pizza.name || 'Publicaciones para Instagram';
     $('mkt-header-sub').textContent = (pizza.week || '') + (pizza.entry_key ? (' · ' + pizza.entry_key) : '');
+    var descHintEl = $('mkt-desc-source-hint');
+    if (descHintEl) {
+      if (pizza.desc_source === 'carta') {
+        descHintEl.textContent = '· desde la Carta';
+      } else if (pizza.desc_source === 'json') {
+        descHintEl.textContent = '· desde archivo histórico';
+      } else {
+        descHintEl.textContent = '';
+      }
+    }
 
     populatePhotoSources(pizza, '');
     syncUiFromState();
@@ -601,6 +630,12 @@
     modal.querySelectorAll('[data-mkt-template]').forEach(function (b) {
       b.addEventListener('click', function () {
         state.template_id = b.getAttribute('data-mkt-template');
+        if (!userToggledDescription) {
+          var ds = getTemplateDefaultShow(state.template_id);
+          if (typeof ds.description === 'boolean') {
+            state.show.description = ds.description;
+          }
+        }
         syncUiFromState();
         scheduleRender();
       });
@@ -699,6 +734,9 @@
     // Visibilidad
     function bindToggle(id, key) {
       $(id).addEventListener('change', function () {
+        if (key === 'description') {
+          userToggledDescription = true;
+        }
         state.show[key] = this.checked;
         scheduleRender();
       });

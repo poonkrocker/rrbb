@@ -162,21 +162,26 @@ foreach ($__weeks as $__w) foreach ($__w['entries'] as $__e) {
             }
         }
     }
+    $__cartaDesc = trim((string)($__e['_db']['description'] ?? ''));
+    $__jsonDesc  = trim((string)($__e['descripcion'] ?? ''));
+    $__descVal   = ($__cartaDesc !== '') ? $__cartaDesc : $__jsonDesc;
+    $__descSrc   = ($__cartaDesc !== '') ? 'carta' : (($__jsonDesc !== '') ? 'json' : '');
     $__pzData[$__e['_key']] = [
-        'idx'        => (int)($__e['_idx'] ?? -1),
-        'entry_key'  => $__entryKey,
-        'year'       => (int)substr((string)$__w['thu'], 0, 4),
-        'week_start' => (string)$__w['thu'],
-        'week_end'   => (string)$__w['sun'],
-        'week_num'   => (int)($__w['n'] ?? 0),
-        'name'       => (string)$__e['nombre'],
-        'img'        => (string)$__e['_img'],
-        'img_db'     => trim((string)($__e['_db']['image_url'] ?? '')),
-        'img_json'   => trim((string)($__e['image_url'] ?? '')),
-        'ing'        => array_values($__e['ingredientes'] ?? []),
-        'filt'       => array_values($__e['ingredientes_filtro'] ?? []),
-        'desc'       => (string)(($__e['descripcion'] ?? '') ?: ($__e['_db']['description'] ?? '')),
-        'price'      => ($__e['precio'] ?? ($__e['_db']['price'] ?? null)),
+        'idx'         => (int)($__e['_idx'] ?? -1),
+        'entry_key'   => $__entryKey,
+        'year'        => (int)substr((string)$__w['thu'], 0, 4),
+        'week_start'  => (string)$__w['thu'],
+        'week_end'    => (string)$__w['sun'],
+        'week_num'    => (int)($__w['n'] ?? 0),
+        'name'        => (string)$__e['nombre'],
+        'img'         => (string)$__e['_img'],
+        'img_db'      => trim((string)($__e['_db']['image_url'] ?? '')),
+        'img_json'    => trim((string)($__e['image_url'] ?? '')),
+        'ing'         => array_values($__e['ingredientes'] ?? []),
+        'filt'        => array_values($__e['ingredientes_filtro'] ?? []),
+        'desc'        => $__descVal,
+        'desc_source' => $__descSrc,
+        'price'       => ($__e['precio'] ?? ($__e['_db']['price'] ?? null)),
         'week'       => 'Jue ' . date('d/m/Y', strtotime($__w['thu'])) . ' – Dom ' . date('d/m/Y', strtotime($__w['sun'])),
         'notes'      => (string)($__e['notas'] ?? ''),
         'src'        => array_values($__e['fuentes'] ?? []),

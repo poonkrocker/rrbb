@@ -43,19 +43,22 @@ if (!function_exists('rrbbMarketingGetTemplates')) {
     function rrbbMarketingGetTemplates(): array {
         return [
             'hero' => [
-                'id'          => 'hero',
-                'label'       => 'Foto protagonista',
-                'description' => 'Fotografía a pantalla completa, título protagonista y elementos mínimos.',
+                'id'           => 'hero',
+                'label'        => 'Foto protagonista',
+                'description'  => 'Fotografía a pantalla completa, título protagonista y descripción breve.',
+                'default_show' => ['description' => true, 'ingredients' => false],
             ],
             'editorial' => [
-                'id'          => 'editorial',
-                'label'       => 'Banda editorial',
-                'description' => 'Fotografía dominante con banda tipográfica inferior, edición y acentos Arrabbiata.',
+                'id'           => 'editorial',
+                'label'        => 'Banda editorial',
+                'description'  => 'Fotografía dominante con banda tipográfica inferior, edición y descripción breve de carta.',
+                'default_show' => ['description' => true, 'ingredients' => false],
             ],
             'ingredients' => [
-                'id'          => 'ingredients',
-                'label'       => 'Con ingredientes',
-                'description' => 'Fotografía amplia acompañada por lista limpia de ingredientes y descripción breve.',
+                'id'           => 'ingredients',
+                'label'        => 'Con ingredientes',
+                'description'  => 'Fotografía amplia acompañada por lista limpia de ingredientes y descripción breve.',
+                'default_show' => ['description' => false, 'ingredients' => true],
             ],
         ];
     }
@@ -132,7 +135,7 @@ if (!function_exists('rrbbMarketingGetFrontendManifest')) {
                     'logo'        => true,
                     'edition'     => true,
                     'subtitle'    => true,
-                    'description' => false,
+                    'description' => true,
                     'ingredients' => true,
                     'price'       => false,
                     'cta'         => true,

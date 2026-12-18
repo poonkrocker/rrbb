@@ -341,7 +341,10 @@
     }
 
     // Scrim inferior para legibilidad sobre fotos claras u oscuras
-    var botStart = isStory ? H * 0.48 : (isFeed ? H * 0.44 : H * 0.40);
+    var hasDesc = !!(state.show.description && state.text.description && state.text.description.trim());
+    var botStart = hasDesc
+      ? (isStory ? H * 0.42 : (isFeed ? H * 0.36 : H * 0.32))
+      : (isStory ? H * 0.48 : (isFeed ? H * 0.44 : H * 0.40));
     var botG = ctx.createLinearGradient(0, botStart, 0, H);
     botG.addColorStop(0, 'rgba(' + v.scrimRgb + ',0)');
     botG.addColorStop(0.55, 'rgba(' + v.scrimRgb + ',' + (0.68 * scrimAlpha).toFixed(3) + ')');
@@ -399,19 +402,30 @@
       cursorY -= isStory ? 56 : 46;
     }
 
-    // Descripción breve opcional
-    if (state.show.description && state.text.description) {
-      var descFont = isStory ? 31 : (isFeed ? 27 : 24);
+    // Descripción breve de carta (opcional)
+    if (hasDesc) {
+      var maxHeroLines = isStory ? 4 : 3;
+      var baseDescFont = isStory ? 31 : (isFeed ? 27 : 24);
+      var descFont = baseDescFont;
       ctx.save();
       ctx.font = '500 ' + descFont + 'px ' + FONT_BODY;
-      var descLines = wrapLines(ctx, state.text.description, contentW, isStory ? 3 : 2);
+      var descLines = wrapLines(ctx, state.text.description, contentW - 18, maxHeroLines);
+      if (descLines.length >= 4) {
+        descFont = baseDescFont - 2;
+        ctx.font = '500 ' + descFont + 'px ' + FONT_BODY;
+        descLines = wrapLines(ctx, state.text.description, contentW - 18, maxHeroLines);
+      }
       var lineH = Math.round(descFont * 1.32);
-      cursorY -= descLines.length * lineH;
+      var blockH = descLines.length * lineH;
+      cursorY -= blockH;
+      ctx.fillStyle = (state.color_variant === 'red') ? '#F0E6D0' : '#CC1414';
+      drawRoundedRect(ctx, padX, cursorY + 4, 4, Math.max(16, blockH - 8), 2);
+      ctx.fill();
       ctx.fillStyle = mutedCol;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
       descLines.forEach(function (ln, idx) {
-        ctx.fillText(ln, padX, cursorY + idx * lineH);
+        ctx.fillText(ln, padX + 18, cursorY + idx * lineH);
       });
       ctx.restore();
       cursorY -= 26;
@@ -456,11 +470,14 @@
   }
 
   function renderEditorialTemplate(ctx, W, H, state, assets, v) {
-    var isStory = state.format === 'story';
-    var isFeed  = state.format === 'feed';
-    var bandH   = isStory ? 560 : (isFeed ? 420 : 340);
-    var photoH  = H - bandH;
-    var padX    = isStory ? 76 : 64;
+    var isStory  = state.format === 'story';
+    var isFeed   = state.format === 'feed';
+    var hasDesc  = !!(state.show.description && state.text.description && state.text.description.trim());
+    var bandH    = hasDesc
+      ? (isStory ? 610 : (isFeed ? 465 : 385))
+      : (isStory ? 540 : (isFeed ? 405 : 330));
+    var photoH   = H - bandH;
+    var padX     = isStory ? 76 : 64;
     var contentW = W - padX * 2;
 
     // Fondo
@@ -485,7 +502,7 @@
     }
 
     // Banda inferior
-    var y = photoH + (isStory ? 56 : 40);
+    var y = photoH + (isStory ? 48 : 34);
 
     if (state.show.edition && state.text.edition) {
       var edFont = isStory ? 24 : 20;
@@ -505,7 +522,7 @@
         ctx.fillText(state.text.subtitle, W - padX, y);
         ctx.restore();
       }
-      y += isStory ? 52 : 40;
+      y += isStory ? 48 : 36;
     }
 
     // Título
@@ -520,26 +537,59 @@
       ctx.fillText(ln, padX, y + idx * titleLH);
     });
     ctx.restore();
-    y += titleInfo.lines.length * titleLH + (isStory ? 24 : 16);
+    y += titleInfo.lines.length * titleLH + (isStory ? 20 : 14);
 
-    // Descripción opcional
-    if (state.show.description && state.text.description) {
-      var descFont = isStory ? 29 : (isFeed ? 25 : 22);
+    // Espacio reservado para footer CTA/precio
+    var footY        = H - (isStory ? 56 : 32);
+    var hasFooter    = !!((state.show.cta && state.text.cta) || (state.show.price && state.text.price));
+    var footTopLimit = hasFooter ? (footY - (isStory ? 52 : 40)) : (H - (isStory ? 34 : 24));
+
+    // Descripción breve de carta (opcional, sin colisión con footer)
+    if (hasDesc) {
+      var availH    = Math.max(0, footTopLimit - y);
+      var fontCands = isStory ? [29, 26, 24] : (isFeed ? [25, 23, 21] : [22, 20, 18]);
+      var maxLines  = isStory ? 4 : (isFeed ? 4 : 3);
+      var chosenFont = fontCands[fontCands.length - 1];
+      var chosenLH   = Math.round(chosenFont * 1.30);
+      var lines      = [];
+
       ctx.save();
-      ctx.font = '500 ' + descFont + 'px ' + FONT_BODY;
-      var lines = wrapLines(ctx, state.text.description, contentW, isStory ? 3 : 2);
-      var lh = Math.round(descFont * 1.32);
-      ctx.fillStyle = v.muted;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      lines.forEach(function (ln, idx) {
-        ctx.fillText(ln, padX, y + idx * lh);
-      });
+      for (var fi = 0; fi < fontCands.length; fi++) {
+        var fSz = fontCands[fi];
+        var lhTest = Math.round(fSz * 1.30);
+        ctx.font = '500 ' + fSz + 'px ' + FONT_BODY;
+        var candLines = wrapLines(ctx, state.text.description, contentW - 18, maxLines);
+        chosenFont = fSz;
+        chosenLH   = lhTest;
+        lines      = candLines;
+        if (candLines.length * lhTest <= availH) {
+          break;
+        }
+      }
+      if (availH > 0 && lines.length * chosenLH > availH) {
+        var fitMax = Math.max(1, Math.floor(availH / chosenLH));
+        if (fitMax < lines.length) {
+          ctx.font = '500 ' + chosenFont + 'px ' + FONT_BODY;
+          lines = wrapLines(ctx, state.text.description, contentW - 18, fitMax);
+        }
+      }
+      if (lines.length && availH >= chosenLH) {
+        var edBlockH = lines.length * chosenLH;
+        ctx.fillStyle = v.accent;
+        drawRoundedRect(ctx, padX, y + 4, 4, Math.max(16, edBlockH - 8), 2);
+        ctx.fill();
+        ctx.font = '500 ' + chosenFont + 'px ' + FONT_BODY;
+        ctx.fillStyle = v.muted;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        lines.forEach(function (ln, idx) {
+          ctx.fillText(ln, padX + 18, y + idx * chosenLH);
+        });
+      }
       ctx.restore();
     }
 
     // Footer dentro de banda
-    var footY = H - (isStory ? 62 : 36);
     if (state.show.cta && state.text.cta) {
       ctx.save();
       ctx.font = '600 ' + (isStory ? 24 : 20) + 'px ' + FONT_BODY;
