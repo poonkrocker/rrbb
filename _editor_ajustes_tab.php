@@ -401,6 +401,8 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
                         <?php if ($so['delivery_type'] === 'envio'): ?>
                             <strong>🛵 Envío</strong><br>
                             <span style="font-size:12px;"><?php echo htmlspecialchars((string)$so['address'], ENT_QUOTES, 'UTF-8'); ?></span>
+                        <?php elseif ($so['delivery_type'] === 'sin_entrega'): ?>
+                            <strong>🎟️ Sin retiro ni envío</strong>
                         <?php else: ?>
                             <strong>🏪 Retiro en local</strong>
                         <?php endif; ?>

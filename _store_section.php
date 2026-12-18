@@ -28,6 +28,24 @@ foreach ($store_categories as $__sc) {
     $__used_store_slugs[$__base] = true;
     $__store_cat_anchors[$__scid] = $__base;
 }
+
+$__store_has_physical = false;
+$__store_has_nodeliv  = false;
+foreach ($store_items_by_cat as $__catItems) {
+    foreach ($__catItems as $__it) {
+        if (!empty($__it['no_delivery'])) {
+            $__store_has_nodeliv = true;
+        } else {
+            $__store_has_physical = true;
+        }
+    }
+}
+$__store_all_nodeliv = ($store_total_items > 0 && $__store_has_nodeliv && !$__store_has_physical);
+$__store_trust_text  = $__store_all_nodeliv
+    ? '💳 Pagás con Mercado Pago · Confirmación online (sin retiro ni envío)'
+    : ($__store_has_nodeliv
+        ? '💳 Pagás con Mercado Pago · Retiro en Alberdi, envío a domicilio o preventas sin entrega'
+        : '💳 Pagás con Mercado Pago · Retiro en Alberdi o envío a domicilio');
 ?>
 <?php if ($__store_standalone): ?>
     <header class="store-header">
@@ -49,7 +67,7 @@ foreach ($store_categories as $__sc) {
             <span class="sep">·</span>
             <a href="https://www.instagram.com/arrabbiata.pizza" target="_blank" rel="noopener">@arrabbiata.pizza</a>
         </div>
-        <div class="store-trust-chip">💳 Pagás con Mercado Pago · Retiro en Alberdi o envío a domicilio</div>
+        <div class="store-trust-chip"><?php echo htmlspecialchars($__store_trust_text, ENT_QUOTES, 'UTF-8'); ?></div>
     </header>
 <?php else: ?>
     <div class="home-section-head">

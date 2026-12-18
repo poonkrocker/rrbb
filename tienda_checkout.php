@@ -94,21 +94,21 @@ $phone = substr(trim((string)($customer['phone'] ?? '')), 0, 48);
 if ($name === '' || $email === '' || $phone === '') fail('Faltan datos del cliente.');
 if (!filter_var($email, FILTER_VALIDATE_EMAIL)) fail('Ingresá un email válido.');
 
-$deliveryType = (($delivery['type'] ?? 'retiro') === 'envio') ? 'envio' : 'retiro';
-$address      = substr(trim((string)($delivery['address'] ?? '')), 0, 255);
-$floor        = substr(trim((string)($delivery['floor']   ?? '')), 0, 80);
-if ($deliveryType === 'envio' && $address === '') fail('Falta la dirección de envío.');
+$requestedDeliveryType = trim((string)($delivery['type'] ?? 'retiro'));
+$address               = substr(trim((string)($delivery['address'] ?? '')), 0, 255);
+$floor                 = substr(trim((string)($delivery['floor']   ?? '')), 0, 80);
 
 // ── Re-validar productos, variantes y stock acumulado contra la BD ───────────
-$validated    = [];
-$storedItems  = [];
-$total        = 0.0;
-$totalQtyById = [];
-$itemMetaById = [];
+$validated     = [];
+$storedItems   = [];
+$total         = 0.0;
+$totalQtyById  = [];
+$itemMetaById  = [];
+$allNoDelivery = true;
 
 try {
     $stmt = $pdo->prepare("
-        SELECT mi.id, mi.name, mi.price, mi.secondary_price, mi.is_visible, c.name AS cat_name
+        SELECT mi.*, c.name AS cat_name
         FROM menu_items mi
         JOIN categories c ON mi.category_id = c.id
         WHERE mi.id = ?
@@ -153,6 +153,11 @@ try {
 
         if ($price <= 0) fail('Precio inválido en producto: ' . $title);
 
+        $itemNoDelivery = !empty($row['no_delivery']);
+        if (!$itemNoDelivery) {
+            $allNoDelivery = false;
+        }
+
         $lineTotal = round($price * $qty, 2);
         $total    += $lineTotal;
 
@@ -165,11 +170,12 @@ try {
         ];
 
         $storedItems[] = [
-            'item_id'    => (int)$row['id'],
-            'variant_id' => $variantDbId,
-            'name'       => $title,
-            'qty'        => $qty,
-            'price'      => round($price, 2),
+            'item_id'     => (int)$row['id'],
+            'variant_id'  => $variantDbId,
+            'name'        => $title,
+            'qty'         => $qty,
+            'price'       => round($price, 2),
+            'no_delivery' => $itemNoDelivery ? 1 : 0,
         ];
     }
 
@@ -189,6 +195,20 @@ try {
 
 if (empty($validated) || $total <= 0) {
     fail('No hay productos válidos para pagar.');
+}
+
+if ($allNoDelivery) {
+    $deliveryType = 'sin_entrega';
+    $address      = '';
+    $floor        = '';
+} else {
+    if ($requestedDeliveryType === 'sin_entrega') {
+        fail('Este pedido incluye productos que requieren elegir retiro en local o envío a domicilio. Actualizá la página para continuar.');
+    }
+    $deliveryType = ($requestedDeliveryType === 'envio') ? 'envio' : 'retiro';
+    if ($deliveryType === 'envio' && $address === '') {
+        fail('Falta la dirección de envío.');
+    }
 }
 
 // ── Costo de envío: Google Maps por distancia (tabla de cadetes) o costo fijo de respaldo ──
@@ -262,12 +282,13 @@ try {
 // ── Modo Demo (sin Access Token en config.php) ───────────────────────────────
 if ($MP_ACCESS_TOKEN === '') {
     echo json_encode([
-        'ok'           => true,
-        'demo'         => true,
-        'reference'    => $external_reference,
-        'total'        => $total,
-        'checkout_url' => $BASE_URL . '/tienda_gracias.php?demo=1&ref=' . urlencode($external_reference)
-                          . '&total=' . urlencode(number_format($total, 2, '.', '')),
+        'ok'            => true,
+        'demo'          => true,
+        'reference'     => $external_reference,
+        'delivery_type' => $deliveryType,
+        'total'         => $total,
+        'checkout_url'  => $BASE_URL . '/tienda_gracias.php?demo=1&ref=' . urlencode($external_reference)
+                           . '&total=' . urlencode(number_format($total, 2, '.', '')),
     ], JSON_UNESCAPED_UNICODE);
     exit;
 }
@@ -292,7 +313,7 @@ $preference = [
     'metadata'             => [
         'reference'     => $external_reference,
         'delivery_type' => $deliveryType,
-        'address'       => $address,
+        'address'       => $deliveryType === 'envio' ? $address : '',
         'phone'         => $phone,
         'session_id'    => $sessionId,
         'utm_source'    => $utmSource,
@@ -334,6 +355,7 @@ if ($httpCode >= 200 && $httpCode < 300 && !empty($mp['init_point'])) {
         'checkout_url'  => (string)$mp['init_point'],
         'preference_id' => $mp['id'] ?? null,
         'reference'     => $external_reference,
+        'delivery_type' => $deliveryType,
         'total'         => $total,
     ], JSON_UNESCAPED_UNICODE);
     exit;

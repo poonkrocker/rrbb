@@ -142,6 +142,40 @@ if (!function_exists('ensureStoreOrdersSchema')) {
     }
 }
 
+if (!function_exists('rrbbHasMenuNoDeliveryColumn')) {
+    /**
+     * Comprueba de forma pasiva (sin DDL en runtime) si menu_items.no_delivery existe.
+     */
+    function rrbbHasMenuNoDeliveryColumn(PDO $pdo): bool {
+        try {
+            $driver = strtolower((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
+            if ($driver === 'sqlite') {
+                $cols = $pdo->query("PRAGMA table_info(menu_items)")->fetchAll(PDO::FETCH_ASSOC);
+                foreach ($cols as $c) {
+                    if (strtolower((string)($c['name'] ?? '')) === 'no_delivery') {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            $col = $pdo->query("SHOW COLUMNS FROM menu_items LIKE 'no_delivery'")->fetch(PDO::FETCH_ASSOC);
+            return (bool)$col;
+        } catch (Throwable $e) {
+            error_log('menu_items.no_delivery check: ' . $e->getMessage());
+            return false;
+        }
+    }
+}
+
+if (!function_exists('ensureMenuItemNoDeliveryColumn')) {
+    /**
+     * Alias de compatibilidad pasivo: la columna se crea mediante migrations/005_add_menu_item_no_delivery.sql.
+     */
+    function ensureMenuItemNoDeliveryColumn(PDO $pdo): bool {
+        return rrbbHasMenuNoDeliveryColumn($pdo);
+    }
+}
+
 if (!function_exists('ensureOrderEventsTableForStore')) {
     function ensureOrderEventsTableForStore(PDO $pdo): void {
         try {

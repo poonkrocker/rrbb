@@ -70,6 +70,8 @@ if ($order) {
     $status = 'demo';
 }
 
+$isNoDelivery = ($order && ($order['delivery_type'] ?? '') === 'sin_entrega');
+
 if ($isDemo) {
     $badge     = '🧪 MODO DEMO';
     $badgeCls  = 'is-pending';
@@ -87,8 +89,12 @@ if ($isDemo) {
         ''           => 'Estado de tu pedido',
     ];
     $messages = [
-        'approved'   => 'Recibimos tu pago y ya estamos preparando tu pedido. Nos comunicaremos con vos a los datos que dejaste.',
-        'pending'    => 'Cuando se acredite el pago, vamos a preparar tu pedido. Si tenés dudas, escribinos por WhatsApp.',
+        'approved'   => $isNoDelivery
+            ? 'Recibimos tu pago y tu compra ya quedó registrada a tu nombre. No requiere retiro ni envío; ante cualquier duda nos comunicamos a los datos que dejaste.'
+            : 'Recibimos tu pago y ya estamos preparando tu pedido. Nos comunicaremos con vos a los datos que dejaste.',
+        'pending'    => $isNoDelivery
+            ? 'Cuando se acredite el pago, tu compra quedará confirmada a tu nombre. Si tenés dudas, escribinos por WhatsApp.'
+            : 'Cuando se acredite el pago, vamos a preparar tu pedido. Si tenés dudas, escribinos por WhatsApp.',
         'in_process' => 'Mercado Pago está revisando el pago. Te avisamos apenas se acredite.',
         'rejected'   => 'No pudimos procesar el pago. Tu carrito sigue guardado para que puedas intentarlo de nuevo.',
         'cancelled'  => 'El pago fue cancelado. Tu carrito sigue guardado por si querés volver a intentarlo.',
@@ -247,7 +253,7 @@ $analytics_defer_third_party = false;
             <div class="tg-summary">
                 <div class="tg-summary-row"><span>N° de pedido</span><strong>#<?php echo htmlspecialchars($ref, ENT_QUOTES, 'UTF-8'); ?></strong></div>
                 <?php if ($order): ?>
-                    <div class="tg-summary-row"><span>Entrega</span><strong><?php echo $order['delivery_type'] === 'envio' ? '🛵 Envío a domicilio' : '🏪 Retiro en local'; ?></strong></div>
+                    <div class="tg-summary-row"><span>Entrega</span><strong><?php echo $order['delivery_type'] === 'envio' ? '🛵 Envío a domicilio' : ($order['delivery_type'] === 'sin_entrega' ? '🎟️ Sin retiro ni envío' : '🏪 Retiro en local'); ?></strong></div>
                 <?php endif; ?>
                 <?php if ($totalFmt !== ''): ?>
                     <div class="tg-summary-row"><span>Total</span><strong>$<?php echo htmlspecialchars($totalFmt, ENT_QUOTES, 'UTF-8'); ?></strong></div>

@@ -9,6 +9,7 @@
         box-shadow: 0 2px 10px rgba(43, 26, 10, .06); padding: 12px; display: flex; flex-direction: column;
         gap: 10px; cursor: pointer; text-align: left;
     }
+    #tienda .store-card.is-pizza-semana { border-color: #E2A39C; background: #FFFDFB; }
     #tienda .store-card.in-cart { border-color: var(--rojo, #CC1414); }
     #tienda .store-card.store-soldout { opacity: .58; pointer-events: none; }
     #tienda .card-main-row { display: flex; gap: 12px; align-items: flex-start; }
@@ -25,11 +26,25 @@
     #tienda .card-info-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
     #tienda .store-card h3, #tienda .store-card h4 { font-family: var(--font-body); font-size: 1rem; font-weight: 700; color: var(--marron, #2B1A0A); margin: 0; }
     #tienda .item-desc { font-size: .82rem; color: #654F38; line-height: 1.4; }
+    #tienda .store-nodelivery-note {
+        display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; margin-top: 2px;
+        padding: 2px 9px; border-radius: 999px; background: #EFF6FF; border: 1px solid #BFDBFE;
+        color: #1D4ED8; font-size: .73rem; font-weight: 700; line-height: 1.35;
+    }
     #tienda .weekly-special-label, #tienda .store-soldout-label {
         position: absolute; top: 6px; left: 6px; z-index: 2; background: var(--rojo, #CC1414); color: #fff;
         font-size: .66rem; font-weight: 700; padding: 3px 7px; border-radius: 6px;
     }
     #tienda .store-soldout-label { background: #475569; }
+    #tienda .pizza-semana-ribbon {
+        display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%;
+        padding: 5px 10px; margin-bottom: 3px; border-radius: 8px;
+        background: linear-gradient(90deg, var(--rojo-d, #A50E0E) 0%, var(--rojo, #CC1414) 50%, #D92B20 100%);
+        color: #fff; font-family: var(--font-body); font-size: .76rem; font-weight: 800;
+        letter-spacing: .04em; text-transform: uppercase; line-height: 1.2; text-align: center;
+        box-shadow: 0 2px 8px rgba(204, 20, 20, .22);
+    }
+    #tienda .pizza-semana-ribbon .psr-star { color: var(--amarillo, #FDB740); font-size: .82rem; line-height: 1; }
     #tienda .card-qty-pill {
         position: absolute; bottom: 6px; right: 6px; z-index: 2; display: none; min-width: 24px; height: 22px;
         padding: 0 6px; border-radius: 999px; background: var(--rojo, #CC1414); color: #fff; font-size: .72rem; font-weight: 700;
@@ -76,6 +91,7 @@
     #storeCartModal .store-cart-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 0; border-bottom: 1px solid #F2EBDC; font-size: .88rem; }
     #storeCartModal .store-cart-item:last-child { border-bottom: none; }
     #storeCartModal .sci-name { flex: 1; font-weight: 600; }
+    #storeCartModal .sci-subtag { display: block; font-size: .72rem; font-weight: 700; color: #1D4ED8; margin-top: 2px; }
     #storeCartModal .qty-controls { display: inline-flex; align-items: center; gap: 2px; background: #F8F6F2; border: 1px solid #E2D6BE; border-radius: 8px; padding: 2px; }
     #storeCartModal .qty-controls button { width: 26px; height: 26px; border: none; background: transparent; font-weight: 700; cursor: pointer; }
     #storeCartModal .input-group { margin-bottom: 8px; }
@@ -91,6 +107,8 @@
     #storeCartModal .shipping-quote-box.err { display: block; background: #FEE2E2; color: #991B1B; }
     #storeCartModal .shipping-quote-box.loading { display: block; background: #EFF6FF; color: #1E40AF; }
     #storeCartModal .store-shipping-note { display: none; margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: #FFFBEB; color: #92400E; font-size: .8rem; }
+    #storeCartModal .store-nodelivery-banner { background: #EFF6FF; border: 1px solid #BFDBFE; color: #1E3A8A; border-radius: 10px; padding: 10px 12px; font-size: .84rem; line-height: 1.45; }
+    #storeCartModal .store-mixed-delivery-hint { margin-bottom: 9px; padding: 8px 10px; border-radius: 9px; background: #EFF6FF; border: 1px solid #BFDBFE; color: #1E3A8A; font-size: .79rem; line-height: 1.4; }
     #storeCartModal .cart-inline-error { display: none; padding: 9px 12px; border-radius: 10px; background: #FEE2E2; color: #991B1B; font-size: .84rem; font-weight: 600; }
     #storeCartModal .cart-inline-error.show { display: block; }
     #storeCartModal .cart-modal-footer { background: #fff; border-top: 1px solid #E2D6BE; padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; }

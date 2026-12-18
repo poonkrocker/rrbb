@@ -17,6 +17,8 @@ Las migraciones se ejecutan en estricto orden lexicográfico por nombre de archi
    - Agrega de forma idempotente `menu_items.image_alt` si `menu_items` existe y no posee la columna.
 4. `004_add_store_orders_attribution.sql`
    - Asegura `store_orders` y agrega columnas de atribución comercial (`session_id`, `utm_source`, `utm_medium`, `utm_campaign`, `click_id`) más `idx_session_id`.
+5. `005_add_menu_item_no_delivery.sql`
+   - Agrega de forma condicional e idempotente `menu_items.no_delivery TINYINT(1) NOT NULL DEFAULT 0` para habilitar productos de Tienda que no requieren retiro ni envío (`sin_entrega`).
 
 ## Comandos de ejecución
 

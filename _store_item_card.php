@@ -35,14 +35,21 @@ $imgUrl     = $__img_meta['src'];
 $imgAlt     = rrbbBuildItemAlt($item, (string)($category['name'] ?? 'Tienda'));
 $prodAnchor = 'producto-' . rrbbSlugify((string)($item['name'] ?? ''), 'item') . '-' . (int)$item['id'];
 $__is_eager = (!empty($store_is_standalone) && isset($__store_card_idx) && $__store_card_idx < 2);
+
+$no_delivery          = !empty($item['no_delivery']);
+$has_featured_ribbon  = (!$soldout && !empty($item['is_weekly_special']));
+$featured_ribbon_text = $has_featured_ribbon
+    ? (trim((string)($item['weekly_special_text'] ?? '')) ?: '¡Destacado!')
+    : '';
 ?>
 <article id="<?php echo htmlspecialchars($prodAnchor, ENT_QUOTES, 'UTF-8'); ?>"
-         class="pizza-item store-card <?php echo $soldout ? 'store-soldout' : ''; ?> <?php echo $has_variants ? 'has-variants' : ''; ?>"
+         class="pizza-item store-card <?php echo $soldout ? 'store-soldout' : ''; ?> <?php echo $has_variants ? 'has-variants' : ''; ?> <?php echo $has_featured_ribbon ? 'is-pizza-semana' : ''; ?>"
          data-item-id="<?php echo (int)$item['id']; ?>"
          data-item-name="<?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?>"
          data-item-price="<?php echo (float)$item['price']; ?>"
          data-item-image="<?php echo htmlspecialchars($imgUrl, ENT_QUOTES, 'UTF-8'); ?>"
-         data-has-variants="<?php echo $has_variants ? 'true' : 'false'; ?>">
+         data-has-variants="<?php echo $has_variants ? 'true' : 'false'; ?>"
+         data-no-delivery="<?php echo $no_delivery ? 'true' : 'false'; ?>">
 
     <div class="added-toast" aria-live="polite">✓ Agregado</div>
 
@@ -50,9 +57,7 @@ $__is_eager = (!empty($store_is_standalone) && isset($__store_card_idx) && $__st
         <div class="img-wrapper">
             <?php if ($soldout): ?>
                 <span class="store-soldout-label">Agotado</span>
-            <?php elseif (!empty($item['is_weekly_special'])): ?>
-                <span class="weekly-special-label"><?php echo htmlspecialchars(trim((string)($item['weekly_special_text'] ?? '')) ?: '¡Destacado!', ENT_QUOTES, 'UTF-8'); ?></span>
-            <?php elseif ($stock_left !== null && $stock_left <= 5): ?>
+            <?php elseif (!$has_featured_ribbon && $stock_left !== null && $stock_left <= 5): ?>
                 <span class="weekly-special-label">¡Últimas <?php echo $stock_left; ?>!</span>
             <?php endif; ?>
             <img src="<?php echo htmlspecialchars($imgUrl, ENT_QUOTES, 'UTF-8'); ?>"
@@ -69,9 +74,19 @@ $__is_eager = (!empty($store_is_standalone) && isset($__store_card_idx) && $__st
         </div>
 
         <div class="card-info-col">
+            <?php if ($has_featured_ribbon): ?>
+                <div class="pizza-semana-ribbon">
+                    <span class="psr-star" aria-hidden="true">★</span>
+                    <span><?php echo htmlspecialchars($featured_ribbon_text, ENT_QUOTES, 'UTF-8'); ?></span>
+                    <span class="psr-star" aria-hidden="true">★</span>
+                </div>
+            <?php endif; ?>
             <<?php echo $__store_htag; ?>><?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?></<?php echo $__store_htag; ?>>
             <?php if (trim((string)($item['description'] ?? '')) !== ''): ?>
                 <p class="item-desc"><?php echo nl2br(htmlspecialchars((string)$item['description'], ENT_QUOTES, 'UTF-8')); ?></p>
+            <?php endif; ?>
+            <?php if ($no_delivery): ?>
+                <span class="store-nodelivery-note">🎟️ No requiere retiro ni envío</span>
             <?php endif; ?>
             <?php if ($stock_left !== null && $stock_left <= 5): ?>
                 <span class="store-stock-note">Quedan <?php echo $stock_left; ?> en stock</span>

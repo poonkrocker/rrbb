@@ -234,7 +234,8 @@ function cleanupItemExcludedExtras(PDO $pdo, array $deletedIds): void {
     }
 }
 rrbbCheckSiteSettingsTable($pdo);
-$has_image_alt_col = rrbbHasMenuImageAltColumn($pdo);
+$has_image_alt_col   = rrbbHasMenuImageAltColumn($pdo);
+$has_no_delivery_col = rrbbHasMenuNoDeliveryColumn($pdo);
 
 // Nota: la detección y limpieza de registros huérfanos en menu_item_variants y
 // menu_item_subproducts se gestiona de forma explícita y confirmada desde Ajustes.
@@ -860,6 +861,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $has_vegan_option   = isset($_POST['has_vegan_option']) ? 1 : 0;
             $is_weekly_special  = isset($_POST['is_weekly_special']) ? 1 : 0;
             $is_secret_menu     = isset($_POST['is_secret_menu']) ? 1 : 0;
+            $no_delivery        = (!empty($_POST['no_delivery']) && rrbbCategorySection($pdo, $category_id) === 'tienda') ? 1 : 0;
             $weekly_special_text = trim((string)($_POST['weekly_special_text'] ?? ''));
             if ($weekly_special_text === '') {
                 $weekly_special_text = $is_secret_menu && !$is_weekly_special ? '¡Carta Secreta!' : '¡Pizza de la semana!';
@@ -901,29 +903,44 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $image_url = uploadImageSecure($_FILES['image'], "Uploads/", $name);
             }
 
+            $insCols         = ['name', 'price', 'secondary_price', 'category_id', 'image_url'];
+            $insPlaceholders = ['?', '?', 'NULL', '?', '?'];
+            $insVals         = [$name, $price, $category_id, $image_url];
             if ($has_image_alt_col) {
-                $stmt = $pdo->prepare("
-                    INSERT INTO menu_items
-                        (name, price, secondary_price, category_id, image_url, image_alt, description, is_visible, has_vegan_option, requires_pizza, is_weekly_special, weekly_special_text, visible_start_time, visible_end_time, visible_days, display_order, required_selections, is_secret_menu)
-                    VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, 0, ?, ?, NULL, NULL, ?, ?, NULL, ?)
-                ");
-                $stmt->execute([
-                    $name, $price, $category_id, $image_url, $image_alt, $description, $is_visible,
-                    $has_vegan_option, $is_weekly_special, $weekly_special_text, $visible_days,
-                    $display_order, $is_secret_menu,
-                ]);
-            } else {
-                $stmt = $pdo->prepare("
-                    INSERT INTO menu_items
-                        (name, price, secondary_price, category_id, image_url, description, is_visible, has_vegan_option, requires_pizza, is_weekly_special, weekly_special_text, visible_start_time, visible_end_time, visible_days, display_order, required_selections, is_secret_menu)
-                    VALUES (?, ?, NULL, ?, ?, ?, ?, ?, 0, ?, ?, NULL, NULL, ?, ?, NULL, ?)
-                ");
-                $stmt->execute([
-                    $name, $price, $category_id, $image_url, $description, $is_visible,
-                    $has_vegan_option, $is_weekly_special, $weekly_special_text, $visible_days,
-                    $display_order, $is_secret_menu,
-                ]);
+                $insCols[]         = 'image_alt';
+                $insPlaceholders[] = '?';
+                $insVals[]         = $image_alt;
             }
+            array_push(
+                $insCols,
+                'description', 'is_visible', 'has_vegan_option', 'requires_pizza',
+                'is_weekly_special', 'weekly_special_text',
+                'visible_start_time', 'visible_end_time', 'visible_days',
+                'display_order', 'required_selections', 'is_secret_menu'
+            );
+            array_push(
+                $insPlaceholders,
+                '?', '?', '?', '0',
+                '?', '?',
+                'NULL', 'NULL', '?',
+                '?', 'NULL', '?'
+            );
+            array_push(
+                $insVals,
+                $description, $is_visible, $has_vegan_option,
+                $is_weekly_special, $weekly_special_text,
+                $visible_days,
+                $display_order, $is_secret_menu
+            );
+            if ($has_no_delivery_col) {
+                $insCols[]         = 'no_delivery';
+                $insPlaceholders[] = '?';
+                $insVals[]         = $no_delivery;
+            }
+            $stmt = $pdo->prepare(
+                "INSERT INTO menu_items (" . implode(', ', $insCols) . ") VALUES (" . implode(', ', $insPlaceholders) . ")"
+            );
+            $stmt->execute($insVals);
 
             $item_id = (int)$pdo->lastInsertId();
 
@@ -1616,6 +1633,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $has_vegan_option   = isset($_POST['has_vegan_option']) ? 1 : 0;
             $is_weekly_special  = isset($_POST['is_weekly_special']) ? 1 : 0;
             $is_secret_menu     = isset($_POST['is_secret_menu']) ? 1 : 0;
+            $no_delivery        = (!empty($_POST['no_delivery']) && rrbbCategorySection($pdo, $category_id) === 'tienda') ? 1 : 0;
             $weekly_special_text = trim((string)($_POST['weekly_special_text'] ?? ''));
             if ($weekly_special_text === '') {
                 $weekly_special_text = $is_secret_menu && !$is_weekly_special ? '¡Carta Secreta!' : '¡Pizza de la semana!';
@@ -1657,39 +1675,45 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $image_url = uploadImageSecure($_FILES['image'], "Uploads/", $name);
             }
 
+            $updSets = ['name = ?', 'price = ?', 'category_id = ?', 'image_url = ?'];
+            $updVals = [$name, $price, $category_id, $image_url];
             if ($has_image_alt_col) {
-                $stmt = $pdo->prepare("
-                    UPDATE menu_items SET
-                        name = ?, price = ?, category_id = ?, image_url = ?, image_alt = ?, description = ?,
-                        is_visible = ?, has_vegan_option = ?, requires_pizza = 0,
-                        is_weekly_special = ?, weekly_special_text = ?,
-                        visible_start_time = NULL, visible_end_time = NULL, visible_days = ?,
-                        display_order = ?, required_selections = NULL, is_secret_menu = ?
-                    WHERE id = ?
-                ");
-                $stmt->execute([
-                    $name, $price, $category_id, $image_url, $image_alt, $description,
-                    $is_visible, $has_vegan_option,
-                    $is_weekly_special, $weekly_special_text,
-                    $visible_days, $display_order, $is_secret_menu, $id,
-                ]);
-            } else {
-                $stmt = $pdo->prepare("
-                    UPDATE menu_items SET
-                        name = ?, price = ?, category_id = ?, image_url = ?, description = ?,
-                        is_visible = ?, has_vegan_option = ?, requires_pizza = 0,
-                        is_weekly_special = ?, weekly_special_text = ?,
-                        visible_start_time = NULL, visible_end_time = NULL, visible_days = ?,
-                        display_order = ?, required_selections = NULL, is_secret_menu = ?
-                    WHERE id = ?
-                ");
-                $stmt->execute([
-                    $name, $price, $category_id, $image_url, $description,
-                    $is_visible, $has_vegan_option,
-                    $is_weekly_special, $weekly_special_text,
-                    $visible_days, $display_order, $is_secret_menu, $id,
-                ]);
+                $updSets[] = 'image_alt = ?';
+                $updVals[] = $image_alt;
             }
+            array_push(
+                $updSets,
+                'description = ?',
+                'is_visible = ?',
+                'has_vegan_option = ?',
+                'requires_pizza = 0',
+                'is_weekly_special = ?',
+                'weekly_special_text = ?',
+                'visible_start_time = NULL',
+                'visible_end_time = NULL',
+                'visible_days = ?',
+                'display_order = ?',
+                'required_selections = NULL',
+                'is_secret_menu = ?'
+            );
+            array_push(
+                $updVals,
+                $description,
+                $is_visible,
+                $has_vegan_option,
+                $is_weekly_special,
+                $weekly_special_text,
+                $visible_days,
+                $display_order,
+                $is_secret_menu
+            );
+            if ($has_no_delivery_col) {
+                $updSets[] = 'no_delivery = ?';
+                $updVals[] = $no_delivery;
+            }
+            $updVals[] = $id;
+            $stmt = $pdo->prepare("UPDATE menu_items SET " . implode(', ', $updSets) . " WHERE id = ?");
+            $stmt->execute($updVals);
 
             // Limpiar cualquier subproducto legado y regenerar variantes
             $pdo->prepare("DELETE FROM menu_item_subproducts WHERE parent_item_id = ?")->execute([$id]);
@@ -2697,6 +2721,7 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
         .mini-badge.veg-sin-carne { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
         .mini-badge.hid  { background: #e5e7eb; color: #374151; }
         .mini-badge.cat  { background: #f7efdf; color: #6b5a45; }
+        .mini-badge.nodel { background: #e0f2fe; color: #0369a1; }
 
         .modal {
             display: none; position: fixed; inset: 0;
@@ -3071,6 +3096,7 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
                                             <?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?>
                                             <?php if (!empty($item['is_weekly_special'])): ?><span class="mini-badge dest">⭐ Destacado</span><?php endif; ?>
                                             <?php if (!empty($item['is_secret_menu'])): ?><span class="mini-badge sec">🕵️ Secreta</span><?php endif; ?>
+                                            <?php if (!empty($item['no_delivery'])): ?><span class="mini-badge nodel">🎟️ Sin entrega</span><?php endif; ?>
                                         </td>
                                         <td>
                                             <input type="number" step="0.01" min="0.01" required
@@ -3223,6 +3249,15 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
                         </div>
                         <?php endif; ?>
 
+                        <div class="store-delivery-config-box" id="store-delivery-config-add" style="display:none;margin:12px 0;padding:12px;border:1px dashed #38bdf8;border-radius:8px;background:#f0f9ff;">
+                            <label style="margin-top:0;display:block;">Opciones de Tienda — Entrega:</label>
+                            <label style="display:inline-flex;align-items:center;gap:7px;font-size:0.86rem;font-weight:700;color:#0369a1;background:#fff;border:1px solid #bae6fd;border-radius:8px;padding:7px 11px;cursor:pointer;margin:4px 0 6px;">
+                                <input type="checkbox" name="no_delivery" value="1" class="store-no-delivery-chk" style="width:auto;min-height:auto;margin:0;">
+                                🎟️ No requiere retiro ni envío (ej. preventa de evento, entrada o servicio)
+                            </label>
+                            <p class="note" style="margin:2px 0 0;">En la tienda no pedirá modalidad de entrega ni dirección, salvo que el cliente lo combine con productos físicos.</p>
+                        </div>
+
                         <label>Orden de visualización:</label>
                         <input type="number" name="display_order" placeholder="Orden" value="0" required style="max-width:140px;">
                         <div style="margin-top:10px;"><button type="submit">Agregar Producto</button></div>
@@ -3300,6 +3335,7 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
                                             <?php if (!empty($item['is_secret_menu'])): ?><span class="mini-badge sec">🕵️ Secreta</span><?php endif; ?>
                                             <?php if ($__isVegCard): ?><span class="mini-badge veg-sin-carne" title="Sin carnes">🥬 Vegetariana</span><?php endif; ?>
                                             <?php if (!empty($item['has_vegan_option'])): ?><span class="mini-badge veg">🌿 Vegana</span><?php endif; ?>
+                                            <?php if (!empty($item['no_delivery'])): ?><span class="mini-badge nodel">🎟️ Sin retiro ni envío</span><?php endif; ?>
                                             <?php if ($__exBadgeTxt !== ''): ?><span class="mini-badge hid" title="Extras desactivados en esta pizza">🚫 <?php echo htmlspecialchars($__exBadgeTxt, ENT_QUOTES, 'UTF-8'); ?></span><?php endif; ?>
                                         </div>
                                         <span class="item-card-edit-hint">✎ Tocar para editar</span>
@@ -3393,6 +3429,7 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
                                         <div class="item-card-badges">
                                             <span class="mini-badge cat">$<?php echo number_format((float)$ait['price'], 0, ',', '.'); ?></span>
                                             <span class="mini-badge hid">📦 Archivado</span>
+                                            <?php if (!empty($ait['no_delivery'])): ?><span class="mini-badge nodel">🎟️ Sin entrega</span><?php endif; ?>
                                             <?php if ($__isArchVegCard): ?><span class="mini-badge veg-sin-carne" title="Sin carnes">🥬 Vegetariana</span><?php endif; ?>
                                             <?php if (!empty($ait['has_vegan_option'])): ?><span class="mini-badge veg">🌿 Vegana</span><?php endif; ?>
                                         </div>
@@ -3575,6 +3612,40 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
             }
         }
 
+        function isStoreCategoryId(catId, selectEl) {
+            const c = ALL_CATS.find(x => String(x.id) === String(catId));
+            let nm = (c && c.name) ? String(c.name) : '';
+            if (!nm && selectEl && selectEl.selectedIndex >= 0) {
+                const opt = selectEl.options[selectEl.selectedIndex];
+                if (opt) nm = String(opt.textContent || '');
+            }
+            return nm.toLowerCase().indexOf('tienda') !== -1;
+        }
+
+        function buildStoreDeliveryConfigHtml(noDelivery) {
+            return `
+                <div class="store-delivery-config-box" style="margin:12px 0;padding:12px;border:1px dashed #38bdf8;border-radius:8px;background:#f0f9ff;">
+                    <label style="margin-top:0;display:block;">Opciones de Tienda — Entrega:</label>
+                    <label style="display:inline-flex;align-items:center;gap:7px;font-size:0.86rem;font-weight:700;color:#0369a1;background:#fff;border:1px solid #bae6fd;border-radius:8px;padding:7px 11px;cursor:pointer;margin:4px 0 6px;">
+                        <input type="checkbox" name="no_delivery" value="1" class="store-no-delivery-chk" ${noDelivery ? 'checked' : ''} style="width:auto;min-height:auto;margin:0;">
+                        🎟️ No requiere retiro ni envío (ej. preventa de evento, entrada o servicio)
+                    </label>
+                    <p class="note" style="margin:2px 0 0;">En la tienda no pedirá modalidad de entrega ni dirección, salvo que el cliente lo combine con productos físicos.</p>
+                </div>`;
+        }
+
+        function bindStoreDeliveryBox(boxEl, catSelectEl) {
+            if (!boxEl || !catSelectEl) return;
+            const chk = boxEl.querySelector('.store-no-delivery-chk');
+            function syncVisibility() {
+                const isStore = isStoreCategoryId(catSelectEl.value, catSelectEl);
+                boxEl.style.display = isStore ? '' : 'none';
+                if (chk) chk.disabled = !isStore;
+            }
+            catSelectEl.addEventListener('change', syncVisibility);
+            syncVisibility();
+        }
+
         // ── Toggles de opciones (acotados siempre a SU propio formulario: Add o Modal Edit) ──
         function setupOptionToggle(selector) {
             const toggle = selector.querySelector('.option-toggle');
@@ -3708,6 +3779,7 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
             if (prevVal && ALL_CATS.some(c => String(c.id) === String(prevVal))) {
                 sel.value = prevVal;
             }
+            sel.dispatchEvent(new Event('change'));
         }
 
         (function() {
@@ -4071,10 +4143,11 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
             const itemVariants = ALL_VARIANTS[itemId] || [];
             if (!item) return;
 
-            const isVis    = Number(item.is_visible) === 1;
-            const isVeg    = Number(item.has_vegan_option) === 1;
-            const isDest   = Number(item.is_weekly_special) === 1;
-            const isSecret = Number(item.is_secret_menu) === 1;
+            const isVis        = Number(item.is_visible) === 1;
+            const isVeg        = Number(item.has_vegan_option) === 1;
+            const isDest       = Number(item.is_weekly_special) === 1;
+            const isSecret     = Number(item.is_secret_menu) === 1;
+            const isNoDelivery = Number(item.no_delivery) === 1;
             const externalImgUrl = /^https?:\/\//i.test(item.image_url || '') ? item.image_url : '';
             const catOptionsHtml = ALL_CATS.map(c =>
                 `<option value="${Number(c.id)}" ${Number(item.category_id) === Number(c.id) ? 'selected' : ''}>${escAttr(c.name)}</option>`
@@ -4167,6 +4240,8 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
 
                     ${buildExtrasConfigHtml(item.id)}
 
+                    ${buildStoreDeliveryConfigHtml(isNoDelivery)}
+
                     <label>Orden de visualización:</label>
                     <input type="number" name="display_order" value="${Number(item.display_order || 0)}" required style="max-width:140px;">
 
@@ -4206,11 +4281,15 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
 
             setupImageUrlPreview(form.querySelector('input[name="image_url"]'));
             form.querySelectorAll('.toggle-selector').forEach(setupOptionToggle);
-            bindExtrasConfigBox(form.querySelector('.extras-config-box'), form.querySelector('select[name="category_id"]'));
+            const editCatSelect = form.querySelector('select[name="category_id"]');
+            bindExtrasConfigBox(form.querySelector('.extras-config-box'), editCatSelect);
+            bindStoreDeliveryBox(form.querySelector('.store-delivery-config-box'), editCatSelect);
         }
 
-        // Inicializar caja de extras del formulario "Agregar Nuevo Producto"
-        bindExtrasConfigBox(document.getElementById('extras-config-add'), document.getElementById('add-item-cat-select'));
+        // Inicializar caja de extras y opciones de entrega de tienda del formulario "Agregar Nuevo Producto"
+        const addCatSelect = document.getElementById('add-item-cat-select');
+        bindExtrasConfigBox(document.getElementById('extras-config-add'), addCatSelect);
+        bindStoreDeliveryBox(document.getElementById('store-delivery-config-add'), addCatSelect);
 
         // ── Descarga confiable del CSV de Pizzas de la semana (feedback en vivo + Blob download) ──
         (function() {

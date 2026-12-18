@@ -147,6 +147,17 @@ if (!function_exists('rrbbApplyPostMigrationChecks')) {
                         }
                     }
                 }
+            } elseif ($version === '005_add_menu_item_no_delivery') {
+                $tbl = $pdo->query("SELECT name FROM sqlite_master WHERE type='table' AND name='menu_items'")->fetchColumn();
+                if ($tbl) {
+                    $cols = array_column($pdo->query("PRAGMA table_info(menu_items)")->fetchAll(PDO::FETCH_ASSOC), 'name');
+                    if (!in_array('no_delivery', $cols, true)) {
+                        $actions[] = 'ALTER TABLE menu_items ADD COLUMN no_delivery INTEGER NOT NULL DEFAULT 0';
+                        if (!$dryRun) {
+                            $pdo->exec("ALTER TABLE menu_items ADD COLUMN no_delivery INTEGER NOT NULL DEFAULT 0");
+                        }
+                    }
+                }
             }
             return $actions;
         }
@@ -207,6 +218,14 @@ if (!function_exists('rrbbApplyPostMigrationChecks')) {
             }
             if (!rrbbMysqlIndexExists($pdo, 'store_orders', 'idx_session_id', ['session_id'])) {
                 $sql = 'ALTER TABLE store_orders ADD INDEX idx_session_id (session_id)';
+                $actions[] = $sql;
+                if (!$dryRun) {
+                    $pdo->exec($sql);
+                }
+            }
+        } elseif ($version === '005_add_menu_item_no_delivery') {
+            if (rrbbMysqlTableExists($pdo, 'menu_items') && !rrbbMysqlColumnExists($pdo, 'menu_items', 'no_delivery')) {
+                $sql = "ALTER TABLE menu_items ADD COLUMN no_delivery TINYINT(1) NOT NULL DEFAULT 0 AFTER is_secret_menu";
                 $actions[] = $sql;
                 if (!$dryRun) {
                     $pdo->exec($sql);
@@ -295,7 +314,11 @@ if (!function_exists('rrbbRunMigrations')) {
                 $sql = ($driver === 'sqlite') ? rrbbTranslateSqlForSqlite($stmt) : $stmt;
                 if ($sql === '') continue;
                 if (!$dryRun) {
-                    $pdo->exec($sql);
+                    if (preg_match('/^(?:SELECT|SHOW|PRAGMA)\b/i', ltrim($sql))) {
+                        $pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC);
+                    } else {
+                        $pdo->exec($sql);
+                    }
                 }
             }
 

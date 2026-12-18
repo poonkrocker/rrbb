@@ -48,6 +48,7 @@ $suites = [
     __DIR__ . '/04_archivo_sitemap_jsonld_test.php',
     __DIR__ . '/05_marketing_persistence_test.php',
     __DIR__ . '/06_endpoints_auth_csrf_tracking_test.php',
+    __DIR__ . '/07_tienda_ribbon_and_delivery_test.php',
 ];
 
 $passed = 0;

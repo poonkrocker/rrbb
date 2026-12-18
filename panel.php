@@ -224,7 +224,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'csv') {
                 $diaNombre,
                 $r['source'],
                 !empty($r['is_preorder']) ? 'Sí (Cerrado)' : 'No (En turno)',
-                $r['delivery_type'] === 'envio' ? 'Envío' : ($r['delivery_type'] === 'retiro' ? 'Retiro' : $r['delivery_type']),
+                $r['delivery_type'] === 'envio' ? 'Envío' : ($r['delivery_type'] === 'retiro' ? 'Retiro' : ($r['delivery_type'] === 'sin_entrega' ? 'Sin entrega' : $r['delivery_type'])),
                 $r['payment_method'],
                 $r['pickup_time'] ?: 'Ahora',
                 $r['utm_source'] ?: '',
@@ -659,7 +659,7 @@ try {
         $pagoRev[$pm]   = ($pagoRev[$pm]   ?? 0.0) + $tot;
 
         $dtRaw = trim((string)($o['delivery_type'] ?? ''));
-        $dtLbl = $dtRaw === 'envio' ? '🛵 Envío a domicilio' : ($dtRaw === 'retiro' ? '🏪 Retiro en local' : '(sin dato)');
+        $dtLbl = $dtRaw === 'envio' ? '🛵 Envío a domicilio' : ($dtRaw === 'retiro' ? '🏪 Retiro en local' : ($dtRaw === 'sin_entrega' ? '🎟️ Sin retiro ni envío' : '(sin dato)'));
         $entregaCount[$dtLbl] = ($entregaCount[$dtLbl] ?? 0) + 1;
         $entregaRev[$dtLbl]   = ($entregaRev[$dtLbl]   ?? 0.0) + $tot;
 
@@ -1603,7 +1603,7 @@ $extrasAttachPct = $kpi['pedidos'] > 0 ? ($ordersWithExtras / $kpi['pedidos']) *
                                         if ($nm !== '') $pills[] = htmlspecialchars($nm, ENT_QUOTES, 'UTF-8') . ' <b>×' . $qt . '</b>';
                                     }
                                 }
-                                $dt = $ro['delivery_type'] === 'envio' ? '🛵 Envío' : ($ro['delivery_type'] === 'retiro' ? '🏪 Retiro' : '—');
+                                $dt = $ro['delivery_type'] === 'envio' ? '🛵 Envío' : ($ro['delivery_type'] === 'retiro' ? '🏪 Retiro' : ($ro['delivery_type'] === 'sin_entrega' ? '🎟️ Sin entrega' : '—'));
                                 $isCanc = (($ro['status'] ?? 'confirmed') === 'cancelled');
                             ?>
                             <tr class="<?php echo $isCanc ? 'is-cancelled' : ''; ?>" data-order-id="<?php echo (int)$ro['id']; ?>">
