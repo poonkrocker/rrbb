@@ -131,11 +131,37 @@ foreach (glob(__DIR__ . '/data/pizzas_semana_*.json') ?: [] as $__jf) {
 usort($__filtCounts, fn($a, $b) => ($b['count'] <=> $a['count']) ?: strcasecmp($a['label'], $b['label']));
 $__allFilterTags = array_values(array_column($__filtCounts, 'label'));
 $__homeCarouselKeys = array_fill_keys(
-    is_array($home_cfg['semanales']['pizza_keys'] ?? null) ? $home_cfg['semanales']['pizza_keys'] : [],
+    array_map(static fn($v) => strtolower(trim((string)$v)), is_array($home_cfg['semanales']['pizza_keys'] ?? null) ? $home_cfg['semanales']['pizza_keys'] : []),
     true
 );
 foreach ($__weeks as $__w) foreach ($__w['entries'] as $__e) {
-    $__entryKey = rrbbArchivoBuildPizzaKey((string)$__w['thu'], (string)$__e['nombre']);
+    $__dbId      = !empty($__e['_db']['id']) ? (int)$__e['_db']['id'] : 0;
+    $__metaEntry = ($__dbId > 0 && isset($weekly_pizza_meta[(string)$__dbId]) && is_array($weekly_pizza_meta[(string)$__dbId]))
+        ? $weekly_pizza_meta[(string)$__dbId]
+        : [];
+    $__rawPid = strtolower(trim((string)($__e['pizza_id'] ?? ($__metaEntry['pizza_id'] ?? ''))));
+    if ($__rawPid !== '' && rrbbArchivoIsImmutablePizzaId($__rawPid)) {
+        $__entryKey = $__rawPid;
+    } elseif ((int)($__e['_idx'] ?? -1) < 0 && $__dbId > 0) {
+        $__entryKey = rrbbArchivoGeneratePizzaId((string)$__w['thu'], 'db|' . $__dbId . '|' . (string)$__w['thu']);
+    } else {
+        $__entryKey = rrbbArchivoGeneratePizzaId((string)$__w['thu'], (string)$__w['thu'] . '|' . rrbbArchivoNormName((string)$__e['nombre']));
+    }
+    $__legacyAliases = array_merge(
+        is_array($__e['legacy_keys'] ?? null) ? $__e['legacy_keys'] : [],
+        is_array($__metaEntry['legacy_keys'] ?? null) ? $__metaEntry['legacy_keys'] : [],
+        [rrbbArchivoBuildPizzaKey((string)$__w['thu'], (string)$__e['nombre'])]
+    );
+    $__inHome = !empty($__homeCarouselKeys[$__entryKey]);
+    if (!$__inHome) {
+        foreach ($__legacyAliases as $__la) {
+            $__lal = strtolower(trim((string)$__la));
+            if ($__lal !== '' && !empty($__homeCarouselKeys[$__lal])) {
+                $__inHome = true;
+                break;
+            }
+        }
+    }
     $__pzData[$__e['_key']] = [
         'idx'        => (int)($__e['_idx'] ?? -1),
         'entry_key'  => $__entryKey,
@@ -160,7 +186,7 @@ foreach ($__weeks as $__w) foreach ($__w['entries'] as $__e) {
         'veg_manual' => $__e['_veg']['manual'] ?? null,
         'veg_auto'   => !empty($__e['_veg']['auto_value']),
         'veg_meat'   => array_values($__e['_veg']['matched_meat'] ?? []),
-        'in_home'    => !empty($__homeCarouselKeys[$__entryKey]),
+        'in_home'    => $__inHome,
     ];
 }
 $__months = ['', 'Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];

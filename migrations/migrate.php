@@ -158,6 +158,15 @@ if (!function_exists('rrbbApplyPostMigrationChecks')) {
                         }
                     }
                 }
+            } elseif ($version === '006_migrate_pizza_identities') {
+                require_once dirname(__DIR__) . '/_archivo_identity_migration.php';
+                $idRep = rrbbMigratePizzaIdentities($pdo, [
+                    'dry_run'      => $dryRun,
+                    'migrate_json' => false,
+                    'migrate_db'   => true,
+                    'data_dir'     => dirname(__DIR__) . '/data',
+                ]);
+                $actions[] = 'rrbbMigratePizzaIdentities(' . json_encode($idRep, JSON_UNESCAPED_UNICODE) . ')';
             }
             return $actions;
         }
@@ -231,6 +240,15 @@ if (!function_exists('rrbbApplyPostMigrationChecks')) {
                     $pdo->exec($sql);
                 }
             }
+        } elseif ($version === '006_migrate_pizza_identities') {
+            require_once dirname(__DIR__) . '/_archivo_identity_migration.php';
+            $idRep = rrbbMigratePizzaIdentities($pdo, [
+                'dry_run'      => $dryRun,
+                'migrate_json' => false,
+                'migrate_db'   => true,
+                'data_dir'     => dirname(__DIR__) . '/data',
+            ]);
+            $actions[] = 'rrbbMigratePizzaIdentities(' . json_encode($idRep, JSON_UNESCAPED_UNICODE) . ')';
         }
 
         return $actions;

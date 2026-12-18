@@ -1,0 +1,5 @@
+-- 006_migrate_pizza_identities.sql
+-- Migra de forma idempotente las claves legadas (YYYY-MM-DD_slug) a identificadores
+-- históricos inmutables (`pz_YYYY_<10hex>`) en weekly_pizza_votes, weekly_pizza_creatives,
+-- home_config.semanales.pizza_keys, weekly_pizza_meta y archivo_slug_redirects
+-- mediante _archivo_identity_migration.php invocado desde migrations/migrate.php.

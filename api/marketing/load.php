@@ -23,15 +23,38 @@ if ($entryKey === '') {
 }
 
 try {
+    $queryKeys = [$entryKey];
+    if (is_file(__DIR__ . '/../../_archivo_data.php')) {
+        require_once __DIR__ . '/../../_archivo_data.php';
+        if (function_exists('rrbbArchivoLoadCatalog')) {
+            try {
+                $cat = rrbbArchivoLoadCatalog($pdo);
+                foreach ($cat['pizzas'] ?? [] as $pz) {
+                    $pk  = strtolower((string)($pz['key'] ?? ''));
+                    $lks = array_map(static fn($x) => strtolower(trim((string)$x)), is_array($pz['legacy_keys'] ?? null) ? $pz['legacy_keys'] : []);
+                    if ($pk === $entryKey || in_array($entryKey, $lks, true)) {
+                        if ($pk !== '') $queryKeys[] = $pk;
+                        foreach ($lks as $lk) {
+                            if ($lk !== '') $queryKeys[] = $lk;
+                        }
+                        break;
+                    }
+                }
+            } catch (Throwable $ignore) {}
+        }
+    }
+    $queryKeys = array_values(array_unique(array_filter($queryKeys, static fn(string $k): bool => $k !== '')));
+    $ph        = implode(',', array_fill(0, count($queryKeys), '?'));
+
     $st = $pdo->prepare("
         SELECT id, entry_key, source_year, source_week_start, source_name,
                template_id, format, config_json, source_photo_path,
                output_path, output_mime, created_at, updated_at
         FROM weekly_pizza_creatives
-        WHERE entry_key = ?
+        WHERE entry_key IN ({$ph})
         ORDER BY updated_at DESC, id DESC
     ");
-    $st->execute([$entryKey]);
+    $st->execute($queryKeys);
     $rows = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
 
     $items = [];

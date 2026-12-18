@@ -1213,9 +1213,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             }
 
         } elseif ($action === 'weekly_board_toggle_home_carousel') {
-            $isAjax   = !empty($_POST['ajax']);
-            $pizzaKey = preg_replace('/[^a-z0-9_-]/', '', strtolower(trim((string)($_POST['pizza_key'] ?? '')))) ?? '';
-            $inHome   = !empty($_POST['in_home']) && (string)$_POST['in_home'] !== '0';
+            $isAjax      = !empty($_POST['ajax']);
+            $rawPizzaKey = strtolower(trim((string)($_POST['pizza_key'] ?? '')));
+            $pizzaKey    = rrbbArchivoIsValidPizzaKey($rawPizzaKey) ? $rawPizzaKey : '';
+            $inHome      = !empty($_POST['in_home']) && (string)$_POST['in_home'] !== '0';
 
             $sendJson = static function (array $payload, int $status = 200): void {
                 http_response_code($status);
@@ -1228,31 +1229,41 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 if ($isAjax) $sendJson(['ok' => false, 'error' => 'Clave de pizza inválida.'], 400);
                 $errors[] = 'Clave de pizza inválida.';
             } else {
+                $cat = rrbbArchivoLoadCatalog($pdo);
+                $aliases = [$pizzaKey => true];
+                $canonKey = $cat['key_map'][$pizzaKey] ?? $pizzaKey;
+                foreach ($cat['pizzas'] ?? [] as $pz) {
+                    if (strtolower((string)($pz['key'] ?? '')) === strtolower($canonKey)) {
+                        $canonKey = (string)$pz['key'];
+                        $aliases[strtolower($canonKey)] = true;
+                        foreach ($pz['legacy_keys'] ?? [] as $la) {
+                            $lal = strtolower(trim((string)$la));
+                            if ($lal !== '') $aliases[$lal] = true;
+                        }
+                        break;
+                    }
+                }
+
                 $cfg  = rrbbGetHomeConfig($pdo);
                 $keys = is_array($cfg['semanales']['pizza_keys'] ?? null) ? $cfg['semanales']['pizza_keys'] : [];
+                $keys = array_values(array_filter($keys, static fn(string $k): bool => !isset($aliases[strtolower(trim($k))])));
                 if ($inHome) {
-                    if (!in_array($pizzaKey, $keys, true)) {
-                        $keys[] = $pizzaKey;
-                    }
-                } else {
-                    $keys = array_values(array_filter($keys, static fn(string $k): bool => $k !== $pizzaKey));
+                    $keys[] = $canonKey;
                 }
-                if ($pizzaKey !== '') {
-                    $cfg['semanales']['pizza_keys'] = $keys;
-                    rrbbSaveHomeConfig($pdo, $cfg);
-                    touchSeoLastmod($pdo, 'home');
-                    if ($isAjax) {
-                        $sendJson([
-                            'ok'        => true,
-                            'pizza_key' => $pizzaKey,
-                            'in_home'   => $inHome,
-                            'count'     => count($keys),
-                        ]);
-                    }
-                    $success[] = $inHome
-                        ? 'Pizza agregada al carrusel del Home.'
-                        : 'Pizza quitada del carrusel del Home.';
+                $cfg['semanales']['pizza_keys'] = array_values(array_unique($keys));
+                rrbbSaveHomeConfig($pdo, $cfg);
+                touchSeoLastmod($pdo, 'home');
+                if ($isAjax) {
+                    $sendJson([
+                        'ok'        => true,
+                        'pizza_key' => $canonKey,
+                        'in_home'   => $inHome,
+                        'count'     => count($cfg['semanales']['pizza_keys']),
+                    ]);
                 }
+                $success[] = $inHome
+                    ? 'Pizza agregada al carrusel del Home.'
+                    : 'Pizza quitada del carrusel del Home.';
             }
 
         } elseif ($action === 'weekly_board_restore') {
@@ -1322,19 +1333,63 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $cur  = is_file($dest) ? json_decode((string)file_get_contents($dest), true) : null;
                 $bk   = rrbbWeeklyBackupFile($impYear);
                 if ($bk) $success[] = "Respaldo previo guardado: $bk (podés restaurarlo desde «Recuperación»).";
-                $final = [];
-                if ($mode === 'merge' && is_array($cur['pizzas_de_la_semana'] ?? null)) {
-                    foreach ($cur['pizzas_de_la_semana'] as $p) $final[(string)$p['semana_inicio'] . '|' . mb_strtolower(trim((string)$p['nombre']), 'UTF-8')] = $p;
+                $final        = [];
+                $existingById = [];
+                $usedUploadIds = [];
+                if (is_array($cur['pizzas_de_la_semana'] ?? null)) {
+                    foreach ($cur['pizzas_de_la_semana'] as $cp) {
+                        if (!is_array($cp)) continue;
+                        $cpid = strtolower(trim((string)($cp['pizza_id'] ?? '')));
+                        if ($cpid !== '' && rrbbArchivoIsImmutablePizzaId($cpid)) {
+                            $usedUploadIds[$cpid] = true;
+                            $existingById[$cpid]  = $cp;
+                        }
+                        if ($mode === 'merge') {
+                            $final[(string)($cp['semana_inicio'] ?? '') . '|' . mb_strtolower(trim((string)($cp['nombre'] ?? '')), 'UTF-8')] = $cp;
+                        }
+                    }
                 }
-                $before = count($final);
-                foreach ($valid as $k => $p) $final[$k] = $p;
+                foreach ($valid as $k => $p) {
+                    $prev = $final[$k] ?? null;
+                    $incPid = strtolower(trim((string)($p['pizza_id'] ?? '')));
+                    if (!is_array($prev) && $incPid !== '' && isset($existingById[$incPid])) {
+                        $prev = $existingById[$incPid];
+                    }
+                    $thu = (string)($p['semana_inicio'] ?? '');
+                    $nm  = trim((string)($p['nombre'] ?? ''));
+                    if (is_array($prev) && !empty($prev['pizza_id']) && rrbbArchivoIsImmutablePizzaId((string)$prev['pizza_id']) && $incPid === '') {
+                        $p['pizza_id'] = (string)$prev['pizza_id'];
+                    } elseif ($incPid === '' || !rrbbArchivoIsImmutablePizzaId($incPid)) {
+                        $p['pizza_id'] = rrbbArchivoGeneratePizzaId($thu, $thu . '|' . rrbbArchivoNormName($nm), $usedUploadIds);
+                    } else {
+                        $p['pizza_id'] = $incPid;
+                    }
+                    $usedUploadIds[$p['pizza_id']] = true;
+                    $lks = array_merge(
+                        is_array($prev['legacy_keys'] ?? null) ? $prev['legacy_keys'] : [],
+                        is_array($p['legacy_keys'] ?? null) ? $p['legacy_keys'] : [],
+                        [strtolower(rrbbArchivoBuildPizzaKey($thu, $nm))]
+                    );
+                    $cleanLks = [];
+                    foreach ($lks as $lk) {
+                        $lksLow = strtolower(trim((string)$lk));
+                        if ($lksLow !== '' && $lksLow !== $p['pizza_id'] && !in_array($lksLow, $cleanLks, true)) {
+                            $cleanLks[] = $lksLow;
+                        }
+                    }
+                    $p['legacy_keys'] = $cleanLks;
+                    if (is_array($prev) && empty($p['previous_slugs']) && !empty($prev['previous_slugs']) && is_array($prev['previous_slugs'])) {
+                        $p['previous_slugs'] = $prev['previous_slugs'];
+                    }
+                    $final[$k] = $p;
+                }
                 $list = array_values($final);
                 usort($list, fn($x, $y) => strcmp((string)$x['semana_inicio'], (string)$y['semana_inicio']));
                 $out = is_array($cur) && $mode === 'merge' ? $cur : [];
                 $out = array_merge($out, array_diff_key($dec, ['pizzas_de_la_semana' => 1]));
                 $out['anio'] = $impYear;
                 $out['pizzas_de_la_semana'] = $list;
-                file_put_contents($dest, json_encode($out, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
+                file_put_contents($dest, json_encode($out, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
                 $success[] = "Año $impYear ($mode): " . count($valid) . ' pizzas válidas importadas, ' . count($list) . ' en total' . ($skipped ? ", $skipped filas vacías ignoradas" : '') . '.';
                 if ($warn) $errors[] = 'Ignoradas: ' . implode('; ', array_slice($warn, 0, 8)) . (count($warn) > 8 ? '…' : '');
 

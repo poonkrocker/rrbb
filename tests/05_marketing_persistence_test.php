@@ -7,7 +7,7 @@ require_once RRBB_ROOT . '/_marketing_helpers.php';
 $cfg = rrbb_test_load_config();
 $pdo = rrbb_test_pdo($cfg);
 
-$entryKey  = '2099-12-31_test_ci';
+$entryKey  = 'pz_2099_a1b2c3d4e5';
 $year      = 2099;
 $weekStart = '2099-12-31';
 

@@ -95,8 +95,30 @@ if ($viewMode === 'not_found' || $isPersonalized) {
 $revealedRatings = [];
 if ($votesConfigured) {
     try {
-        $keysToLoad = ($viewMode === 'detail' && $detailPizza) ? [$detailPizza['key']] : $allKeys;
-        $revealedRatings = rrbbGetRevealedRatingsForVoter($pdo, $voterCtx, $keysToLoad);
+        $targetPizzas = ($viewMode === 'detail' && $detailPizza) ? [$detailPizza] : $pizzas;
+        $keysToLoad   = [];
+        $aliasToCanon = [];
+        foreach ($targetPizzas as $tpz) {
+            $pk = (string)($tpz['key'] ?? '');
+            if ($pk === '') continue;
+            $keysToLoad[] = $pk;
+            $aliasToCanon[$pk] = $pk;
+            foreach ($tpz['legacy_keys'] ?? [] as $lk) {
+                $lks = (string)$lk;
+                if ($lks !== '') {
+                    $keysToLoad[] = $lks;
+                    $aliasToCanon[$lks] ??= $pk;
+                }
+            }
+        }
+        $keysToLoad = array_values(array_unique($keysToLoad));
+        $rawRevealed = rrbbGetRevealedRatingsForVoter($pdo, $voterCtx, $keysToLoad);
+        foreach ($rawRevealed as $rk => $rv) {
+            $ck = $aliasToCanon[$rk] ?? $rk;
+            if (!isset($revealedRatings[$ck])) {
+                $revealedRatings[$ck] = $rv;
+            }
+        }
     } catch (Throwable $e) {
         error_log('archivo votes load: ' . $e->getMessage());
         $revealedRatings = [];

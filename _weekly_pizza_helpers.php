@@ -96,10 +96,46 @@ if (!function_exists('rrbbThursdaySundayWeek')) {
     }
 }
 
+if (!function_exists('rrbbArchivoIsImmutablePizzaId')) {
+    function rrbbArchivoIsImmutablePizzaId(string $key): bool {
+        return (bool)preg_match('/^pz_\d{4}_[a-f0-9]{8,16}$/', strtolower(trim($key)));
+    }
+}
+
+if (!function_exists('rrbbArchivoIsValidPizzaKey')) {
+    function rrbbArchivoIsValidPizzaKey(string $key): bool {
+        $k = strtolower(trim($key));
+        if ($k === '' || strlen($k) > 96) {
+            return false;
+        }
+        return rrbbArchivoIsImmutablePizzaId($k)
+            || (bool)preg_match('/^\d{4}-\d{2}-\d{2}_[a-z0-9][a-z0-9\-_]{0,108}$/', $k);
+    }
+}
+
+if (!function_exists('rrbbArchivoGeneratePizzaId')) {
+    function rrbbArchivoGeneratePizzaId(string $weekStart, ?string $deterministicSeed = null, array $usedIds = []): string {
+        $year = preg_match('/^(\d{4})-\d{2}-\d{2}$/', trim($weekStart), $m) ? $m[1] : date('Y');
+        if ($deterministicSeed !== null && $deterministicSeed !== '') {
+            $salt = 0;
+            do {
+                $payload   = 'rrbb-pizza-v1|' . $deterministicSeed . ($salt > 0 ? ('|' . $salt) : '');
+                $candidate = 'pz_' . $year . '_' . substr(hash('sha256', $payload), 0, 10);
+                $salt++;
+            } while (isset($usedIds[$candidate]));
+            return $candidate;
+        }
+        do {
+            $candidate = 'pz_' . $year . '_' . bin2hex(random_bytes(5));
+        } while (isset($usedIds[$candidate]));
+        return $candidate;
+    }
+}
+
 if (!function_exists('rrbbGetWeeklyPizzaMeta')) {
     /**
      * Mapa en site_settings['weekly_pizza_meta']:
-     *   { "<item_id>": { "week_start": "YYYY-MM-DD" (jueves), "is_weekly_pizza": true } }
+     *   { "<item_id>": { "week_start": "YYYY-MM-DD" (jueves), "is_weekly_pizza": true, "pizza_id": "pz_YYYY_...", "legacy_keys": [...], "ingredientes_filtro": [...] } }
      */
     function rrbbGetWeeklyPizzaMeta(PDO $pdo): array {
         try {
@@ -116,12 +152,22 @@ if (!function_exists('rrbbGetWeeklyPizzaMeta')) {
 
     function rrbbSaveWeeklyPizzaMeta(PDO $pdo, array $meta): void {
         try {
-            $st = $pdo->prepare("
-                INSERT INTO site_settings (setting_key, setting_value)
-                VALUES ('weekly_pizza_meta', ?)
-                ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)
-            ");
-            $st->execute([json_encode($meta, JSON_UNESCAPED_UNICODE)]);
+            $driver = strtolower((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
+            $json   = json_encode($meta, JSON_UNESCAPED_UNICODE);
+            if ($driver === 'sqlite') {
+                $st = $pdo->prepare("
+                    INSERT INTO site_settings (setting_key, setting_value)
+                    VALUES ('weekly_pizza_meta', ?)
+                    ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value
+                ");
+            } else {
+                $st = $pdo->prepare("
+                    INSERT INTO site_settings (setting_key, setting_value)
+                    VALUES ('weekly_pizza_meta', ?)
+                    ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)
+                ");
+            }
+            $st->execute([$json]);
         } catch (Throwable $e) {
             error_log('weekly_pizza_meta save: ' . $e->getMessage());
         }
@@ -131,11 +177,16 @@ if (!function_exists('rrbbGetWeeklyPizzaMeta')) {
         if ($itemId <= 0) return '';
         $meta = rrbbGetWeeklyPizzaMeta($pdo);
         $key  = (string)$itemId;
+        $existing = is_array($meta[$key] ?? null) ? $meta[$key] : [];
 
-        if (!$overwrite && !empty($meta[$key]['week_start'])) {
-            $meta[$key]['is_weekly_pizza'] = true;
+        if (!$overwrite && !empty($existing['week_start'])) {
+            $existing['is_weekly_pizza'] = true;
+            if (empty($existing['pizza_id']) || !rrbbArchivoIsImmutablePizzaId((string)$existing['pizza_id'])) {
+                $existing['pizza_id'] = rrbbArchivoGeneratePizzaId((string)$existing['week_start'], 'db|' . $itemId . '|' . $existing['week_start']);
+            }
+            $meta[$key] = $existing;
             rrbbSaveWeeklyPizzaMeta($pdo, $meta);
-            return (string)$meta[$key]['week_start'];
+            return (string)$existing['week_start'];
         }
 
         $tz = new DateTimeZone('America/Argentina/Cordoba');
@@ -144,10 +195,16 @@ if (!function_exists('rrbbGetWeeklyPizzaMeta')) {
             try { $dt = new DateTimeImmutable(trim($customDateYmd) . ' 12:00:00', $tz); } catch (Throwable $e) { $dt = null; }
         }
         $w = rrbbThursdaySundayWeek($dt);
-        $meta[$key] = [
-            'week_start'      => $w['thursday'],
-            'is_weekly_pizza' => true,
-        ];
+        $pizzaId = (!empty($existing['pizza_id']) && rrbbArchivoIsImmutablePizzaId((string)$existing['pizza_id']))
+            ? strtolower(trim((string)$existing['pizza_id']))
+            : rrbbArchivoGeneratePizzaId($w['thursday'], 'db|' . $itemId . '|' . $w['thursday']);
+
+        $updated = $existing;
+        $updated['week_start']      = $w['thursday'];
+        $updated['is_weekly_pizza'] = true;
+        $updated['pizza_id']        = $pizzaId;
+        $meta[$key]                 = $updated;
+
         rrbbSaveWeeklyPizzaMeta($pdo, $meta);
         return $w['thursday'];
     }

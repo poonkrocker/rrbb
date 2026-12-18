@@ -579,9 +579,28 @@ function rrbbMergeHomeConfigFromPost(array $existing, array $post, ?PDO $pdo = n
                 $cat       = rrbbArchivoLoadCatalog($pdo);
                 $validKeys = [];
                 foreach ($cat['pizzas'] ?? [] as $pz) {
-                    if (!empty($pz['key'])) $validKeys[(string)$pz['key']] = true;
+                    if (!empty($pz['key'])) {
+                        $pk = (string)$pz['key'];
+                        $validKeys[strtolower($pk)] = $pk;
+                        foreach ($pz['legacy_keys'] ?? [] as $lk) {
+                            $lks = strtolower(trim((string)$lk));
+                            if ($lks !== '' && !isset($validKeys[$lks])) {
+                                $validKeys[$lks] = $pk;
+                            }
+                        }
+                    }
                 }
-                $rawKeys = array_values(array_filter($rawKeys, static fn(string $k): bool => isset($validKeys[$k])));
+                $normalizedKeys = [];
+                foreach ($rawKeys as $rk) {
+                    $lk = strtolower(trim($rk));
+                    if ($lk !== '' && isset($validKeys[$lk])) {
+                        $canon = $validKeys[$lk];
+                        if (!in_array($canon, $normalizedKeys, true)) {
+                            $normalizedKeys[] = $canon;
+                        }
+                    }
+                }
+                $rawKeys = $normalizedKeys;
             }
             $cfg['semanales']['pizza_keys'] = $rawKeys;
         }
@@ -694,7 +713,14 @@ function rrbbResolveHomeWeeklyCarousel(PDO $pdo, array $semanalesCfg, ?array $pr
     $byKey   = [];
     foreach ($all as $pz) {
         if (!empty($pz['key'])) {
-            $byKey[(string)$pz['key']] = $pz;
+            $pk = strtolower((string)$pz['key']);
+            $byKey[$pk] = $pz;
+            foreach ($pz['legacy_keys'] ?? [] as $lk) {
+                $lks = strtolower(trim((string)$lk));
+                if ($lks !== '' && !isset($byKey[$lks])) {
+                    $byKey[$lks] = $pz;
+                }
+            }
         }
     }
 
@@ -715,10 +741,14 @@ function rrbbResolveHomeWeeklyCarousel(PDO $pdo, array $semanalesCfg, ?array $pr
     $seenKeys   = [];
     $wantedKeys = is_array($semanalesCfg['pizza_keys'] ?? null) ? $semanalesCfg['pizza_keys'] : [];
     foreach ($wantedKeys as $wk) {
-        $wkStr = (string)$wk;
-        if ($wkStr !== '' && isset($byKey[$wkStr]) && !isset($seenKeys[$wkStr])) {
-            $seenKeys[$wkStr] = true;
-            $pool[] = $byKey[$wkStr];
+        $wkStr = strtolower(trim((string)$wk));
+        if ($wkStr !== '' && isset($byKey[$wkStr])) {
+            $pz     = $byKey[$wkStr];
+            $canonK = strtolower((string)($pz['key'] ?? $wkStr));
+            if (!isset($seenKeys[$canonK])) {
+                $seenKeys[$canonK] = true;
+                $pool[] = $pz;
+            }
         }
     }
 

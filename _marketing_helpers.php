@@ -68,10 +68,26 @@ if (!function_exists('rrbbMarketingValidateEntryKey')) {
         if ($key === '' || strlen($key) > 120) {
             return '';
         }
-        if (!preg_match('/^\d{4}-\d{2}-\d{2}_[a-z0-9][a-z0-9\-_]{0,108}$/', $key)) {
-            return '';
+        if (preg_match('/^pz_\d{4}_[a-f0-9]{8,16}$/', $key)) {
+            return $key;
         }
-        return $key;
+        if (preg_match('/^\d{4}-\d{2}-\d{2}_[a-z0-9][a-z0-9\-_]{0,108}$/', $key)) {
+            return $key;
+        }
+        return '';
+    }
+}
+
+if (!function_exists('rrbbMarketingExtractYearFromKey')) {
+    function rrbbMarketingExtractYearFromKey(string $entryKey): int {
+        $key = strtolower(trim($entryKey));
+        if (preg_match('/^pz_(\d{4})_[a-f0-9]{8,16}$/', $key, $m)) {
+            return (int)$m[1];
+        }
+        if (preg_match('/^(\d{4})-\d{2}-\d{2}_/', $key, $m)) {
+            return (int)$m[1];
+        }
+        return 0;
     }
 }
 
@@ -1047,7 +1063,13 @@ if (!function_exists('rrbbMarketingDeleteCreative')) {
             throw new InvalidArgumentException('Identificador o clave de edición inválidos.');
         }
 
-        $sourceYear = (int)substr($entryKey, 0, 4);
+        $sourceYear = rrbbMarketingExtractYearFromKey($entryKey);
+        $stYear     = $pdo->prepare("SELECT source_year FROM weekly_pizza_creatives WHERE id = ? AND entry_key = ? LIMIT 1");
+        $stYear->execute([$id, $entryKey]);
+        $dbSourceYear = (int)($stYear->fetchColumn() ?: 0);
+        if ($dbSourceYear >= 2022 && $dbSourceYear <= 2100) {
+            $sourceYear = $dbSourceYear;
+        }
         $dirInfo    = rrbbMarketingEnsureEntryDir($sourceYear, $entryKey);
         $lockHandle = rrbbMarketingAcquireEntryLock($dirInfo['abs']);
         $forUpdate  = rrbbMarketingSelectForUpdateClause($pdo);

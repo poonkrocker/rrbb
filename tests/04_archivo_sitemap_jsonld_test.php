@@ -14,6 +14,13 @@ rrbb_test_assert(count($indexable) >= 1, 'Expected at least 1 indexable pizza in
 $sample = $indexable[0];
 $sampleUrlPath = (string)$sample['url_path']; // e.g. /archivo/2026/slug
 $sampleKey     = (string)$sample['key'];
+rrbb_test_assert(
+    preg_match('/^pz_\d{4}_[a-f0-9]{10}$/', $sampleKey) === 1,
+    'Expected canonical catalog key to be immutable pizza_id, got: ' . $sampleKey
+);
+$sampleLegacyKeys = array_values((array)($sample['legacy_keys'] ?? []));
+rrbb_test_assert(count($sampleLegacyKeys) >= 1, 'Expected sample catalog entry to preserve legacy_keys');
+$sampleLegacyKey = (string)$sampleLegacyKeys[0];
 
 // Helper to parse all JSON-LD blocks from HTML
 $extractJsonLd = static function (string $html): array {
@@ -79,11 +86,18 @@ $slashRes = rrbb_http_request('GET', $sampleUrlPath . '/', ['follow' => false]);
 rrbb_test_assert_equals(301, $slashRes['status'], 'Trailing slash must redirect 301');
 rrbb_test_assert_equals($sampleUrlPath, $slashRes['headers']['location'] ?? '', 'Trailing slash 301 target mismatch');
 
-$legacyRes = rrbb_http_request('GET', '/archivo?pizza=' . rawurlencode($sampleKey), ['follow' => false]);
+$legacyRes = rrbb_http_request('GET', '/archivo?pizza=' . rawurlencode($sampleLegacyKey), ['follow' => false]);
 rrbb_test_assert_equals(301, $legacyRes['status'], 'Legacy ?pizza=key must redirect 301');
 rrbb_test_assert(
     strpos((string)($legacyRes['headers']['location'] ?? ''), $sampleUrlPath) !== false,
     'Legacy ?pizza=key 301 target mismatch'
+);
+
+$idRes = rrbb_http_request('GET', '/archivo?pizza=' . rawurlencode($sampleKey), ['follow' => false]);
+rrbb_test_assert_equals(301, $idRes['status'], 'Immutable ?pizza=id must redirect 301');
+rrbb_test_assert(
+    strpos((string)($idRes['headers']['location'] ?? ''), $sampleUrlPath) !== false,
+    'Immutable ?pizza=id 301 target mismatch'
 );
 
 // 5. Real HTTP 404 for nonexistent pizza + noindex + zero JSON-LD

@@ -68,8 +68,10 @@ if (!rrbbVotesIsConfigured($votesConfig)) {
 try {
     $catalog = rrbbArchivoLoadCatalog($pdo);
     $matched = null;
+    $reqNorm = strtolower($pizzaKey);
+    $canonKey = $catalog['key_map'][$reqNorm] ?? '';
     foreach ($catalog['pizzas'] as $pz) {
-        if ($pz['key'] === $pizzaKey) {
+        if (strtolower((string)$pz['key']) === ($canonKey !== '' ? $canonKey : $reqNorm)) {
             $matched = $pz;
             break;
         }
@@ -81,11 +83,12 @@ try {
         exit;
     }
 
-    $voterCtx = rrbbGetVoterContext($votesConfig, true);
+    $canonicalKey = (string)$matched['key'];
+    $voterCtx     = rrbbGetVoterContext($votesConfig, true);
 
     $res = rrbbCastPizzaVote(
         $pdo,
-        $pizzaKey,
+        $canonicalKey,
         $matched['db_id'] !== null ? (int)$matched['db_id'] : null,
         (int)$rating,
         $voterCtx

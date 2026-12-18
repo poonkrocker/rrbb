@@ -19,6 +19,8 @@ Las migraciones se ejecutan en estricto orden lexicográfico por nombre de archi
    - Asegura `store_orders` y agrega columnas de atribución comercial (`session_id`, `utm_source`, `utm_medium`, `utm_campaign`, `click_id`) más `idx_session_id`.
 5. `005_add_menu_item_no_delivery.sql`
    - Agrega de forma condicional e idempotente `menu_items.no_delivery TINYINT(1) NOT NULL DEFAULT 0` para habilitar productos de Tienda que no requieren retiro ni envío (`sin_entrega`).
+6. `006_migrate_pizza_identities.sql`
+   - Remapea de forma idempotente claves legadas (`YYYY-MM-DD_slug`) a identificadores históricos inmutables (`pz_YYYY_<10hex>`) en `weekly_pizza_votes`, `weekly_pizza_creatives`, `home_config.semanales.pizza_keys`, `weekly_pizza_meta` y `archivo_slug_redirects`. (Para respaldar `data/pizzas_semana_*.json` manualmente, usar `php migrations/migrate_pizza_identities.php --apply-json`.)
 
 ## Comandos de ejecución
 

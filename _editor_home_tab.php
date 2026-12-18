@@ -33,7 +33,13 @@ foreach ($__wk_catalog_pizzas as $__wp) {
     if (!is_array($__wp)) continue;
     $__wkKey = (string)($__wp['key'] ?? '');
     if ($__wkKey === '') continue;
-    $__wk_by_key[$__wkKey] = $__wp;
+    $__wk_by_key[strtolower($__wkKey)] = $__wp;
+    foreach ($__wp['legacy_keys'] ?? [] as $__lk) {
+        $__lks = strtolower(trim((string)$__lk));
+        if ($__lks !== '' && !isset($__wk_by_key[$__lks])) {
+            $__wk_by_key[$__lks] = $__wp;
+        }
+    }
     $__wkIngLabels = [];
     if (is_array($__wp['ingredients'] ?? null)) {
         foreach ($__wp['ingredients'] as $__wIng) {
@@ -64,10 +70,16 @@ foreach ($__wk_catalog_pizzas as $__wp) {
 }
 $__sem_keys        = is_array($__sem['pizza_keys'] ?? null) ? $__sem['pizza_keys'] : [];
 $__selected_weekly = [];
+$__seen_sem_canon  = [];
 foreach ($__sem_keys as $__sk) {
-    $__sk = (string)$__sk;
-    if ($__sk !== '' && isset($__wk_by_key[$__sk])) {
-        $__selected_weekly[] = $__wk_by_key[$__sk];
+    $__skLow = strtolower(trim((string)$__sk));
+    if ($__skLow !== '' && isset($__wk_by_key[$__skLow])) {
+        $__wpObj  = $__wk_by_key[$__skLow];
+        $__cKey   = (string)($__wpObj['key'] ?? $__skLow);
+        if (!isset($__seen_sem_canon[$__cKey])) {
+            $__seen_sem_canon[$__cKey] = true;
+            $__selected_weekly[] = $__wpObj;
+        }
     }
 }
 

@@ -71,6 +71,17 @@ if (!function_exists('rrbbArchivoBuildPizzaKey')) {
     }
 }
 
+if (!function_exists('rrbbArchivoResolveCanonicalKey')) {
+    function rrbbArchivoResolveCanonicalKey(array $catalog, string $rawKey): string {
+        $k = strtolower(trim($rawKey));
+        if ($k === '') return '';
+        if (!empty($catalog['key_map'][$k])) {
+            return (string)$catalog['key_map'][$k];
+        }
+        return '';
+    }
+}
+
 if (!function_exists('rrbbNormalizeDietText')) {
     function rrbbNormalizeDietText(string $s): string {
         $s = mb_strtolower($s, 'UTF-8');
@@ -481,6 +492,8 @@ if (!function_exists('rrbbArchivoLoadCatalog')) {
 
         $pizzas         = [];
         $coveredKeys    = [];
+        $coveredLegacy  = [];
+        $keyMap         = [];
         $coveredDbWeeks = [];
         $ingStats       = []; // slug => ['count' => int, 'labels' => [label => count]]
 
@@ -495,24 +508,72 @@ if (!function_exists('rrbbArchivoLoadCatalog')) {
             array $rawFilter = [],
             ?bool $manualVeg = null,
             string $explicitSlug = '',
-            array $previousSlugsRaw = []
+            array $previousSlugsRaw = [],
+            string $explicitPizzaId = '',
+            array $legacyKeysRaw = [],
+            string $fallbackSeed = ''
         ) use (
             $todayYmd,
             $docRoot,
+            $weeklyMeta,
             &$ingCache,
             &$pizzas,
             &$coveredKeys,
+            &$coveredLegacy,
+            &$keyMap,
             &$coveredDbWeeks,
             &$ingStats
         ): void {
-            $pizzaKey = rrbbArchivoBuildPizzaKey($weekStart, $name);
-            if (isset($coveredKeys[$pizzaKey])) {
+            $derivedLegacyKey = rrbbArchivoBuildPizzaKey($weekStart, $name);
+            $dbId             = $dbRow ? (int)$dbRow['id'] : null;
+            $dbMeta           = ($dbId !== null && isset($weeklyMeta[(string)$dbId]) && is_array($weeklyMeta[(string)$dbId]))
+                ? $weeklyMeta[(string)$dbId]
+                : [];
+
+            $candId = strtolower(trim($explicitPizzaId));
+            if ($candId === '' && !empty($dbMeta['pizza_id'])) {
+                $candId = strtolower(trim((string)$dbMeta['pizza_id']));
+            }
+            if ($candId !== '' && rrbbArchivoIsImmutablePizzaId($candId) && !isset($coveredKeys[$candId])) {
+                $pizzaId = $candId;
+            } else {
+                $seed    = ($fallbackSeed !== '') ? $fallbackSeed : ($weekStart . '|' . rrbbArchivoNormName($name));
+                $pizzaId = rrbbArchivoGeneratePizzaId($weekStart, $seed, $coveredKeys);
+            }
+
+            if (isset($coveredKeys[$pizzaId]) || ($derivedLegacyKey !== '' && isset($coveredLegacy[$derivedLegacyKey]))) {
                 return;
             }
 
-            $dbId = $dbRow ? (int)$dbRow['id'] : null;
             if ($dbId !== null) {
                 $coveredDbWeeks[$dbId][$weekStart] = true;
+            }
+
+            $legacyKeys = [];
+            $addLegacyKey = static function (string $rk) use (&$legacyKeys, $pizzaId): void {
+                $lk = strtolower(trim($rk));
+                if ($lk === '' || $lk === $pizzaId || strlen($lk) > 120) {
+                    return;
+                }
+                if (!in_array($lk, $legacyKeys, true)) {
+                    $legacyKeys[] = $lk;
+                }
+            };
+            foreach ($legacyKeysRaw as $rk) {
+                if (is_string($rk) || is_numeric($rk)) {
+                    $addLegacyKey((string)$rk);
+                }
+            }
+            if (!empty($dbMeta['legacy_keys']) && is_array($dbMeta['legacy_keys'])) {
+                foreach ($dbMeta['legacy_keys'] as $rk) {
+                    if (is_string($rk) || is_numeric($rk)) {
+                        $addLegacyKey((string)$rk);
+                    }
+                }
+            }
+            $addLegacyKey($derivedLegacyKey);
+            if ($dbRow && trim((string)($dbRow['name'] ?? '')) !== '') {
+                $addLegacyKey(rrbbArchivoBuildPizzaKey($weekStart, (string)$dbRow['name']));
             }
 
             $dates = rrbbArchivoFormatDates($weekStart, $weekEnd);
@@ -523,9 +584,12 @@ if (!function_exists('rrbbArchivoLoadCatalog')) {
                 $cleanDesc = trim((string)($dbRow['description'] ?? ''));
             }
 
-            // Resolver ingredientes (JSON -> caché DeepSeek -> fallback local; sin llamadas de red)
-            // Si el JSON trae ingredientes_filtro (agrupacion generica), eso gobierna filtros y chips;
+            // Resolver ingredientes (JSON/meta -> caché DeepSeek -> fallback local; sin llamadas de red)
+            // Si el JSON o meta trae ingredientes_filtro (agrupacion generica), eso gobierna filtros y chips;
             // la lista completa (ingredientes) queda como detalle de la ficha.
+            if (empty($rawFilter) && !empty($dbMeta['ingredientes_filtro']) && is_array($dbMeta['ingredientes_filtro'])) {
+                $rawFilter = $dbMeta['ingredientes_filtro'];
+            }
             $ingInput = !empty($rawFilter) ? $rawFilter : $rawIngs;
             if (empty($ingInput) && $cleanDesc !== '') {
                 $hash = sha1(mb_strtolower($cleanDesc, 'UTF-8'));
@@ -587,31 +651,43 @@ if (!function_exists('rrbbArchivoLoadCatalog')) {
                 }
             }
 
-            $coveredKeys[$pizzaKey] = true;
+            $coveredKeys[$pizzaId] = true;
+            $keyMap[$pizzaId]      = $pizzaId;
+            if ($derivedLegacyKey !== '') {
+                $coveredLegacy[$derivedLegacyKey] = true;
+            }
+            foreach ($legacyKeys as $lk) {
+                if (!isset($keyMap[$lk])) {
+                    $keyMap[$lk] = $pizzaId;
+                }
+            }
+
             $pizzas[] = [
-                'key'           => $pizzaKey,
-                'db_id'         => $dbId,
-                'name'          => $name,
+                'pizza_id'       => $pizzaId,
+                'key'            => $pizzaId,
+                'legacy_keys'    => $legacyKeys,
+                'db_id'          => $dbId,
+                'name'           => $name,
                 'requested_slug' => $explicitSlug !== '' ? rrbbSlugify($explicitSlug, '') : '',
                 'previous_slugs' => $prevSlugs,
-                'year'          => (int)substr($weekStart, 0, 4),
-                'week_start'    => $weekStart,
-                'week_end'      => $dates['week_end'],
-                'week_short'    => $dates['week_short'],
-                'week_label'    => $dates['week_label'],
-                'lastmod'       => $pizzaLastmod,
-                'description'   => $cleanDesc,
-                'ingredients'   => $ingList,
+                'year'           => (int)substr($weekStart, 0, 4),
+                'week_start'     => $weekStart,
+                'week_end'       => $dates['week_end'],
+                'week_short'     => $dates['week_short'],
+                'week_label'     => $dates['week_label'],
+                'lastmod'        => $pizzaLastmod,
+                'description'    => $cleanDesc,
+                'ingredients'    => $ingList,
                 'ingredients_detail' => !empty($rawFilter)
                     ? array_values(array_filter(array_map(static fn($v) => is_scalar($v) ? trim((string)$v) : '', $rawIngs), static fn($v) => $v !== ''))
                     : [],
-                'img'           => $imgInfo['src'],
-                'img_srcset'    => $imgInfo['srcset'],
-                'img_alt'       => $imgAlt,
-                'has_photo'     => $imgInfo['has_photo'],
-                'has_vegan'     => $dbRow ? !empty($dbRow['has_vegan_option']) : false,
-                'is_vegetarian' => $vegInfo['is_vegetarian'],
-                'is_current'    => $isCurrent,
+                'img'            => $imgInfo['src'],
+                'img_srcset'     => $imgInfo['srcset'],
+                'img_alt'        => $imgAlt,
+                'has_photo'      => $imgInfo['has_photo'],
+                'has_vegan'      => $dbRow ? !empty($dbRow['has_vegan_option']) : false,
+                'is_vegetarian'  => $vegInfo['is_vegetarian'],
+                'is_current'     => $isCurrent,
             ];
         };
 
@@ -642,17 +718,34 @@ if (!function_exists('rrbbArchivoLoadCatalog')) {
                 $jsonImg = trim((string)($entry['image_url'] ?? ''));
                 $rawImg  = $dbImg !== '' ? $dbImg : $jsonImg;
 
-                $rawIngs = is_array($entry['ingredientes'] ?? null) ? $entry['ingredientes'] : [];
+                $rawIngs   = is_array($entry['ingredientes'] ?? null) ? $entry['ingredientes'] : [];
                 $rawFilter = is_array($entry['ingredientes_filtro'] ?? null) ? $entry['ingredientes_filtro'] : [];
-                $desc    = trim((string)($entry['descripcion'] ?? ''));
-                $weekEnd = trim((string)($entry['semana_fin'] ?? ''));
+                $desc      = trim((string)($entry['descripcion'] ?? ''));
+                $weekEnd   = trim((string)($entry['semana_fin'] ?? ''));
                 $manualVeg = (array_key_exists('vegetariana', $entry) && is_bool($entry['vegetariana']))
                     ? $entry['vegetariana']
                     : null;
-                $explicitSlug = is_string($entry['slug'] ?? null) ? trim((string)$entry['slug']) : '';
-                $prevSlugsArr = is_array($entry['previous_slugs'] ?? null) ? $entry['previous_slugs'] : [];
+                $explicitSlug    = is_string($entry['slug'] ?? null) ? trim((string)$entry['slug']) : '';
+                $prevSlugsArr    = is_array($entry['previous_slugs'] ?? null) ? $entry['previous_slugs'] : [];
+                $explicitPizzaId = is_string($entry['pizza_id'] ?? null) ? trim((string)$entry['pizza_id']) : '';
+                $legacyKeysArr   = is_array($entry['legacy_keys'] ?? null) ? $entry['legacy_keys'] : [];
 
-                $registerEntry($name, $weekStart, $weekEnd, $desc, $rawIngs, $rawImg, $dbRow, $rawFilter, $manualVeg, $explicitSlug, $prevSlugsArr);
+                $registerEntry(
+                    $name,
+                    $weekStart,
+                    $weekEnd,
+                    $desc,
+                    $rawIngs,
+                    $rawImg,
+                    $dbRow,
+                    $rawFilter,
+                    $manualVeg,
+                    $explicitSlug,
+                    $prevSlugsArr,
+                    $explicitPizzaId,
+                    $legacyKeysArr,
+                    $weekStart . '|' . rrbbArchivoNormName($name)
+                );
             }
         }
 
@@ -676,7 +769,14 @@ if (!function_exists('rrbbArchivoLoadCatalog')) {
                 (string)($dbRow['description'] ?? ''),
                 [],
                 (string)($dbRow['image_url'] ?? ''),
-                $dbRow
+                $dbRow,
+                is_array($meta['ingredientes_filtro'] ?? null) ? $meta['ingredientes_filtro'] : [],
+                null,
+                is_string($meta['slug'] ?? null) ? trim((string)$meta['slug']) : '',
+                is_array($meta['previous_slugs'] ?? null) ? $meta['previous_slugs'] : [],
+                is_string($meta['pizza_id'] ?? null) ? trim((string)$meta['pizza_id']) : '',
+                is_array($meta['legacy_keys'] ?? null) ? $meta['legacy_keys'] : [],
+                'db|' . $id . '|' . $thu
             );
         }
 
@@ -786,6 +886,7 @@ if (!function_exists('rrbbArchivoLoadCatalog')) {
 
         return [
             'pizzas'      => $pizzas,
+            'key_map'     => $keyMap,
             'ingredients' => $ingredients,
             'years'       => $years,
             'stats'       => [
@@ -826,7 +927,14 @@ if (!function_exists('rrbbArchivoResolvePizzaRoute')) {
         $byKey   = [];
         $byRoute = [];
         foreach ($pizzas as $pz) {
-            $byKey[(string)$pz['key']] = $pz;
+            $pk = strtolower((string)$pz['key']);
+            $byKey[$pk] = $pz;
+            foreach ($pz['legacy_keys'] ?? [] as $lkAlias) {
+                $lka = strtolower(trim((string)$lkAlias));
+                if ($lka !== '' && !isset($byKey[$lka])) {
+                    $byKey[$lka] = $pz;
+                }
+            }
             $byRoute[(int)$pz['year'] . '/' . strtolower((string)$pz['slug'])] = $pz;
         }
 
@@ -843,15 +951,19 @@ if (!function_exists('rrbbArchivoResolvePizzaRoute')) {
         }
 
         if ($legacyKey !== null && trim($legacyKey) !== '') {
-            $lk = trim($legacyKey);
-            if (isset($byKey[$lk])) {
-                return ['status' => 'redirect', 'pizza' => $byKey[$lk], 'target' => $byKey[$lk]['url_path']];
+            $lk      = trim($legacyKey);
+            $lkLower = strtolower($lk);
+            if (isset($byKey[$lkLower])) {
+                return ['status' => 'redirect', 'pizza' => $byKey[$lkLower], 'target' => $byKey[$lkLower]['url_path']];
             }
-            if (isset($redirectsMap[$lk])) {
-                $mapped = ltrim((string)$redirectsMap[$lk], '/');
+            $redirDst = $redirectsMap[$lk] ?? ($redirectsMap[$lkLower] ?? null);
+            if ($redirDst !== null) {
+                $dstRaw      = (string)$redirDst;
+                $dstLower    = strtolower(trim($dstRaw));
+                $mapped      = ltrim($dstRaw, '/');
                 $mappedRoute = preg_replace('#^archivo/#', '', $mapped);
-                if (isset($byKey[(string)$redirectsMap[$lk]])) {
-                    $tp = $byKey[(string)$redirectsMap[$lk]];
+                if (isset($byKey[$dstLower])) {
+                    $tp = $byKey[$dstLower];
                     return ['status' => 'redirect', 'pizza' => $tp, 'target' => $tp['url_path']];
                 }
                 if (isset($byRoute[strtolower((string)$mappedRoute)])) {

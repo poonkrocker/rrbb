@@ -334,8 +334,8 @@ if (!function_exists('rrbbCastPizzaVote')) {
             ];
         }
 
-        $pizzaKey = trim($pizzaKey);
-        if ($pizzaKey === '' || strlen($pizzaKey) > 96) {
+        $pizzaKey = strtolower(trim($pizzaKey));
+        if ($pizzaKey === '' || strlen($pizzaKey) > 96 || !preg_match('/^[a-z0-9][a-z0-9\-_]{2,95}$/', $pizzaKey)) {
             return ['ok' => false, 'code' => 400, 'error' => 'Pizza inválida.'];
         }
         if ($rating < 1 || $rating > 5) {
