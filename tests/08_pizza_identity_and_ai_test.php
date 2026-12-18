@@ -259,10 +259,112 @@ try {
         rrbb_test_assert_equals(0, (int)$mig2['votes_deduped'], 'Idempotent second run must dedupe 0 votes');
         rrbb_test_assert_equals(0, (int)$mig2['creatives_migrated'], 'Idempotent second run must remap 0 creatives');
         rrbb_test_assert_equals(0, (int)$mig2['home_keys_migrated'], 'Idempotent second run must change 0 home keys');
+
+        // 5. Simplified Archive filter ingredients: normalization, fallback, cache hit, and item/JSON sync
+        $vocabTest = rrbbCollectArchiveFilterVocabulary($sq, $tmpDir1);
+        rrbb_test_assert(in_array('Queso azul', $vocabTest, true), 'Base vocabulary must include Queso azul');
+        rrbb_test_assert(in_array('Muzzarella', $vocabTest, true), 'Base vocabulary must include Muzzarella');
+
+        $normSynonyms = rrbbNormalizeFilterIngredientsList(
+            ['roquefort', 'mozzarella fior di latte', 'champiñones', 'prosciutto', 'aceitunas negras', 'tomates cherry'],
+            $vocabTest
+        );
+        rrbb_test_assert_equals(
+            ['Queso azul', 'Muzzarella', 'Hongos', 'Jamón crudo', 'Aceitunas', 'Tomate'],
+            $normSynonyms,
+            'Synonym normalization for Archive filters mismatch'
+        );
+
+        $complexDesc = 'Base de salsa pomodoro orgánico, mozzarella fior di latte, cebolla morada caramelizada al aceto, queso azul artesanal, portobellos asados y panceta crocante.';
+        $simplified  = rrbbSimplifyFilterIngredientsFallback($complexDesc, $vocabTest);
+        rrbb_test_assert_equals(
+            ['Salsa de tomate', 'Muzzarella', 'Cebolla', 'Queso azul', 'Hongos', 'Panceta'],
+            $simplified,
+            'Fallback simplification must produce generic canonical Archive tags'
+        );
+
+        // Cache hit verification on SQLite
+        $cachedPizzaName = 'Especial Cache DeepSeek';
+        $cachedPizzaDesc = 'Queso brie fundido, peras asadas, nueces tostadas y miel picante.';
+        $cacheHash       = sha1(mb_strtolower($cachedPizzaName . '|' . $cachedPizzaDesc, 'UTF-8'));
+        rrbbSaveFilterIngredientCache($sq, [
+            $cacheHash => ['Brie', 'Pera', 'Nueces', 'Miel'],
+        ]);
+        $aiCachedRes = rrbbExtractFilterIngredientsWithDeepSeek($sq, ['disable_external_sync' => true], $cachedPizzaName, $cachedPizzaDesc, $vocabTest, false);
+        rrbb_test_assert($aiCachedRes['ok'] === true, 'Cached filter extraction must succeed');
+        rrbb_test_assert_equals('cache', $aiCachedRes['source'], 'Expected cache hit on pre-seeded description');
+        rrbb_test_assert_equals(['Brie', 'Pera', 'Nueces', 'Miel'], $aiCachedRes['ingredients'], 'Cached filter tags mismatch');
+
+        // Uncached offline extraction falls back safely
+        $aiFallbackRes = rrbbExtractFilterIngredientsWithDeepSeek(
+            $sq,
+            ['disable_external_sync' => true],
+            'Roquefortada',
+            'Salsa fileto, muzzarella, roquefort y hojas frescas de rúcula.',
+            $vocabTest,
+            true
+        );
+        rrbb_test_assert($aiFallbackRes['ok'] === true, 'Fallback filter extraction must succeed');
+        rrbb_test_assert_equals('fallback', $aiFallbackRes['source'], 'Expected fallback source when external sync disabled');
+        rrbb_test_assert_equals(['Salsa de tomate', 'Muzzarella', 'Queso azul', 'Rúcula'], $aiFallbackRes['ingredients'], 'Fallback filter output mismatch');
+
+        // Persist filter ingredients to weekly_pizza_meta + JSON and confirm Archive catalog picks them up
+        $sq->exec("INSERT INTO menu_items (id, name, description, image_url, is_visible, is_weekly_special, weekly_special_text) VALUES (77, 'Fugazzeta Humo', 'Cebolla y humo', 'https://example.com/77.jpg', 1, 1, '¡Pizza de la semana!')");
+        $sq2->exec("INSERT INTO menu_items (id, name, description, image_url, is_visible, is_weekly_special, weekly_special_text) VALUES (77, 'Fugazzeta Humo', 'Cebolla caramelizada y provolone ahumado.', 'https://example.com/fuga.jpg', 1, 1, '¡Pizza de la semana!')");
+        rrbbSaveWeeklyPizzaMeta($sq2, ['77' => ['week_start' => '2026-05-07', 'is_weekly_pizza' => true, 'pizza_id' => $expectedId2]]);
+        $savedList = rrbbSaveWeeklyFilterIngredientsForItem($sq2, 77, ['mozzarella fior di latte', 'cebolla caramelizada', 'provolone'], $tmpDir2, true);
+        rrbb_test_assert_equals(['Muzzarella', 'Cebolla', 'Provolone'], $savedList, 'Saved simplified filter list mismatch');
+        $catAfterFilt = rrbbArchivoLoadCatalog($sq2, $tmpDir2);
+        rrbb_test_assert_equals(1, count($catAfterFilt['pizzas']), 'Catalog count mismatch after filter save');
+        $ingLabelsLoaded = array_map(static fn(array $x): string => (string)$x['label'], $catAfterFilt['pizzas'][0]['ingredients']);
+        rrbb_test_assert_equals(['Muzzarella', 'Cebolla', 'Provolone'], $ingLabelsLoaded, 'Catalog must load saved simplified filter tags');
     }
 } finally {
     $removeTree($tmpDir1);
     $removeTree($tmpDir2);
 }
+
+// 6. Endpoint HTTP POST /editor.php action=extract_filter_ingredients_ai (auth, CSRF y respuesta JSON)
+$unauthAi = rrbb_http_request('POST', '/editor.php', [
+    'follow'  => false,
+    'headers' => ['Content-Type: application/x-www-form-urlencoded'],
+    'body'    => 'action=extract_filter_ingredients_ai&name=Test&description=Muzzarella',
+]);
+rrbb_test_assert_equals(302, $unauthAi['status'], 'Unauthenticated AI extraction must redirect to login');
+
+$aiSessId   = 'ciai' . bin2hex(random_bytes(10));
+$aiCsrfTok  = 'ci-ai-csrf-' . bin2hex(random_bytes(6));
+$sessCmd    = escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg(
+    'session_id("' . $aiSessId . '"); session_start(); $_SESSION["admin_id"] = 1; $_SESSION["csrf_token"] = "' . $aiCsrfTok . '"; session_write_close();'
+);
+exec($sessCmd, $sOut, $sEc);
+rrbb_test_assert_equals(0, $sEc, 'Failed creating temporary admin session for AI endpoint check');
+
+$badCsrfAi = rrbb_http_request('POST', '/editor.php', [
+    'follow'  => false,
+    'cookie'  => 'PHPSESSID=' . $aiSessId,
+    'headers' => ['Content-Type: application/x-www-form-urlencoded'],
+    'body'    => 'action=extract_filter_ingredients_ai&csrf_token=wrong&name=Test&description=Muzzarella',
+]);
+rrbb_test_assert_equals(403, $badCsrfAi['status'], 'AI extraction with invalid CSRF must return 403');
+
+$okAi = rrbb_http_request('POST', '/editor.php', [
+    'follow'  => false,
+    'cookie'  => 'PHPSESSID=' . $aiSessId,
+    'headers' => ['Content-Type: application/x-www-form-urlencoded'],
+    'body'    => http_build_query([
+        'action'      => 'extract_filter_ingredients_ai',
+        'csrf_token'  => $aiCsrfTok,
+        'name'        => 'Azul Clásica',
+        'description' => 'Salsa de tomate, muzzarella fior di latte, roquefort artesanal y hojas frescas de rúcula.',
+        'force'       => '1',
+    ]),
+]);
+rrbb_test_assert_equals(200, $okAi['status'], 'Authenticated AI extraction with valid CSRF must return 200');
+$okAiJson = json_decode($okAi['body'], true);
+rrbb_test_assert(is_array($okAiJson) && !empty($okAiJson['ok']), 'AI extraction response must return ok=true JSON');
+$aiIngs = is_array($okAiJson['ingredients'] ?? null) ? $okAiJson['ingredients'] : [];
+rrbb_test_assert(in_array('Queso azul', $aiIngs, true), 'AI extraction must map roquefort -> Queso azul');
+rrbb_test_assert(in_array('Rúcula', $aiIngs, true), 'AI extraction must extract Rúcula');
 
 echo "08_pizza_identity_and_ai_test: OK\n";

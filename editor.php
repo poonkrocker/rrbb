@@ -959,8 +959,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             applyItemExcludedExtrasFromPost($pdo, $item_id);
 
             // Si es Pizza de la semana, registrar su ventana Jue-Dom automáticamente
-            if ($is_weekly_special && stripos(mb_strtolower($weekly_special_text, 'UTF-8'), 'semana') !== false) {
+            $isWeeklyPizzaItem = ($is_weekly_special && stripos(mb_strtolower($weekly_special_text, 'UTF-8'), 'semana') !== false);
+            if ($isWeeklyPizzaItem) {
                 rrbbRecordWeeklyPizzaWeek($pdo, $item_id, null, false);
+            }
+
+            // Guardar ingredientes simplificados para filtros del Archivo público
+            $rawArchivoFilt     = (string)($_POST['archivo_filter_ingredients'] ?? '');
+            $touchedArchivoFilt = !empty($_POST['archivo_filter_ingredients_touched']);
+            $parsedArchivoFilt  = array_values(array_filter(array_map('trim', preg_split('/[,;\r\n]+/', $rawArchivoFilt) ?: [])));
+            if (!empty($parsedArchivoFilt)) {
+                rrbbSaveWeeklyFilterIngredientsForItem($pdo, $item_id, $parsedArchivoFilt);
+                touchSeoLastmod($pdo, 'archivo');
+            } elseif (!$touchedArchivoFilt && $isWeeklyPizzaItem && $description !== '') {
+                $aiFiltRes = rrbbExtractFilterIngredientsWithDeepSeek($pdo, $config ?? null, $name, $description);
+                if (!empty($aiFiltRes['ingredients'])) {
+                    rrbbSaveWeeklyFilterIngredientsForItem($pdo, $item_id, $aiFiltRes['ingredients']);
+                    touchSeoLastmod($pdo, 'archivo');
+                }
             }
 
             // Sincronización automática con Pizzalog (crea el producto si aún no existe)
@@ -1082,6 +1098,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         } elseif ($action === 'weekly_board_save_filter') {
             $y      = (int)($_POST['year'] ?? 0);
             $idx    = isset($_POST['idx']) ? (int)$_POST['idx'] : -1;
+            $dbId   = (int)($_POST['db_id'] ?? 0);
             $isAjax = !empty($_POST['ajax']);
             $raw    = (string)($_POST['ingredientes_filtro'] ?? '');
             $f      = __DIR__ . '/data/pizzas_semana_' . $y . '.json';
@@ -1093,58 +1110,107 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 exit;
             };
 
-            if ($y < 2022 || $y > 2100 || !is_file($f)) {
-                if ($isAjax) $sendJson(['ok' => false, 'error' => 'No existe el JSON para el año ' . $y . '.'], 404);
-                $errors[] = 'No existe el JSON para el año ' . $y . '.';
-            } else {
-                $cur = json_decode((string)file_get_contents($f), true);
-                if (!is_array($cur) || !is_array($cur['pizzas_de_la_semana'] ?? null) || !isset($cur['pizzas_de_la_semana'][$idx]) || !is_array($cur['pizzas_de_la_semana'][$idx])) {
-                    if ($isAjax) $sendJson(['ok' => false, 'error' => 'No se encontró la pizza en el JSON.'], 404);
-                    $errors[] = 'No se encontró la pizza en el JSON.';
+            $parts = preg_split('/[,;\r\n]+/', $raw) ?: [];
+            $vocab = rrbbCollectArchiveFilterVocabulary($pdo);
+            $clean = rrbbNormalizeFilterIngredientsList($parts, $vocab);
+
+            if ($idx >= 0) {
+                if ($y < 2022 || $y > 2100 || !is_file($f)) {
+                    if ($isAjax) $sendJson(['ok' => false, 'error' => 'No existe el JSON para el año ' . $y . '.'], 404);
+                    $errors[] = 'No existe el JSON para el año ' . $y . '.';
                 } else {
-                    $parts = preg_split('/[,;\r\n]+/', $raw) ?: [];
-                    $clean = [];
-                    $seen  = [];
-                    foreach ($parts as $part) {
-                        $val = trim(preg_replace('/\s+/u', ' ', $part));
-                        if ($val === '') continue;
-                        $key = mb_strtolower($val, 'UTF-8');
-                        if (isset($seen[$key])) continue;
-                        $seen[$key] = true;
-                        $clean[] = $val;
-                    }
-                    $cur['pizzas_de_la_semana'][$idx]['ingredientes_filtro'] = $clean;
-                    $written = @file_put_contents($f, json_encode($cur, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
-                    if ($written === false) {
-                        if ($isAjax) $sendJson(['ok' => false, 'error' => 'No se pudo escribir el archivo JSON (permisos).'], 500);
-                        $errors[] = 'No se pudo escribir el archivo JSON (permisos).';
+                    $cur = json_decode((string)file_get_contents($f), true);
+                    if (!is_array($cur) || !is_array($cur['pizzas_de_la_semana'] ?? null) || !isset($cur['pizzas_de_la_semana'][$idx]) || !is_array($cur['pizzas_de_la_semana'][$idx])) {
+                        if ($isAjax) $sendJson(['ok' => false, 'error' => 'No se encontró la pizza en el JSON.'], 404);
+                        $errors[] = 'No se encontró la pizza en el JSON.';
                     } else {
-                        $entry  = $cur['pizzas_de_la_semana'][$idx];
-                        $pName  = (string)($entry['nombre'] ?? '');
-                        $manVeg = (array_key_exists('vegetariana', $entry) && is_bool($entry['vegetariana'])) ? $entry['vegetariana'] : null;
-                        $vegInfo = rrbbClassifyPizzaVegetarian(
-                            is_array($entry['ingredientes'] ?? null) ? $entry['ingredientes'] : [],
-                            $clean,
-                            (string)($entry['descripcion'] ?? ''),
-                            $pName,
-                            $manVeg
-                        );
-                        if ($isAjax) {
-                            $sendJson([
-                                'ok'         => true,
-                                'filtros'    => $clean,
-                                'nombre'     => $pName,
-                                'veg'        => $vegInfo['is_vegetarian'],
-                                'veg_source' => $vegInfo['source'],
-                                'veg_manual' => $vegInfo['manual'],
-                                'veg_auto'   => $vegInfo['auto_value'],
-                                'veg_meat'   => $vegInfo['matched_meat'],
-                            ]);
+                        $cur['pizzas_de_la_semana'][$idx]['ingredientes_filtro'] = $clean;
+                        $encoded = json_encode($cur, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n";
+                        $tmpJson = $f . '.tmp.' . bin2hex(random_bytes(4));
+                        $written = (@file_put_contents($tmpJson, $encoded, LOCK_EX) !== false) && @rename($tmpJson, $f);
+                        if (!$written) {
+                            @unlink($tmpJson);
+                            $written = @file_put_contents($f, $encoded, LOCK_EX) !== false;
                         }
-                        $success[] = "Filtros de «$pName» guardados (" . count($clean) . ').';
+                        if (!$written) {
+                            if ($isAjax) $sendJson(['ok' => false, 'error' => 'No se pudo escribir el archivo JSON (permisos).'], 500);
+                            $errors[] = 'No se pudo escribir el archivo JSON (permisos).';
+                        } else {
+                            $entry   = $cur['pizzas_de_la_semana'][$idx];
+                            $syncDbId = (int)($entry['db_id'] ?? $dbId);
+                            if ($syncDbId > 0) {
+                                rrbbSaveWeeklyFilterIngredientsForItem($pdo, $syncDbId, $clean, null, false);
+                            }
+                            touchSeoLastmod($pdo, 'archivo');
+                            $pName   = (string)($entry['nombre'] ?? '');
+                            $manVeg  = (array_key_exists('vegetariana', $entry) && is_bool($entry['vegetariana'])) ? $entry['vegetariana'] : null;
+                            $vegInfo = rrbbClassifyPizzaVegetarian(
+                                is_array($entry['ingredientes'] ?? null) ? $entry['ingredientes'] : [],
+                                $clean,
+                                (string)($entry['descripcion'] ?? ''),
+                                $pName,
+                                $manVeg
+                            );
+                            if ($isAjax) {
+                                $sendJson([
+                                    'ok'         => true,
+                                    'filtros'    => $clean,
+                                    'nombre'     => $pName,
+                                    'veg'        => $vegInfo['is_vegetarian'],
+                                    'veg_source' => $vegInfo['source'],
+                                    'veg_manual' => $vegInfo['manual'],
+                                    'veg_auto'   => $vegInfo['auto_value'],
+                                    'veg_meat'   => $vegInfo['matched_meat'],
+                                ]);
+                            }
+                            $success[] = "Filtros de «$pName» guardados (" . count($clean) . ').';
+                        }
                     }
                 }
+            } elseif ($dbId > 0) {
+                $stDb = $pdo->prepare("SELECT id, name, description FROM menu_items WHERE id = ? LIMIT 1");
+                $stDb->execute([$dbId]);
+                $dbRow = $stDb->fetch(PDO::FETCH_ASSOC);
+                if (!$dbRow) {
+                    if ($isAjax) $sendJson(['ok' => false, 'error' => 'No se encontró la pizza en la base de datos.'], 404);
+                    $errors[] = 'No se encontró la pizza en la base de datos.';
+                } else {
+                    $clean = rrbbSaveWeeklyFilterIngredientsForItem($pdo, $dbId, $clean, null, true);
+                    touchSeoLastmod($pdo, 'archivo');
+                    $pName   = (string)$dbRow['name'];
+                    $vegInfo = rrbbClassifyPizzaVegetarian([], $clean, (string)($dbRow['description'] ?? ''), $pName, null);
+                    if ($isAjax) {
+                        $sendJson([
+                            'ok'         => true,
+                            'filtros'    => $clean,
+                            'nombre'     => $pName,
+                            'veg'        => $vegInfo['is_vegetarian'],
+                            'veg_source' => $vegInfo['source'],
+                            'veg_manual' => $vegInfo['manual'],
+                            'veg_auto'   => $vegInfo['auto_value'],
+                            'veg_meat'   => $vegInfo['matched_meat'],
+                        ]);
+                    }
+                    $success[] = "Filtros de «$pName» guardados (" . count($clean) . ').';
+                }
+            } else {
+                if ($isAjax) $sendJson(['ok' => false, 'error' => 'Falta identificar la pizza a guardar.'], 400);
+                $errors[] = 'Falta identificar la pizza a guardar.';
             }
+
+        } elseif ($action === 'extract_filter_ingredients_ai') {
+            $name         = trim((string)($_POST['name'] ?? ''));
+            $description  = trim((string)($_POST['description'] ?? ''));
+            $forceRefresh = !empty($_POST['force']);
+            // Liberar lock de sesión antes de realizar una eventual llamada externa a DeepSeek
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                session_write_close();
+            }
+            $res = rrbbExtractFilterIngredientsWithDeepSeek($pdo, $config ?? null, $name, $description, [], $forceRefresh);
+            http_response_code(200);
+            header('Content-Type: application/json; charset=utf-8');
+            echo json_encode($res, JSON_UNESCAPED_UNICODE);
+            exit;
 
         } elseif ($action === 'weekly_board_save_vegetarian') {
             $y      = (int)($_POST['year'] ?? 0);
@@ -1794,8 +1860,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     saveArchivedItemIds($pdo, $arch);
                 }
             }
-            if ($is_weekly_special && stripos(mb_strtolower($weekly_special_text, 'UTF-8'), 'semana') !== false) {
+            $isWeeklyPizzaItem = ($is_weekly_special && stripos(mb_strtolower($weekly_special_text, 'UTF-8'), 'semana') !== false);
+            if ($isWeeklyPizzaItem) {
                 rrbbRecordWeeklyPizzaWeek($pdo, $id, null, false);
+            }
+
+            // Guardar o reconocer ingredientes simplificados para el Archivo público
+            $rawArchivoFilt     = (string)($_POST['archivo_filter_ingredients'] ?? '');
+            $touchedArchivoFilt = !empty($_POST['archivo_filter_ingredients_touched']);
+            $parsedArchivoFilt  = array_values(array_filter(array_map('trim', preg_split('/[,;\r\n]+/', $rawArchivoFilt) ?: [])));
+            if (!empty($parsedArchivoFilt)) {
+                rrbbSaveWeeklyFilterIngredientsForItem($pdo, $id, $parsedArchivoFilt);
+                touchSeoLastmod($pdo, 'archivo');
+            } elseif ($touchedArchivoFilt) {
+                rrbbSaveWeeklyFilterIngredientsForItem($pdo, $id, []);
+                touchSeoLastmod($pdo, 'archivo');
+            } elseif ($isWeeklyPizzaItem && $description !== '') {
+                $existingMetaNow = rrbbGetWeeklyPizzaMeta($pdo);
+                $hasSavedFiltNow = !empty($existingMetaNow[(string)$id]['ingredientes_filtro']);
+                if (!$hasSavedFiltNow) {
+                    $aiFiltRes = rrbbExtractFilterIngredientsWithDeepSeek($pdo, $config ?? null, $name, $description);
+                    if (!empty($aiFiltRes['ingredients'])) {
+                        rrbbSaveWeeklyFilterIngredientsForItem($pdo, $id, $aiFiltRes['ingredients']);
+                        touchSeoLastmod($pdo, 'archivo');
+                    }
+                }
             }
 
             $plNote = '';
@@ -2399,6 +2488,22 @@ $pizzalog_map  = rrbbPizzalogGetProductMap($pdo);
 $ing_cache_cnt = count(rrbbLoadIngredientCache($pdo));
 
 $weekly_pizza_meta = rrbbGetWeeklyPizzaMeta($pdo);
+$archive_filter_vocab = rrbbCollectArchiveFilterVocabulary($pdo);
+$item_filter_ingredients_map = [];
+foreach (glob(__DIR__ . '/data/pizzas_semana_*.json') ?: [] as $__jfMap) {
+    $__jdMap = json_decode((string)@file_get_contents($__jfMap), true);
+    foreach (($__jdMap['pizzas_de_la_semana'] ?? []) as $__jpMap) {
+        if (!is_array($__jpMap)) continue;
+        $__jpDbId = (int)($__jpMap['db_id'] ?? 0);
+        if ($__jpDbId > 0 && is_array($__jpMap['ingredientes_filtro'] ?? null)) {
+            $item_filter_ingredients_map[(string)$__jpDbId] = array_values($__jpMap['ingredientes_filtro']);
+        }
+    }
+}
+foreach ($weekly_pizza_meta as $__mIdStr => $__mInfo) {
+    if (!is_array($__mInfo) || !is_array($__mInfo['ingredientes_filtro'] ?? null)) continue;
+    $item_filter_ingredients_map[(string)$__mIdStr] = array_values($__mInfo['ingredientes_filtro']);
+}
 $archived_flat     = [];
 foreach ($archived_items_by_category as $__arr) {
     foreach ($__arr as $__row) $archived_flat[] = $__row;
@@ -3221,6 +3326,17 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
                         <label>Descripción / Ingredientes:</label>
                         <textarea name="description" rows="3" placeholder="Descripción de ingredientes"></textarea>
 
+                        <div id="archivo-filter-box-add" class="archivo-filter-config-box" style="margin:10px 0 12px;padding:10px 12px;border:1px dashed #d97706;border-radius:8px;background:#fffbeb;">
+                            <input type="hidden" name="archivo_filter_ingredients_touched" value="0" class="archivo-filter-touched">
+                            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                                <label style="margin:0;font-weight:700;color:#92400e;">🏷️ Ingredientes simplificados para el Archivo (DeepSeek IA)</label>
+                                <button type="button" class="btn-ai-extract-filter" style="margin:0;padding:5px 10px;font-size:0.8rem;border-radius:6px;background:#1e40af;color:#fff;border-color:#1e3a8a;box-shadow:none;">🤖 Reconocer con DeepSeek</button>
+                            </div>
+                            <input type="text" name="archivo_filter_ingredients" class="archivo-filter-input" value="" placeholder="Ej: Muzzarella, Queso azul, Rúcula (separados por coma)">
+                            <div class="archivo-filter-chips" style="display:flex;flex-wrap:wrap;gap:5px;margin-top:6px;"></div>
+                            <p class="archivo-filter-status note" style="margin:5px 0 0;color:#78350f;">Al salir de la descripción, la IA sugiere los términos genéricos que usa el Archivo.</p>
+                        </div>
+
                         <label>Imagen (Subir archivo y recortar 1:1):</label>
                         <input type="file" name="image" accept="image/*" class="crop-file-input">
                         <input type="hidden" name="cropped_image_data" class="cropped-data-field">
@@ -3587,6 +3703,9 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
         const ALL_VARIANTS         = <?php echo json_encode($variants, JSON_UNESCAPED_UNICODE); ?> || {};
         const ALL_EXTRAS           = <?php echo json_encode($editor_available_extras, JSON_UNESCAPED_UNICODE); ?> || [];
         const ITEM_EXCLUDED_EXTRAS = <?php echo json_encode($item_excluded_extras_map, JSON_UNESCAPED_UNICODE); ?> || {};
+        const ITEM_FILTER_INGS     = <?php echo json_encode($item_filter_ingredients_map, JSON_UNESCAPED_UNICODE); ?> || {};
+        const ARCHIVE_FILTER_VOCAB = <?php echo json_encode($archive_filter_vocab, JSON_UNESCAPED_UNICODE); ?> || [];
+        const DEEPSEEK_READY       = <?php echo !empty($deepseek_cfg['is_ready']) ? 'true' : 'false'; ?>;
         const CSRF_TOKEN           = <?php echo json_encode($_SESSION['csrf_token']); ?>;
 
         var _scheduleAllDays = <?php echo json_encode(array_keys($days_of_week), JSON_UNESCAPED_UNICODE); ?>;
@@ -3606,6 +3725,157 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
             if (!c || !c.name) return false;
             const nm = String(c.name).toLowerCase();
             return nm.indexOf('pizza') !== -1 || nm.indexOf('secreta') !== -1;
+        }
+
+        function buildArchivoFilterConfigHtml(initialList) {
+            const valStr = Array.isArray(initialList) ? initialList.join(', ') : '';
+            return `
+                <div class="archivo-filter-config-box" style="margin:10px 0 12px;padding:10px 12px;border:1px dashed #d97706;border-radius:8px;background:#fffbeb;">
+                    <input type="hidden" name="archivo_filter_ingredients_touched" value="0" class="archivo-filter-touched">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                        <label style="margin:0;font-weight:700;color:#92400e;">🏷️ Ingredientes simplificados para el Archivo (DeepSeek IA)</label>
+                        <button type="button" class="btn-ai-extract-filter" style="margin:0;padding:5px 10px;font-size:0.8rem;border-radius:6px;background:#1e40af;color:#fff;border-color:#1e3a8a;box-shadow:none;">🤖 Reconocer con DeepSeek</button>
+                    </div>
+                    <input type="text" name="archivo_filter_ingredients" class="archivo-filter-input" value="${escAttr(valStr)}" placeholder="Ej: Muzzarella, Queso azul, Rúcula (separados por coma)">
+                    <div class="archivo-filter-chips" style="display:flex;flex-wrap:wrap;gap:5px;margin-top:6px;"></div>
+                    <p class="archivo-filter-status note" style="margin:5px 0 0;color:#78350f;">Al salir de la descripción (si está vacío), la IA sugiere los términos genéricos que usa el Archivo.</p>
+                </div>`;
+        }
+
+        function bindArchivoFilterBox(boxEl, catSelectEl, formEl) {
+            if (!boxEl || !formEl) return;
+            const inputEl   = boxEl.querySelector('.archivo-filter-input');
+            const touchedEl = boxEl.querySelector('.archivo-filter-touched');
+            const btnAi     = boxEl.querySelector('.btn-ai-extract-filter');
+            const chipsBox  = boxEl.querySelector('.archivo-filter-chips');
+            const statusEl  = boxEl.querySelector('.archivo-filter-status');
+            const nameEl    = formEl.querySelector('input[name="name"]');
+            const descEl    = formEl.querySelector('textarea[name="description"]');
+
+            function parseCsvTags(str) {
+                return String(str || '').split(/[,;\r\n]+/).map(s => s.trim()).filter(Boolean);
+            }
+
+            function renderChips() {
+                if (!chipsBox || !inputEl) return;
+                const cur = parseCsvTags(inputEl.value);
+                const curLow = new Set(cur.map(x => x.toLowerCase()));
+                const pool = [];
+                const seenPool = new Set();
+                cur.concat(ARCHIVE_FILTER_VOCAB.slice(0, 20)).forEach(t => {
+                    const k = String(t).toLowerCase();
+                    if (!k || seenPool.has(k)) return;
+                    seenPool.add(k);
+                    pool.push(t);
+                });
+                chipsBox.innerHTML = '';
+                pool.forEach(tag => {
+                    const active = curLow.has(String(tag).toLowerCase());
+                    const b = document.createElement('button');
+                    b.type = 'button';
+                    b.textContent = (active ? '✓ ' : '+ ') + tag;
+                    b.style.cssText = active
+                        ? 'margin:0;padding:3px 9px;font-size:0.74rem;border-radius:999px;background:#b45309;color:#fff;border:1px solid #92400e;box-shadow:none;cursor:pointer;'
+                        : 'margin:0;padding:3px 9px;font-size:0.74rem;border-radius:999px;background:#fff;color:#78350f;border:1px solid #fcd34d;box-shadow:none;cursor:pointer;';
+                    b.addEventListener('click', function () {
+                        const list = parseCsvTags(inputEl.value);
+                        const tl = String(tag).toLowerCase();
+                        const idx = list.findIndex(x => x.toLowerCase() === tl);
+                        if (idx >= 0) list.splice(idx, 1);
+                        else list.push(tag);
+                        inputEl.value = list.join(', ');
+                        if (touchedEl) touchedEl.value = '1';
+                        renderChips();
+                    });
+                    chipsBox.appendChild(b);
+                });
+            }
+
+            if (inputEl) {
+                inputEl.addEventListener('input', function () {
+                    if (touchedEl) touchedEl.value = '1';
+                    renderChips();
+                });
+            }
+
+            let inFlight = false;
+            async function runExtract(force) {
+                if (inFlight || !btnAi) return;
+                const nm = nameEl ? nameEl.value.trim() : '';
+                const ds = descEl ? descEl.value.trim() : '';
+                if (!ds && !nm) {
+                    if (statusEl) {
+                        statusEl.textContent = 'Ingresá primero una descripción para reconocer ingredientes.';
+                        statusEl.style.color = '#b91c1c';
+                    }
+                    return;
+                }
+                inFlight = true;
+                btnAi.disabled = true;
+                if (statusEl) {
+                    statusEl.textContent = DEEPSEEK_READY ? 'Reconociendo ingredientes con DeepSeek…' : 'Simplificando ingredientes…';
+                    statusEl.style.color = '#1e40af';
+                }
+                try {
+                    const fd = new FormData();
+                    fd.append('csrf_token', CSRF_TOKEN);
+                    fd.append('action', 'extract_filter_ingredients_ai');
+                    fd.append('name', nm);
+                    fd.append('description', ds);
+                    if (force) fd.append('force', '1');
+                    const res = await fetch('editor.php', { method: 'POST', body: fd, credentials: 'same-origin' });
+                    const data = await res.json();
+                    if (!res.ok || !data || !data.ok) {
+                        throw new Error((data && data.error) || 'No se pudieron reconocer los ingredientes.');
+                    }
+                    const ings = Array.isArray(data.ingredients) ? data.ingredients : [];
+                    if (inputEl) inputEl.value = ings.join(', ');
+                    if (touchedEl) touchedEl.value = '1';
+                    renderChips();
+                    if (statusEl) {
+                        if (data.warning) {
+                            statusEl.textContent = data.warning;
+                            statusEl.style.color = '#b45309';
+                        } else {
+                            statusEl.textContent = '✓ Reconocidos ' + ings.length + ' ingredientes (' + (data.source === 'cache' ? 'caché' : 'DeepSeek') + '). Guardá el producto para conservarlos.';
+                            statusEl.style.color = '#166534';
+                        }
+                    }
+                } catch (err) {
+                    if (statusEl) {
+                        statusEl.textContent = (err && err.message) ? err.message : 'Error al consultar DeepSeek.';
+                        statusEl.style.color = '#b91c1c';
+                    }
+                } finally {
+                    inFlight = false;
+                    btnAi.disabled = false;
+                }
+            }
+
+            if (btnAi) {
+                btnAi.addEventListener('click', function () { runExtract(true); });
+            }
+            if (descEl) {
+                descEl.addEventListener('blur', function () {
+                    if (catSelectEl && !isPizzaCategoryId(catSelectEl.value)) return;
+                    if (touchedEl && touchedEl.value === '1') return;
+                    if (inputEl && inputEl.value.trim() !== '') return;
+                    if (descEl.value.trim().length < 12) return;
+                    runExtract(false);
+                });
+            }
+
+            function syncVisibility() {
+                const isPz = !catSelectEl || isPizzaCategoryId(catSelectEl.value);
+                boxEl.style.display = isPz ? '' : 'none';
+                if (inputEl) inputEl.disabled = !isPz;
+                if (touchedEl) touchedEl.disabled = !isPz;
+            }
+            if (catSelectEl) {
+                catSelectEl.addEventListener('change', syncVisibility);
+            }
+            syncVisibility();
+            renderChips();
         }
 
         function buildExtrasConfigHtml(itemId) {
@@ -4228,6 +4498,7 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
 
                     <label>Descripción / Ingredientes:</label>
                     <textarea name="description" rows="3">${escAttr(item.description || '')}</textarea>
+                    ${buildArchivoFilterConfigHtml(ITEM_FILTER_INGS[String(item.id)] || [])}
 
                     <label>Cambiar Imagen (Subir archivo y recortar 1:1):</label>
                     <input type="file" name="image" accept="image/*" class="crop-file-input">
@@ -4339,12 +4610,15 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
             const editCatSelect = form.querySelector('select[name="category_id"]');
             bindExtrasConfigBox(form.querySelector('.extras-config-box'), editCatSelect);
             bindStoreDeliveryBox(form.querySelector('.store-delivery-config-box'), editCatSelect);
+            bindArchivoFilterBox(form.querySelector('.archivo-filter-config-box'), editCatSelect, form);
         }
 
-        // Inicializar caja de extras y opciones de entrega de tienda del formulario "Agregar Nuevo Producto"
+        // Inicializar caja de extras, entrega de tienda y filtros IA del formulario "Agregar Nuevo Producto"
         const addCatSelect = document.getElementById('add-item-cat-select');
         bindExtrasConfigBox(document.getElementById('extras-config-add'), addCatSelect);
         bindStoreDeliveryBox(document.getElementById('store-delivery-config-add'), addCatSelect);
+        const addFiltBox = document.getElementById('archivo-filter-box-add');
+        bindArchivoFilterBox(addFiltBox, addCatSelect, addFiltBox ? addFiltBox.closest('form') : null);
 
         // ── Descarga confiable del CSV de Pizzas de la semana (feedback en vivo + Blob download) ──
         (function() {

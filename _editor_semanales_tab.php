@@ -130,6 +130,16 @@ foreach (glob(__DIR__ . '/data/pizzas_semana_*.json') ?: [] as $__jf) {
 }
 usort($__filtCounts, fn($a, $b) => ($b['count'] <=> $a['count']) ?: strcasecmp($a['label'], $b['label']));
 $__allFilterTags = array_values(array_column($__filtCounts, 'label'));
+if (function_exists('rrbbCollectArchiveFilterVocabulary')) {
+    $__seenAllTags = array_fill_keys(array_map(static fn($x) => mb_strtolower((string)$x, 'UTF-8'), $__allFilterTags), true);
+    foreach (rrbbCollectArchiveFilterVocabulary($pdo) as $__vTag) {
+        $__vk = mb_strtolower($__vTag, 'UTF-8');
+        if (!isset($__seenAllTags[$__vk])) {
+            $__seenAllTags[$__vk] = true;
+            $__allFilterTags[] = $__vTag;
+        }
+    }
+}
 $__homeCarouselKeys = array_fill_keys(
     array_map(static fn($v) => strtolower(trim((string)$v)), is_array($home_cfg['semanales']['pizza_keys'] ?? null) ? $home_cfg['semanales']['pizza_keys'] : []),
     true
@@ -166,6 +176,9 @@ foreach ($__weeks as $__w) foreach ($__w['entries'] as $__e) {
     $__jsonDesc  = trim((string)($__e['descripcion'] ?? ''));
     $__descVal   = ($__cartaDesc !== '') ? $__cartaDesc : $__jsonDesc;
     $__descSrc   = ($__cartaDesc !== '') ? 'carta' : (($__jsonDesc !== '') ? 'json' : '');
+    $__filtArr   = !empty($__e['ingredientes_filtro']) && is_array($__e['ingredientes_filtro'])
+        ? array_values($__e['ingredientes_filtro'])
+        : (is_array($__metaEntry['ingredientes_filtro'] ?? null) ? array_values($__metaEntry['ingredientes_filtro']) : []);
     $__pzData[$__e['_key']] = [
         'idx'         => (int)($__e['_idx'] ?? -1),
         'entry_key'   => $__entryKey,
@@ -178,7 +191,7 @@ foreach ($__weeks as $__w) foreach ($__w['entries'] as $__e) {
         'img_db'      => trim((string)($__e['_db']['image_url'] ?? '')),
         'img_json'    => trim((string)($__e['image_url'] ?? '')),
         'ing'         => array_values($__e['ingredientes'] ?? []),
-        'filt'        => array_values($__e['ingredientes_filtro'] ?? []),
+        'filt'        => $__filtArr,
         'desc'        => $__descVal,
         'desc_source' => $__descSrc,
         'price'       => ($__e['precio'] ?? ($__e['_db']['price'] ?? null)),
@@ -463,11 +476,13 @@ $__postForm = function (string $action, string $label, string $confirm, string $
       <input type="hidden" name="action" value="weekly_board_save_filter">
       <input type="hidden" name="year" value="<?php echo $__wkYear; ?>">
       <input type="hidden" name="idx" id="wkb-m-filt-idx" value="-1">
+      <input type="hidden" name="db_id" id="wkb-m-filt-dbid" value="0">
       <label style="display:block;font-size:.8rem;color:#444;margin-bottom:4px">Editar filtros (separados por coma):</label>
       <input type="text" name="ingredientes_filtro" id="wkb-m-filt-input" placeholder="Ej: Salsa de tomate, Queso azul, Rúcula" style="width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid #aaa;border-radius:8px;font-size:.85rem">
       <div id="wkb-m-filt-sugg" class="wkb-filt-chips"></div>
-      <div style="margin-top:8px;display:flex;align-items:center">
+      <div style="margin-top:8px;display:flex;align-items:center;flex-wrap:wrap;gap:6px">
         <button type="submit" id="wkb-m-filt-save" class="wkb-btn">💾 Guardar filtros</button>
+        <button type="button" id="wkb-m-filt-ai" class="wkb-btn">🤖 Reconocer con DeepSeek</button>
         <span id="wkb-m-filt-status" class="wkb-filt-status"></span>
       </div>
     </form>
@@ -699,10 +714,11 @@ $__postForm = function (string $action, string $label, string $confirm, string $
         renderFiltList(p.filt||[]);
         var ff=$('wkb-m-filt-form'), fr=$('wkb-m-filt-readonly'), fs=$('wkb-m-filt-status');
         if(fs){fs.textContent='';fs.className='wkb-filt-status';}
-        if(typeof p.idx==='number'&&p.idx>=0){
+        $('wkb-m-filt-dbid').value=String(p.dbid?p.dbid:0);
+        if((typeof p.idx==='number'&&p.idx>=0)||(p.dbid&&Number(p.dbid)>0)){
             ff.style.display='block';
             fr.style.display='none';
-            $('wkb-m-filt-idx').value=String(p.idx);
+            $('wkb-m-filt-idx').value=String(typeof p.idx==='number'?p.idx:-1);
             $('wkb-m-filt-input').value=(p.filt||[]).join(', ');
             renderFiltSugg();
         }else{
@@ -821,9 +837,62 @@ $__postForm = function (string $action, string $label, string $confirm, string $
         });
     }
     $('wkb-m-filt-input').addEventListener('input',renderFiltSugg);
+    var filtAiBtn=$('wkb-m-filt-ai');
+    if(filtAiBtn){
+        filtAiBtn.addEventListener('click',function(){
+            if(!curKey||!PZ[curKey]) return;
+            var p=PZ[curKey];
+            var st=$('wkb-m-filt-status');
+            var descText=(p.desc||'').trim();
+            if(!descText&&Array.isArray(p.ing)&&p.ing.length){
+                descText=p.ing.join(', ');
+            }
+            if(!descText&&!(p.name||'').trim()){
+                st.textContent='Falta descripción o nombre para analizar.';
+                st.className='wkb-filt-status err';
+                return;
+            }
+            filtAiBtn.disabled=true;
+            st.textContent='Analizando con DeepSeek…';
+            st.className='wkb-filt-status';
+            var fd=new FormData();
+            fd.append('csrf_token',WKB_CSRF);
+            fd.append('active_tab','semanales');
+            fd.append('action','extract_filter_ingredients_ai');
+            fd.append('name',p.name||'');
+            fd.append('description',descText);
+            fd.append('force','1');
+            fetch('editor.php',{method:'POST',body:fd,credentials:'same-origin'})
+                .then(function(r){return r.json().then(function(d){return {ok:r.ok,data:d}})})
+                .then(function(res){
+                    if(!res.ok||!res.data||!res.data.ok){
+                        throw new Error((res.data&&res.data.error)||'Error al reconocer ingredientes.');
+                    }
+                    var ings=Array.isArray(res.data.ingredients)?res.data.ingredients:[];
+                    $('wkb-m-filt-input').value=ings.join(', ');
+                    ings.forEach(function(tag){
+                        var exists=ALL_FILT.some(function(x){return x.toLowerCase()===tag.toLowerCase()});
+                        if(!exists) ALL_FILT.push(tag);
+                    });
+                    renderFiltSugg();
+                    if(res.data.warning){
+                        st.textContent=res.data.warning;
+                        st.className='wkb-filt-status';
+                    }else{
+                        st.textContent='Reconocidos ('+ings.length+'). Guardá para confirmar.';
+                        st.className='wkb-filt-status ok';
+                    }
+                })
+                .catch(function(err){
+                    st.textContent=err&&err.message?err.message:'Error al reconocer ingredientes.';
+                    st.className='wkb-filt-status err';
+                })
+                .finally(function(){filtAiBtn.disabled=false;});
+        });
+    }
     $('wkb-m-filt-form').addEventListener('submit',function(e){
         e.preventDefault();
-        if(!curKey||!PZ[curKey]||PZ[curKey].idx<0) return;
+        if(!curKey||!PZ[curKey]||(PZ[curKey].idx<0&&!(PZ[curKey].dbid&&Number(PZ[curKey].dbid)>0))) return;
         var form=this, btn=$('wkb-m-filt-save'), st=$('wkb-m-filt-status');
         var fd=new FormData(form);
         fd.append('ajax','1');
