@@ -37,10 +37,11 @@ if (!function_exists('rrbbNormalizeAbsUrl')) {
 if (!function_exists('rrbbBuildImageSrcset')) {
     /**
      * Devuelve ['src' => string, 'srcset' => string, 'sizes' => string].
-     * Si existe la miniatura `-400.webp` generada por editor.php en el servidor, arma `srcset` 400w / 800w.
+     * Soporta tanto URLs https://arrabbiata.com.ar/Uploads/*.webp como rutas locales /Uploads/*.webp.
      */
     function rrbbBuildImageSrcset(string $rawImageUrl): array {
-        $abs = rrbbNormalizeAbsUrl($rawImageUrl);
+        $raw = trim($rawImageUrl);
+        $abs = rrbbNormalizeAbsUrl($raw);
         if ($abs === '') {
             return ['src' => '', 'srcset' => '', 'sizes' => ''];
         }
@@ -49,8 +50,8 @@ if (!function_exists('rrbbBuildImageSrcset')) {
         $sizes  = '';
 
         if (preg_match('/^(https:\/\/arrabbiata\.com\.ar)(\/Uploads\/[a-zA-Z0-9_\-\.]+)\.webp$/i', $abs, $m)) {
-            $relThumb = $m[2] . '-400.webp';
-            $docRoot  = rtrim((string)($_SERVER['DOCUMENT_ROOT'] ?? ''), '/');
+            $relThumb   = $m[2] . '-400.webp';
+            $docRoot    = rtrim((string)($_SERVER['DOCUMENT_ROOT'] ?? ''), '/');
             $candidates = [];
             if ($docRoot !== '') {
                 $candidates[] = $docRoot . $relThumb;
@@ -61,9 +62,12 @@ if (!function_exists('rrbbBuildImageSrcset')) {
 
             foreach ($candidates as $diskPath) {
                 if (@is_file($diskPath)) {
-                    $absThumb = $m[1] . $relThumb;
-                    $srcset   = $absThumb . ' 400w, ' . $abs . ' 800w';
-                    $sizes    = '(max-width: 600px) 170px, (max-width: 900px) 220px, 260px';
+                    $isLocalRel = (strpos($raw, '/') === 0 || preg_match('#^Uploads/#i', $raw));
+                    $prefix     = $isLocalRel ? '' : $m[1];
+                    $thumbUrl   = $prefix . $relThumb;
+                    $fullUrl    = $prefix . $m[2] . '.webp';
+                    $srcset     = $thumbUrl . ' 400w, ' . $fullUrl . ' 800w';
+                    $sizes      = '(max-width: 600px) 170px, (max-width: 900px) 220px, 260px';
                     break;
                 }
             }
@@ -74,6 +78,45 @@ if (!function_exists('rrbbBuildImageSrcset')) {
             'srcset' => $srcset,
             'sizes'  => $sizes,
         ];
+    }
+}
+
+if (!function_exists('rrbbGetLocalImageDimensions')) {
+    /**
+     * Obtiene [width, height] reales de una imagen local (sin llamadas de red), con caché estático.
+     */
+    function rrbbGetLocalImageDimensions(string $url, ?string $docRoot = null): ?array {
+        static $cache = [];
+        $u = trim($url);
+        if ($u === '') return null;
+
+        if (preg_match('#^https?://(?:www\.)?arrabbiata\.com\.ar(/.*)$#i', $u, $m)) {
+            $rel = $m[1];
+        } elseif ($u[0] === '/') {
+            $rel = (string)(parse_url($u, PHP_URL_PATH) ?: $u);
+        } elseif (preg_match('#^[a-zA-Z0-9._/-]+\.(?:webp|png|jpe?g|gif)$#i', $u) && strpos($u, '..') === false) {
+            $rel = '/' . ltrim($u, '/');
+        } else {
+            return null;
+        }
+
+        if (strpos($rel, '..') !== false) return null;
+        $root = rtrim($docRoot ?? ((string)($_SERVER['DOCUMENT_ROOT'] ?? '') ?: __DIR__), '/\\');
+        $cacheKey = $root . '|' . $rel;
+        if (array_key_exists($cacheKey, $cache)) {
+            return $cache[$cacheKey];
+        }
+
+        $candidates = [$root . $rel, __DIR__ . $rel];
+        foreach ($candidates as $diskPath) {
+            if (@is_file($diskPath)) {
+                $info = @getimagesize($diskPath);
+                if (is_array($info) && !empty($info[0]) && !empty($info[1])) {
+                    return $cache[$cacheKey] = ['width' => (int)$info[0], 'height' => (int)$info[1]];
+                }
+            }
+        }
+        return $cache[$cacheKey] = null;
     }
 }
 
@@ -120,14 +163,19 @@ if (!function_exists('rrbbGetAggregateRating')) {
         $data = json_decode($raw, true);
         if (!is_array($data)) return null;
 
+        // Validar coincidencia de lugar oficial cuando place_id está presente
+        if (isset($data['place_id']) && (string)$data['place_id'] !== '' && (string)$data['place_id'] !== 'ChIJL1mOXwKZMpQRnHgmkrj6BKI') {
+            return null;
+        }
+
         $rating = isset($data['rating']) ? round((float)$data['rating'], 1) : 0.0;
         $count  = isset($data['count'])  ? (int)$data['count'] : 0;
-        if ($rating <= 0 || $rating > 5 || $count <= 0) return null;
+        if ($rating < 1.0 || $rating > 5.0 || $count <= 0) return null;
 
         return [
             '@type'       => 'AggregateRating',
-            'ratingValue' => (string)$rating,
-            'reviewCount' => $count,
+            'ratingValue' => number_format($rating, 1, '.', ''),
+            'ratingCount' => $count,
             'bestRating'  => '5',
             'worstRating' => '1',
         ];
@@ -253,7 +301,7 @@ if (!function_exists('rrbbBuildMenuSchemaSections')) {
 }
 
 if (!function_exists('rrbbBuildRestaurantSchema')) {
-    function rrbbBuildRestaurantSchema(array $opening_hours_schema, array $menu_sections = [], bool $menuRefOnly = false): array {
+    function rrbbBuildRestaurantSchema(array $opening_hours_schema, array $menu_sections = [], bool $menuRefOnly = false, bool $includeAggregateRating = false): array {
         $schema = [
             '@context'            => 'https://schema.org',
             '@type'               => 'Restaurant',
@@ -295,16 +343,21 @@ if (!function_exists('rrbbBuildRestaurantSchema')) {
                 ['@type' => 'Place', 'name' => 'Barrio Alberdi, Córdoba'],
             ],
             'hasMap'              => 'https://maps.app.goo.gl/8QyHubKUr5CT2bC68',
-            'openingHoursSpecification' => $opening_hours_schema,
             'sameAs'              => [
                 'https://www.instagram.com/arrabbiata.pizza',
                 'https://maps.app.goo.gl/8QyHubKUr5CT2bC68',
             ],
         ];
 
-        $rating = rrbbGetAggregateRating();
-        if ($rating !== null) {
-            $schema['aggregateRating'] = $rating;
+        if (!empty($opening_hours_schema)) {
+            $schema['openingHoursSpecification'] = $opening_hours_schema;
+        }
+
+        if ($includeAggregateRating) {
+            $rating = rrbbGetAggregateRating();
+            if ($rating !== null) {
+                $schema['aggregateRating'] = $rating;
+            }
         }
 
         if ($menuRefOnly) {
@@ -391,3 +444,306 @@ if (!function_exists('rrbbBuildStoreSchema')) {
         ];
     }
 }
+
+if (!function_exists('rrbbBuildSitemapUrls')) {
+    /**
+     * Genera las entradas únicas e indexables para sitemap.xml con fechas reales independientes.
+     */
+    function rrbbBuildSitemapUrls(PDO $pdo, ?string $baseDir = null): array {
+        $root  = rtrim($baseDir ?? __DIR__, '/\\');
+        $tz    = new DateTimeZone('America/Argentina/Cordoba');
+        $today = (new DateTimeImmutable('today', $tz))->format('Y-m-d');
+
+        $clampDate = static function (?string $raw) use ($today): ?string {
+            if ($raw === null) return null;
+            $d = substr(trim($raw), 0, 10);
+            if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $d)) return null;
+            return ($d > $today) ? $today : $d;
+        };
+
+        $fileMaxDate = static function (array $paths) use ($tz, $today): ?string {
+            $maxTs = 0;
+            foreach ($paths as $p) {
+                if (is_file($p)) {
+                    $mt = (int)@filemtime($p);
+                    if ($mt > $maxTs) $maxTs = $mt;
+                }
+            }
+            if ($maxTs <= 0) return null;
+            $d = (new DateTimeImmutable('@' . $maxTs))->setTimezone($tz)->format('Y-m-d');
+            return ($d > $today) ? $today : $d;
+        };
+
+        $settingsMeta = [];
+        try {
+            $st = $pdo->query("
+                SELECT setting_key, setting_value, updated_at
+                FROM site_settings
+                WHERE setting_key IN (
+                    'home_last_modified',
+                    'carta_last_modified',
+                    'tienda_last_modified',
+                    'archivo_last_modified',
+                    'home_config'
+                )
+            ");
+            foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $settingsMeta[(string)$row['setting_key']] = [
+                    'val' => (string)$row['setting_value'],
+                    'upd' => (string)($row['updated_at'] ?? ''),
+                ];
+            }
+        } catch (Throwable $e) {}
+
+        // Home: prioridad setting explícito home_last_modified -> updated_at de home_config -> mtime archivos Home
+        $homeLastmod = $clampDate($settingsMeta['home_last_modified']['val'] ?? null)
+            ?? $clampDate($settingsMeta['home_config']['upd'] ?? null)
+            ?? $fileMaxDate([$root . '/index.php', $root . '/home.css', $root . '/_home_carta_resumen.php']);
+
+        // Carta: prioridad carta_last_modified -> mtime de carta/index.php y _carta_data.php
+        $cartaLastmod = $clampDate($settingsMeta['carta_last_modified']['val'] ?? null)
+            ?? $fileMaxDate([$root . '/carta/index.php', $root . '/_carta_data.php']);
+
+        // Tienda: incluir solo si tiene productos visibles activos (no secretos)
+        $hasVisibleStore = false;
+        try {
+            $cnt = (int)$pdo->query("
+                SELECT COUNT(*)
+                FROM menu_items mi
+                JOIN categories c ON mi.category_id = c.id
+                WHERE mi.is_visible = 1
+                  AND (mi.is_secret_menu IS NULL OR mi.is_secret_menu = 0)
+                  AND LOWER(c.name) LIKE '%tienda%'
+            ")->fetchColumn();
+            $hasVisibleStore = ($cnt > 0);
+        } catch (Throwable $e) {
+            $hasVisibleStore = false;
+        }
+        $tiendaLastmod = $clampDate($settingsMeta['tienda_last_modified']['val'] ?? null)
+            ?? $fileMaxDate([$root . '/tienda/index.php', $root . '/_store_data.php']);
+
+        // Archivo y pizzas históricas
+        if (!function_exists('rrbbArchivoLoadCatalog') && is_file($root . '/_archivo_data.php')) {
+            require_once $root . '/_archivo_data.php';
+        }
+        $catalog = function_exists('rrbbArchivoLoadCatalog')
+            ? rrbbArchivoLoadCatalog($pdo, $root . '/data', $root)
+            : ['pizzas' => []];
+
+        $latestPizzaDate = null;
+        foreach ($catalog['pizzas'] as $pz) {
+            $pl = $clampDate((string)($pz['lastmod'] ?? ''));
+            if ($pl !== null && ($latestPizzaDate === null || $pl > $latestPizzaDate)) {
+                $latestPizzaDate = $pl;
+            }
+        }
+        $jsonFiles       = glob($root . '/data/pizzas_semana_*.json') ?: [];
+        $archivoFallback = $latestPizzaDate ?? $fileMaxDate(array_merge([$root . '/archivo.php'], $jsonFiles));
+        $archivoLastmod  = $clampDate($settingsMeta['archivo_last_modified']['val'] ?? null) ?? $archivoFallback;
+        if ($latestPizzaDate !== null && ($archivoLastmod === null || $latestPizzaDate > $archivoLastmod)) {
+            $archivoLastmod = $latestPizzaDate;
+        }
+
+        $urls = [];
+        $seen = [];
+        $addUrl = static function (string $loc, ?string $lastmod, string $changefreq, string $priority) use (&$urls, &$seen): void {
+            if (!preg_match('#^https://#i', $loc) || strpos($loc, '?') !== false) return;
+            if (isset($seen[$loc])) return;
+            $seen[$loc] = true;
+            $entry = [
+                'loc'        => $loc,
+                'changefreq' => $changefreq,
+                'priority'   => $priority,
+            ];
+            if ($lastmod !== null) {
+                $entry['lastmod'] = $lastmod;
+            }
+            $urls[] = $entry;
+        };
+
+        $addUrl('https://arrabbiata.com.ar/', $homeLastmod, 'weekly', '1.0');
+        $addUrl('https://carta.arrabbiata.com.ar/', $cartaLastmod, 'weekly', '0.9');
+        if ($hasVisibleStore) {
+            $addUrl('https://tienda.arrabbiata.com.ar/', $tiendaLastmod, 'weekly', '0.8');
+        }
+        $addUrl('https://arrabbiata.com.ar/archivo', $archivoLastmod, 'weekly', '0.8');
+
+        foreach ($catalog['pizzas'] as $pz) {
+            if (!function_exists('rrbbArchivoIsIndexablePizza') || !rrbbArchivoIsIndexablePizza($pz)) {
+                continue;
+            }
+            $canonical = (string)($pz['canonical_url'] ?? ('https://arrabbiata.com.ar' . (string)($pz['url_path'] ?? '')));
+            $pzLastmod = $clampDate((string)($pz['lastmod'] ?? '')) ?? $archivoLastmod;
+            $addUrl(
+                $canonical,
+                $pzLastmod,
+                !empty($pz['is_current']) ? 'weekly' : 'yearly',
+                '0.7'
+            );
+        }
+
+        return $urls;
+    }
+}
+
+if (!function_exists('rrbbBuildArchivoCollectionSchemas')) {
+    /**
+     * Genera JSON-LD para la galería /archivo: CollectionPage, BreadcrumbList e ItemList de fichas indexables.
+     */
+    function rrbbBuildArchivoCollectionSchemas(array $pizzas, string $baseUrl = 'https://arrabbiata.com.ar'): array {
+        $base       = rtrim($baseUrl, '/');
+        $archivoUrl = $base . '/archivo';
+
+        $collection = [
+            '@context'    => 'https://schema.org',
+            '@type'       => 'CollectionPage',
+            'name'        => 'Archivo de Pizzas de la Semana — Pizzería Arrabbiata',
+            'description' => 'Galería histórica de las pizzas especiales de cada semana en Pizzería Arrabbiata (Alberdi, Córdoba). Filtrá por ingredientes y puntuá tus favoritas.',
+            'url'         => $archivoUrl,
+            'inLanguage'  => 'es-AR',
+            'isPartOf'    => [
+                '@type' => 'WebSite',
+                'name'  => 'Pizzería Arrabbiata',
+                'url'   => $base . '/',
+            ],
+        ];
+
+        $breadcrumb = [
+            '@context'        => 'https://schema.org',
+            '@type'           => 'BreadcrumbList',
+            'itemListElement' => [
+                [
+                    '@type'    => 'ListItem',
+                    'position' => 1,
+                    'name'     => 'Pizzería Arrabbiata',
+                    'item'     => $base . '/',
+                ],
+                [
+                    '@type'    => 'ListItem',
+                    'position' => 2,
+                    'name'     => 'Archivo de Pizzas',
+                    'item'     => $archivoUrl,
+                ],
+            ],
+        ];
+
+        $elements = [];
+        $pos      = 1;
+        foreach ($pizzas as $pz) {
+            if (!is_array($pz)) continue;
+            if (function_exists('rrbbArchivoIsIndexablePizza') && !rrbbArchivoIsIndexablePizza($pz)) {
+                continue;
+            }
+            $uPath = trim((string)($pz['url_path'] ?? ''));
+            if ($uPath === '') continue;
+            $elements[] = [
+                '@type'    => 'ListItem',
+                'position' => $pos++,
+                'name'     => (string)$pz['name'],
+                'url'      => $base . $uPath,
+            ];
+            if (count($elements) >= 24) break;
+        }
+
+        $schemas = [$collection, $breadcrumb];
+        if (!empty($elements)) {
+            $schemas[] = [
+                '@context'        => 'https://schema.org',
+                '@type'           => 'ItemList',
+                'name'            => 'Ediciones destacadas del Archivo de Pizzas de la Semana',
+                'url'             => $archivoUrl,
+                'numberOfItems'   => count($elements),
+                'itemListElement' => $elements,
+            ];
+        }
+
+        return $schemas;
+    }
+}
+
+if (!function_exists('rrbbBuildArchivoPizzaSchemas')) {
+    /**
+     * Genera JSON-LD para una ficha individual /archivo/{año}/{slug}:
+     * WebPage (con mainEntity MenuItem real, sin ofertas ni ratings inventados) y BreadcrumbList.
+     */
+    function rrbbBuildArchivoPizzaSchemas(array $pizza, string $baseUrl = 'https://arrabbiata.com.ar'): array {
+        $base       = rtrim($baseUrl, '/');
+        $archivoUrl = $base . '/archivo';
+        $uPath      = trim((string)($pizza['url_path'] ?? ''));
+        $pageUrl    = ($uPath !== '') ? ($base . $uPath) : $archivoUrl;
+        $name       = trim((string)($pizza['name'] ?? 'Pizza de la semana'));
+        $desc       = trim((string)($pizza['description'] ?? ''));
+
+        $menuItem = [
+            '@type' => 'MenuItem',
+            'name'  => $name,
+            'url'   => $pageUrl,
+        ];
+        if ($desc !== '') {
+            $menuItem['description'] = $desc;
+        }
+        if (!empty($pizza['has_photo']) && !empty($pizza['img'])) {
+            $absImg = rrbbNormalizeAbsUrl((string)$pizza['img']);
+            if ($absImg !== '') {
+                $menuItem['image'] = $absImg;
+            }
+        }
+        if (!empty($pizza['has_vegan'])) {
+            $menuItem['suitableForDiet'] = 'https://schema.org/VeganDiet';
+        } elseif (!empty($pizza['is_vegetarian'])) {
+            $menuItem['suitableForDiet'] = 'https://schema.org/VegetarianDiet';
+        }
+
+        $webPage = [
+            '@context'      => 'https://schema.org',
+            '@type'         => 'WebPage',
+            'name'          => $name . ' (' . (int)($pizza['year'] ?? 0) . ') — Archivo Pizzería Arrabbiata',
+            'url'           => $pageUrl,
+            'inLanguage'    => 'es-AR',
+            'isPartOf'      => [
+                '@type' => 'WebSite',
+                'name'  => 'Pizzería Arrabbiata',
+                'url'   => $base . '/',
+            ],
+            'mainEntity'    => $menuItem,
+        ];
+        if ($desc !== '') {
+            $webPage['description'] = $desc;
+        }
+        if (!empty($pizza['lastmod']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$pizza['lastmod'])) {
+            $webPage['dateModified'] = (string)$pizza['lastmod'];
+        }
+        if (!empty($pizza['week_start']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$pizza['week_start'])) {
+            $webPage['datePublished'] = (string)$pizza['week_start'];
+        }
+
+        $breadcrumb = [
+            '@context'        => 'https://schema.org',
+            '@type'           => 'BreadcrumbList',
+            'itemListElement' => [
+                [
+                    '@type'    => 'ListItem',
+                    'position' => 1,
+                    'name'     => 'Pizzería Arrabbiata',
+                    'item'     => $base . '/',
+                ],
+                [
+                    '@type'    => 'ListItem',
+                    'position' => 2,
+                    'name'     => 'Archivo de Pizzas',
+                    'item'     => $archivoUrl,
+                ],
+                [
+                    '@type'    => 'ListItem',
+                    'position' => 3,
+                    'name'     => $name,
+                    'item'     => $pageUrl,
+                ],
+            ],
+        ];
+
+        return [$webPage, $breadcrumb];
+    }
+}
+
+

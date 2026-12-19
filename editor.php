@@ -14,6 +14,9 @@ require_once __DIR__ . '/_seo_helpers.php';
 require_once __DIR__ . '/_home_config.php';
 require_once __DIR__ . '/_pizzalog_sync.php';
 require_once __DIR__ . '/_weekly_pizza_helpers.php';
+require_once __DIR__ . '/_archivo_data.php';
+require_once __DIR__ . '/_editor_maintenance.php';
+require_once __DIR__ . '/_deploy_helpers.php';
 
 define('UPLOAD_DIR', $_SERVER['DOCUMENT_ROOT'] . '/Uploads/');
 define('UPLOAD_URL', '/Uploads/');
@@ -38,24 +41,58 @@ function verifyCsrf(): void {
     }
 }
 
-// ── Ajustes del sitio (site_settings): transferencia + trackers + SEO ───────
-function ensureSiteSettings(PDO $pdo): void {
-    $pdo->exec("
-        CREATE TABLE IF NOT EXISTS site_settings (
-            setting_key   VARCHAR(64) PRIMARY KEY,
-            setting_value TEXT NOT NULL,
-            updated_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-    ");
-    $seed = $pdo->prepare("INSERT IGNORE INTO site_settings (setting_key, setting_value) VALUES (?, ?)");
-    $seed->execute(['transfer_alias',      'RRBBPIZZA']);
-    $seed->execute(['transfer_holder',     'Ezequiel Urquidi']);
-    $seed->execute(['gtm_id',              'GTM-5JWLLKC7']);
-    $seed->execute(['meta_pixel_id',       '313442609878673']);
-    $seed->execute(['ga4_id',              '']);
-    $seed->execute(['store_shipping_cost', '0']);
+// ── Ajustes del sitio (site_settings): lectura pasiva (esquema gestionado por migrations/) ───────
+function rrbbCheckSiteSettingsTable(PDO $pdo): bool {
+    try {
+        $pdo->query("SELECT 1 FROM site_settings LIMIT 1");
+        return true;
+    } catch (Throwable $e) {
+        error_log('site_settings check: ' . $e->getMessage());
+        return false;
+    }
 }
-function touchSeoLastmod(PDO $pdo): void {
+function rrbbTouchSectionLastmod(PDO $pdo, string $section): void {
+    $allowed = ['home', 'carta', 'tienda', 'archivo'];
+    if (!in_array($section, $allowed, true)) return;
+    try {
+        $today = date('Y-m-d');
+        $key   = $section . '_last_modified';
+        $st = $pdo->prepare("
+            INSERT INTO site_settings (setting_key, setting_value) VALUES (?, ?)
+            ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = CURRENT_TIMESTAMP
+        ");
+        $st->execute([$key, $today]);
+    } catch (Throwable $e) {}
+}
+function rrbbCategorySection(PDO $pdo, int $categoryId): string {
+    if ($categoryId <= 0) return 'carta';
+    try {
+        $st = $pdo->prepare("SELECT name FROM categories WHERE id = ? LIMIT 1");
+        $st->execute([$categoryId]);
+        $name = (string)($st->fetchColumn() ?: '');
+        return (stripos($name, 'tienda') !== false) ? 'tienda' : 'carta';
+    } catch (Throwable $e) {
+        return 'carta';
+    }
+}
+function rrbbItemSection(PDO $pdo, int $itemId): string {
+    if ($itemId <= 0) return 'carta';
+    try {
+        $st = $pdo->prepare("
+            SELECT c.name
+            FROM menu_items mi
+            JOIN categories c ON mi.category_id = c.id
+            WHERE mi.id = ?
+            LIMIT 1
+        ");
+        $st->execute([$itemId]);
+        $name = (string)($st->fetchColumn() ?: '');
+        return (stripos($name, 'tienda') !== false) ? 'tienda' : 'carta';
+    } catch (Throwable $e) {
+        return 'carta';
+    }
+}
+function touchSeoLastmod(PDO $pdo, ?string $section = null): void {
     try {
         $today = date('Y-m-d');
         $st = $pdo->prepare("
@@ -64,16 +101,16 @@ function touchSeoLastmod(PDO $pdo): void {
         ");
         $st->execute([$today]);
     } catch (Throwable $e) {}
+    if ($section !== null) {
+        rrbbTouchSectionLastmod($pdo, $section);
+    }
 }
-function ensureMenuSeoColumns(PDO $pdo): bool {
+function rrbbHasMenuImageAltColumn(PDO $pdo): bool {
     try {
         $col = $pdo->query("SHOW COLUMNS FROM menu_items LIKE 'image_alt'")->fetch(PDO::FETCH_ASSOC);
-        if (!$col) {
-            $pdo->exec("ALTER TABLE menu_items ADD COLUMN image_alt VARCHAR(220) NULL DEFAULT NULL AFTER image_url");
-        }
-        return true;
+        return (bool)$col;
     } catch (Throwable $e) {
-        error_log('menu_items.image_alt migration: ' . $e->getMessage());
+        error_log('menu_items.image_alt check: ' . $e->getMessage());
         return false;
     }
 }
@@ -196,248 +233,38 @@ function cleanupItemExcludedExtras(PDO $pdo, array $deletedIds): void {
         saveItemExcludedExtrasMap($pdo, $map);
     }
 }
-try { ensureSiteSettings($pdo); } catch (Throwable $e) { error_log('site_settings bootstrap: ' . $e->getMessage()); }
-$has_image_alt_col   = ensureMenuSeoColumns($pdo);
-$has_no_delivery_col = ensureMenuItemNoDeliveryColumn($pdo);
+rrbbCheckSiteSettingsTable($pdo);
+$has_image_alt_col   = rrbbHasMenuImageAltColumn($pdo);
+$has_no_delivery_col = rrbbHasMenuNoDeliveryColumn($pdo);
 
-// ── Limpieza automática de variantes y subproductos huérfanos en la BD ──────
-try {
-    $pdo->exec("DELETE FROM menu_item_variants WHERE item_id NOT IN (SELECT id FROM menu_items)");
-} catch (Throwable $e) { /* tabla opcional si aún no existiera */ }
-try {
-    $pdo->exec("DELETE FROM menu_item_subproducts WHERE parent_item_id NOT IN (SELECT id FROM menu_items) OR sub_item_id NOT IN (SELECT id FROM menu_items)");
-} catch (Throwable $e) { /* tabla opcional */ }
+// Nota: la detección y limpieza de registros huérfanos en menu_item_variants y
+// menu_item_subproducts se gestiona de forma explícita y confirmada desde Ajustes.
 
-// ── Motor de Publicación 1-Click desde /github hacia public_html (sin FTP) ───
-function resolveDeployPaths(): array {
-    $here = rtrim(str_replace('\\', '/', __DIR__), '/');
-    if (strtolower(basename($here)) === 'github') {
-        return [
-            'is_running_in_github' => true,
-            'src'                  => $here,
-            'dst'                  => dirname($here),
-        ];
-    }
-    return [
-        'is_running_in_github' => false,
-        'src'                  => $here . '/github',
-        'dst'                  => $here,
-    ];
+// ── Motor de Publicación 1-Click desde /github hacia public_html (implementado en _deploy_helpers.php) ───
+function resolveDeployPaths(?string $baseDir = null): array {
+    return rrbbResolveDeployPaths($baseDir);
 }
 
 function getGitRepoMeta(string $srcDir): ?array {
-    $gitDir = $srcDir . '/.git';
-    if (!is_dir($gitDir)) return null;
-
-    $hash = '';
-    $msg  = '';
-    $date = '';
-
-    $logFile = $gitDir . '/logs/HEAD';
-    if (is_readable($logFile)) {
-        $lines = @file($logFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-        if (!empty($lines)) {
-            $last = end($lines);
-            if (preg_match('/^[0-9a-f]{40}\s+([0-9a-f]{40})\s+.*?\s+(\d{9,12})\s+[+\-]\d{4}\t(.*)$/i', (string)$last, $m)) {
-                $hash = substr($m[1], 0, 7);
-                $ts   = (int)$m[2];
-                $dt   = (new DateTime('@' . $ts))->setTimezone(new DateTimeZone('America/Argentina/Cordoba'));
-                $date = $dt->format('d/m/Y H:i');
-                $msg  = trim($m[3]);
-            }
-        }
-    }
-
-    if ($hash === '' && is_readable($gitDir . '/HEAD')) {
-        $head = trim((string)@file_get_contents($gitDir . '/HEAD'));
-        if (strpos($head, 'ref: ') === 0) {
-            $refPath = $gitDir . '/' . trim(substr($head, 5));
-            if (is_readable($refPath)) {
-                $hash = substr(trim((string)@file_get_contents($refPath)), 0, 7);
-            }
-        } else {
-            $hash = substr($head, 0, 7);
-        }
-    }
-
-    return [
-        'hash' => $hash ?: 'main',
-        'date' => $date,
-        'msg'  => $msg,
-    ];
+    return rrbbGetGitRepoMeta($srcDir);
 }
 
 function isDeployableRepoFile(string $filename): bool {
-    if ($filename === '' || $filename === '.' || $filename === '..') return false;
-    if ($filename === '.htaccess') return true;
-    if ($filename[0] === '.') return false;
-
-    $lower = strtolower($filename);
-    if ($lower === 'robots.txt') return true;
-    $never = [
-        'readme.md',
-        'config.php',
-        'error_log',
-        'error_log.txt',
-        // Archivos personales de biblioteca / UNC (no corresponden al sitio de Arrabbiata)
-        'bib.html',
-        'csv.html',
-        'dni.html',
-        'rena.html',
-        'tools.html',
-    ];
-    if (in_array($lower, $never, true)) return false;
-    if (preg_match('/(\.tmp_deploy$|\-old\.|\.(log|sql|bak|env|md|zip|tar|gz|bkp|lk)$)/i', $filename)) return false;
-
-    $ext = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
-    return in_array($ext, ['php', 'css', 'js', 'html', 'woff', 'woff2', 'png', 'webp', 'gif', 'ico', 'json'], true);
+    return rrbbIsDeployableRepoFile($filename);
 }
 
-function inspectDeployStatus(): array {
-    $paths  = resolveDeployPaths();
-    $srcDir = $paths['src'];
-    $dstDir = $paths['dst'];
-
-    if (!is_dir($srcDir) || !is_file($srcDir . '/index.php')) {
-        return [
-            'available'   => false,
-            'in_github'   => $paths['is_running_in_github'],
-            'src'         => $srcDir,
-            'dst'         => $dstDir,
-            'git'         => null,
-            'pending'     => [],
-            'obsolete'    => [],
-            'total_files' => 0,
-        ];
-    }
-
-    $candidates = [];
-    foreach (@scandir($srcDir) ?: [] as $f) {
-        if (!is_file($srcDir . '/' . $f) || !isDeployableRepoFile($f)) continue;
-        // No pisar caché viva de reseñas en producción si ya existe
-        if ($f === 'cache_google_reviews.json' && is_file($dstDir . '/' . $f)) continue;
-        $candidates[] = $f;
-    }
-
-    foreach (['carta', 'tienda'] as $subDir) {
-        if (is_dir($srcDir . '/' . $subDir)) {
-            foreach (@scandir($srcDir . '/' . $subDir) ?: [] as $cf) {
-                if (!is_file($srcDir . '/' . $subDir . '/' . $cf) || !isDeployableRepoFile($cf)) continue;
-                $candidates[] = $subDir . '/' . $cf;
-            }
-        }
-    }
-    sort($candidates);
-
-    $pending = [];
-    foreach ($candidates as $rel) {
-        $sFile = $srcDir . '/' . $rel;
-        $dFile = $dstDir . '/' . $rel;
-        if (!is_file($dFile)) {
-            $pending[] = ['file' => $rel, 'status' => 'nuevo'];
-        } elseif (@sha1_file($sFile) !== @sha1_file($dFile)) {
-            $pending[] = ['file' => $rel, 'status' => 'modificado'];
-        }
-    }
-
-    // Detectar archivos obsoletos / inseguros en producción (sin tocar Uploads ni carpetas ajenas)
-    $obsolete = [];
-    foreach (@scandir($dstDir) ?: [] as $df) {
-        if (!is_file($dstDir . '/' . $df)) continue;
-        if (in_array($df, ['carta.php', 'info.php', 'genhash.php', 'error_log.txt'], true)
-            || preg_match('/^(diag.*|.*\-old)\.(php|css|html)$/i', $df)
-            || preg_match('/\.(zip|tar\.gz|BKP)$/i', $df)
-        ) {
-            $obsolete[] = $df;
-        }
-    }
-    foreach (['carta', 'tienda'] as $subDir) {
-        if (is_dir($dstDir . '/' . $subDir)) {
-            foreach (@scandir($dstDir . '/' . $subDir) ?: [] as $cdf) {
-                if (!is_file($dstDir . '/' . $subDir . '/' . $cdf)) continue;
-                if (in_array($cdf, ['index_old.php', 'test.php'], true)
-                    || preg_match('/^(diag.*|.*\-old)\.(php|css|html)$/i', $cdf)
-                    || preg_match('/\.zip$/i', $cdf)
-                ) {
-                    $obsolete[] = $subDir . '/' . $cdf;
-                }
-            }
-        }
-    }
-    sort($obsolete);
-
-    return [
-        'available'   => true,
-        'in_github'   => $paths['is_running_in_github'],
-        'src'         => $srcDir,
-        'dst'         => $dstDir,
-        'git'         => getGitRepoMeta($srcDir),
-        'candidates'  => $candidates,
-        'pending'     => $pending,
-        'obsolete'    => $obsolete,
-        'total_files' => count($candidates),
-    ];
+function inspectDeployStatus(?string $baseDir = null): array {
+    return rrbbInspectDeployStatus($baseDir);
 }
 
-function executeDeployFromGithub(bool $cleanObsolete, bool $forceAll = false): array {
-    $plan = inspectDeployStatus();
-    if (!$plan['available']) {
-        throw new Exception("No se encontró el directorio del repositorio en {$plan['src']}. Verificá que el clon de Ferozo esté en /public_html/github.");
+function executeDeployFromGithub(bool $cleanObsolete, bool $forceAll = false, ?PDO $db = null, ?array $cfg = null, ?string $baseDir = null): array {
+    $db  = $db  ?? ($GLOBALS['pdo'] ?? null);
+    $cfg = $cfg ?? (isset($GLOBALS['config']) && is_array($GLOBALS['config']) ? $GLOBALS['config'] : null);
+    if (!$db instanceof PDO) {
+        throw new RuntimeException('Conexión a base de datos requerida para publicar.');
     }
-
-    $srcDir = $plan['src'];
-    $dstDir = $plan['dst'];
-
-    if (!is_dir($dstDir) || !is_writable($dstDir)) {
-        throw new Exception("El directorio de destino ({$dstDir}) no tiene permisos de escritura.");
-    }
-    foreach (['carta', 'tienda'] as $subDir) {
-        if (is_dir($srcDir . '/' . $subDir) && !is_dir($dstDir . '/' . $subDir) && !@mkdir($dstDir . '/' . $subDir, 0755, true)) {
-            throw new Exception("No se pudo crear la carpeta {$dstDir}/{$subDir}.");
-        }
-    }
-
-    $filesToCopy = $forceAll
-        ? $plan['candidates']
-        : array_column($plan['pending'], 'file');
-
-    $copied  = 0;
-    $deleted = 0;
-
-    foreach ($filesToCopy as $rel) {
-        $sFile   = $srcDir . '/' . $rel;
-        $dFile   = $dstDir . '/' . $rel;
-        $tmpFile = $dFile . '.tmp_deploy';
-
-        if (!@copy($sFile, $tmpFile)) {
-            throw new Exception("Error al copiar archivo temporal para {$rel}.");
-        }
-        if (!@rename($tmpFile, $dFile)) {
-            if (!@copy($sFile, $dFile)) {
-                @unlink($tmpFile);
-                throw new Exception("No se pudo reemplazar {$rel} en producción.");
-            }
-            @unlink($tmpFile);
-        }
-        @chmod($dFile, 0644);
-        if (function_exists('opcache_invalidate')) {
-            @opcache_invalidate($dFile, true);
-        }
-        $copied++;
-    }
-
-    if ($cleanObsolete && !empty($plan['obsolete'])) {
-        foreach ($plan['obsolete'] as $obsRel) {
-            // Doble control: jamás borrar fuera de raíz o carta/
-            if (strpos($obsRel, '..') !== false) continue;
-            $obsPath = $dstDir . '/' . $obsRel;
-            if (is_file($obsPath) && @unlink($obsPath)) {
-                $deleted++;
-            }
-        }
-    }
-
-    return ['copied' => $copied, 'deleted' => $deleted];
+    $adminInfo = rrbbAuthorizeDeployAdmin($db, $_SESSION ?? [], $cfg);
+    return rrbbExecuteDeploy($db, $adminInfo, $cleanObsolete, $forceAll, $baseDir);
 }
 
 // ── Horarios de Atención (unificados en una sola fila aunque crucen medianoche) ──
@@ -580,40 +407,78 @@ function consolidateLegacyMidnightHours(PDO $pdo): void {
         }
     }
 }
-try { consolidateLegacyMidnightHours($pdo); } catch (Throwable $e) { error_log('consolidateLegacyMidnightHours: ' . $e->getMessage()); }
 
 // ── Upload seguro de imágenes con nombre SEO en WebP (800×800 + miniatura móvil 400×400) ──
-function uploadImageSecure(array $file, string $target_dir, string $product_name = ''): string {
+function rrbbEnsureUploadsHtaccess(string $saveDir): void {
+    $saveDir = rtrim($saveDir, '/\\') . '/';
+    if (!is_dir($saveDir)) {
+        @mkdir($saveDir, 0755, true);
+    }
+    $htPath = $saveDir . '.htaccess';
+    if (!is_file($htPath)) {
+        $rules = "Options -Indexes\n"
+            . "<FilesMatch \"\\.(php\\d?|phtml|phar|shtml|cgi|pl|py|sh|svg|html?|xhtml)$\">\n"
+            . "  <IfModule mod_authz_core.c>\n"
+            . "    Require all denied\n"
+            . "  </IfModule>\n"
+            . "  <IfModule !mod_authz_core.c>\n"
+            . "    Order allow,deny\n"
+            . "    Deny from all\n"
+            . "  </IfModule>\n"
+            . "</FilesMatch>\n";
+        @file_put_contents($htPath, $rules);
+    }
+}
+
+function uploadImageSecure(array $file, string $target_dir, string $product_name = '', bool $requireUploadedFile = true): string {
     $allowed_mime = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 
-    if ($file['error'] !== UPLOAD_ERR_OK) {
-        throw new Exception("Error al recibir el archivo (código {$file['error']}).");
+    if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+        throw new Exception("Error al recibir el archivo (código " . (int)($file['error'] ?? -1) . ").");
+    }
+    $tmpPath = (string)($file['tmp_name'] ?? '');
+    if ($tmpPath === '' || ($requireUploadedFile ? !is_uploaded_file($tmpPath) : !is_file($tmpPath))) {
+        throw new Exception("Archivo temporal de subida inválido.");
+    }
+    $sizeBytes = (int)(@filesize($tmpPath) ?: ($file['size'] ?? 0));
+    if ($sizeBytes <= 0 || $sizeBytes > 10 * 1024 * 1024) {
+        throw new Exception("El archivo está vacío o supera el máximo permitido (10 MB).");
     }
 
     $finfo = finfo_open(FILEINFO_MIME_TYPE);
-    $mime  = finfo_file($finfo, $file['tmp_name']);
-    finfo_close($finfo);
+    $mime  = $finfo ? (string)finfo_file($finfo, $tmpPath) : '';
+    if ($finfo) finfo_close($finfo);
     if (!in_array($mime, $allowed_mime, true)) {
         throw new Exception("Tipo de archivo no permitido. Solo se aceptan imágenes (JPG, PNG, WEBP, GIF).");
     }
 
-    $save_dir  = defined('UPLOAD_DIR') ? UPLOAD_DIR : $target_dir;
-    $pub_dir   = defined('UPLOAD_URL') ? UPLOAD_URL : $target_dir;
+    $imgInfo = @getimagesize($tmpPath);
+    if (!is_array($imgInfo) || empty($imgInfo[0]) || empty($imgInfo[1]) || $imgInfo[0] > 8000 || $imgInfo[1] > 8000) {
+        throw new Exception("Dimensiones o estructura de imagen inválidas (máx. 8000×8000 px).");
+    }
+    if (!in_array((string)($imgInfo['mime'] ?? ''), $allowed_mime, true)) {
+        throw new Exception("El contenido real no coincide con un formato de imagen permitido.");
+    }
+
+    $save_dir  = rtrim(defined('UPLOAD_DIR') ? UPLOAD_DIR : $target_dir, '/\\') . '/';
+    $pub_dir   = rtrim(defined('UPLOAD_URL') ? UPLOAD_URL : $target_dir, '/') . '/';
+    rrbbEnsureUploadsHtaccess($save_dir);
+    $realSave  = realpath($save_dir);
+    if ($realSave === false || is_link(rtrim($save_dir, '/'))) {
+        throw new Exception("Directorio de subidas inválido.");
+    }
+
     $slug      = substr(rrbbSlugify($product_name, 'producto'), 0, 52);
     $shortHash = substr(bin2hex(random_bytes(3)), 0, 6);
-    $base_name = $slug . '-arrabbiata-' . $shortHash;
+    $base_name = preg_replace('/[^a-z0-9_-]/', '', $slug . '-arrabbiata-' . $shortHash);
     $image_name = $base_name . '.webp';
     $thumb_name = $base_name . '-400.webp';
 
-    if (!file_exists($save_dir)) {
-        mkdir($save_dir, 0755, true);
-    }
-
     switch ($mime) {
-        case 'image/jpeg': $src = imagecreatefromjpeg($file['tmp_name']); break;
-        case 'image/png':  $src = imagecreatefrompng($file['tmp_name']);  break;
-        case 'image/webp': $src = imagecreatefromwebp($file['tmp_name']); break;
-        case 'image/gif':  $src = imagecreatefromgif($file['tmp_name']);  break;
+        case 'image/jpeg': $src = @imagecreatefromjpeg($tmpPath); break;
+        case 'image/png':  $src = @imagecreatefrompng($tmpPath);  break;
+        case 'image/webp': $src = @imagecreatefromwebp($tmpPath); break;
+        case 'image/gif':  $src = @imagecreatefromgif($tmpPath);  break;
         default: throw new Exception("No se pudo procesar la imagen.");
     }
     if (!$src) {
@@ -638,12 +503,13 @@ function uploadImageSecure(array $file, string $target_dir, string $product_name
 
     imagecopyresampled($dst, $src, $offset_x, $offset_y, 0, 0, $scaled_w, $scaled_h, $orig_w, $orig_h);
 
-    $dest = $save_dir . $image_name;
+    $dest = $realSave . '/' . $image_name;
     if (!imagewebp($dst, $dest, 82)) {
         imagedestroy($src);
         imagedestroy($dst);
         throw new Exception("Error al guardar la imagen procesada en el servidor.");
     }
+    @chmod($dest, 0644);
 
     // Generar miniatura 400×400 para srcset móvil (ahorra ~65% de peso en celulares)
     $thumb_size = 400;
@@ -654,7 +520,8 @@ function uploadImageSecure(array $file, string $target_dir, string $product_name
         $thumb_tr = imagecolorallocatealpha($thumb_dst, 0, 0, 0, 127);
         imagefill($thumb_dst, 0, 0, $thumb_tr);
         imagecopyresampled($thumb_dst, $dst, 0, 0, 0, 0, $thumb_size, $thumb_size, $out_size, $out_size);
-        @imagewebp($thumb_dst, $save_dir . $thumb_name, 80);
+        @imagewebp($thumb_dst, $realSave . '/' . $thumb_name, 80);
+        @chmod($realSave . '/' . $thumb_name, 0644);
         imagedestroy($thumb_dst);
     }
 
@@ -670,8 +537,8 @@ function uploadImageFromBase64(string $base64data, string $target_dir, string $p
     }
     $mime = $m[1];
     $raw  = base64_decode($m[2], true);
-    if ($raw === false || strlen($raw) < 100) {
-        throw new Exception("Datos de imagen recortada corruptos.");
+    if ($raw === false || strlen($raw) < 32 || strlen($raw) > 10 * 1024 * 1024) {
+        throw new Exception("Datos de imagen recortada corruptos o fuera de tamaño.");
     }
 
     $allowed_mime = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
@@ -682,39 +549,108 @@ function uploadImageFromBase64(string $base64data, string $target_dir, string $p
     $tmp = tempnam(sys_get_temp_dir(), 'crop_');
     file_put_contents($tmp, $raw);
     try {
-        $fake_file = ['error' => UPLOAD_ERR_OK, 'tmp_name' => $tmp];
-        return uploadImageSecure($fake_file, $target_dir, $product_name);
+        $fake_file = ['error' => UPLOAD_ERR_OK, 'tmp_name' => $tmp, 'size' => strlen($raw)];
+        return uploadImageSecure($fake_file, $target_dir, $product_name, false);
+    } finally {
+        @unlink($tmp);
+    }
+}
+
+// ── Respaldo previo de data/pizzas_semana_AAAA.json (tab Pizzas semana) ──
+function rrbbWeeklyBackupFile(int $year): ?string {
+    $f = __DIR__ . '/data/pizzas_semana_' . $year . '.json';
+    if (!is_file($f)) return null;
+    $bd = __DIR__ . '/data/backups';
+    if (!is_dir($bd)) @mkdir($bd, 0755, true);
+    @file_put_contents($bd . '/.htaccess', "Require all denied\n");
+    $dest = $bd . '/pizzas_semana_' . $year . '_' . date('Ymd_His') . '.json';
+    return @copy($f, $dest) ? basename($dest) : null;
+}
+// Respaldo de asignaciones de semana en BD (weekly_pizza_meta) antes de modificarlas masivamente
+function rrbbWeeklyMetaSnapshot(PDO $pdo, string $why): void {
+    $snap = json_encode(['ts' => date('Y-m-d H:i:s'), 'why' => $why, 'meta' => rrbbGetWeeklyPizzaMeta($pdo)], JSON_UNESCAPED_UNICODE);
+    try {
+        $pdo->prepare("INSERT INTO site_settings (setting_key, setting_value) VALUES ('weekly_pizza_meta_backup', ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)")->execute([$snap]);
+    } catch (Throwable $e) { error_log('weekly meta snapshot: ' . $e->getMessage()); }
+}
+
+// ── Copia una imagen remota (https) al hosting (Uploads/, WebP). Devuelve URL local, o '' si falla ──
+function rrbbLocalizeImage(string $url, string $name, array &$fail, ?array $cfg = null): string {
+    $url = trim($url);
+    if ($url === '') return '';
+    if ($url[0] === '/') return $url;
+    require_once __DIR__ . '/_marketing_helpers.php';
+    global $config;
+    $effectiveCfg = $cfg ?? (isset($config) && is_array($config) ? $config : null);
+    try {
+        $fetched = rrbbMarketingFetchRemoteImage($url, 10 * 1024 * 1024, $effectiveCfg);
+    } catch (Throwable $e) {
+        error_log('rrbbLocalizeImage blocked/failed (' . $name . '): ' . $e->getMessage());
+        $fail[] = $name;
+        return '';
+    }
+    $tmp = tempnam(sys_get_temp_dir(), 'rimg_');
+    if ($tmp === false) {
+        $fail[] = $name;
+        return '';
+    }
+    file_put_contents($tmp, $fetched['bytes']);
+    try {
+        return uploadImageSecure(['error' => UPLOAD_ERR_OK, 'tmp_name' => $tmp], 'Uploads/', $name);
+    } catch (Throwable $e) {
+        $fail[] = $name;
+        return '';
     } finally {
         @unlink($tmp);
     }
 }
 
 // ── Upload de fotos del Home (conserva proporción horizontal, máx 1600px, WebP) ──
-function uploadHomeImageSecure(array $file, string $label = 'home', bool $is_logo = false): array {
+function uploadHomeImageSecure(array $file, string $label = 'home', bool $is_logo = false, bool $requireUploadedFile = true): array {
     $allowed_mime = ['image/jpeg', 'image/png', 'image/webp'];
     if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
         throw new Exception("Error al recibir la imagen (código " . (int)($file['error'] ?? -1) . ").");
     }
+    $tmpPath = (string)($file['tmp_name'] ?? '');
+    if ($tmpPath === '' || ($requireUploadedFile ? !is_uploaded_file($tmpPath) : !is_file($tmpPath))) {
+        throw new Exception("Archivo temporal de imagen inválido.");
+    }
+    $maxBytes  = 10 * 1024 * 1024;
+    $sizeBytes = (int)(@filesize($tmpPath) ?: ($file['size'] ?? 0));
+    if ($sizeBytes <= 0 || $sizeBytes > $maxBytes) {
+        throw new Exception("La imagen está vacía o supera el máximo permitido (10 MB).");
+    }
+
     $finfo = finfo_open(FILEINFO_MIME_TYPE);
-    $mime  = finfo_file($finfo, $file['tmp_name']);
-    finfo_close($finfo);
+    $mime  = $finfo ? (string)finfo_file($finfo, $tmpPath) : '';
+    if ($finfo) finfo_close($finfo);
     if (!in_array($mime, $allowed_mime, true)) {
         throw new Exception("Formato no permitido. Subí JPG, PNG o WEBP.");
     }
 
-    $save_dir = defined('UPLOAD_DIR') ? UPLOAD_DIR : ($_SERVER['DOCUMENT_ROOT'] . '/Uploads/');
-    $pub_dir  = defined('UPLOAD_URL') ? UPLOAD_URL : '/Uploads/';
-    if (!is_dir($save_dir)) {
-        mkdir($save_dir, 0755, true);
+    $imgInfo = @getimagesize($tmpPath);
+    if (!is_array($imgInfo) || empty($imgInfo[0]) || empty($imgInfo[1]) || $imgInfo[0] > 8000 || $imgInfo[1] > 8000) {
+        throw new Exception("Contenido o dimensiones de imagen inválidas (máx. 8000×8000 px).");
+    }
+    if (!in_array((string)($imgInfo['mime'] ?? ''), $allowed_mime, true)) {
+        throw new Exception("El archivo no es una imagen JPG, PNG o WEBP auténtica.");
+    }
+
+    $save_dir = rtrim(defined('UPLOAD_DIR') ? UPLOAD_DIR : ($_SERVER['DOCUMENT_ROOT'] . '/Uploads/'), '/\\') . '/';
+    $pub_dir  = rtrim(defined('UPLOAD_URL') ? UPLOAD_URL : '/Uploads/', '/') . '/';
+    rrbbEnsureUploadsHtaccess($save_dir);
+    $realSave = realpath($save_dir);
+    if ($realSave === false || is_link(rtrim($save_dir, '/'))) {
+        throw new Exception("Directorio /Uploads inválido.");
     }
 
     $slug = substr(rrbbSlugify($label, 'home'), 0, 36);
     $hash = substr(bin2hex(random_bytes(3)), 0, 6);
 
     switch ($mime) {
-        case 'image/jpeg': $src = @imagecreatefromjpeg($file['tmp_name']); break;
-        case 'image/png':  $src = @imagecreatefrompng($file['tmp_name']);  break;
-        case 'image/webp': $src = @imagecreatefromwebp($file['tmp_name']); break;
+        case 'image/jpeg': $src = @imagecreatefromjpeg($tmpPath); break;
+        case 'image/png':  $src = @imagecreatefrompng($tmpPath);  break;
+        case 'image/webp': $src = @imagecreatefromwebp($tmpPath); break;
         default: $src = false;
     }
     if (!$src) {
@@ -740,8 +676,8 @@ function uploadHomeImageSecure(array $file, string $label = 'home', bool $is_log
     imagecopyresampled($dst, $src, 0, 0, 0, 0, $dst_w, $dst_h, $orig_w, $orig_h);
 
     $ext      = ($is_logo && $mime === 'image/png') ? 'png' : 'webp';
-    $filename = 'home-' . $slug . '-' . $hash . '.' . $ext;
-    $dest     = $save_dir . $filename;
+    $filename = preg_replace('/[^a-z0-9._-]/', '', 'home-' . $slug . '-' . $hash . '.' . $ext);
+    $dest     = $realSave . '/' . $filename;
     $ok = ($ext === 'png') ? @imagepng($dst, $dest, 7) : @imagewebp($dst, $dest, 82);
 
     imagedestroy($src);
@@ -750,6 +686,7 @@ function uploadHomeImageSecure(array $file, string $label = 'home', bool $is_log
     if (!$ok) {
         throw new Exception("Error al guardar la imagen en /Uploads.");
     }
+    @chmod($dest, 0644);
     $bytes = (int)(@filesize($dest) ?: 0);
     return [
         'url'        => $pub_dir . $filename,
@@ -761,7 +698,7 @@ function uploadHomeImageSecure(array $file, string $label = 'home', bool $is_log
 }
 
 // ── Upload de video de fondo del Home (.mp4 / .webm) ──
-function uploadHomeVideoSecure(array $file): array {
+function uploadHomeVideoSecure(array $file, bool $requireUploadedFile = true): array {
     $err = (int)($file['error'] ?? UPLOAD_ERR_NO_FILE);
     if ($err === UPLOAD_ERR_INI_SIZE || $err === UPLOAD_ERR_FORM_SIZE) {
         throw new Exception("El video supera el límite de subida de PHP (" . ini_get('upload_max_filesize') . "). Comprimilo o subilo por FTP a /Uploads y elegilo desde la Biblioteca.");
@@ -769,33 +706,58 @@ function uploadHomeVideoSecure(array $file): array {
     if ($err !== UPLOAD_ERR_OK) {
         throw new Exception("Error al recibir el video (código {$err}).");
     }
-    $maxBytes = 20 * 1024 * 1024;
-    if ((int)($file['size'] ?? 0) > $maxBytes) {
-        throw new Exception("El video supera los 20 MB máximos recomendados.");
+    $tmpPath = (string)($file['tmp_name'] ?? '');
+    if ($tmpPath === '' || ($requireUploadedFile ? !is_uploaded_file($tmpPath) : !is_file($tmpPath))) {
+        throw new Exception("Archivo temporal de video inválido.");
     }
+    $maxBytes  = 20 * 1024 * 1024;
+    $sizeBytes = (int)(@filesize($tmpPath) ?: ($file['size'] ?? 0));
+    if ($sizeBytes < 16 || $sizeBytes > $maxBytes) {
+        throw new Exception("El video está vacío, dañado o supera los 20 MB máximos recomendados.");
+    }
+
+    $head = (string)@file_get_contents($tmpPath, false, null, 0, 512);
+    if (stripos($head, '<?php') !== false || stripos($head, '<script') !== false || stripos($head, '<svg') !== false) {
+        throw new Exception("Contenido sospechoso rechazado en archivo de video.");
+    }
+
     $finfo = finfo_open(FILEINFO_MIME_TYPE);
-    $mime  = finfo_file($finfo, $file['tmp_name']);
-    finfo_close($finfo);
+    $mime  = $finfo ? (string)finfo_file($finfo, $tmpPath) : '';
+    if ($finfo) finfo_close($finfo);
     $extMap = [
         'video/mp4'  => 'mp4',
         'video/webm' => 'webm',
     ];
+
+    $isMp4Sig  = (strlen($head) >= 12 && substr($head, 4, 4) === 'ftyp');
+    $isWebmSig = (strlen($head) >= 4 && substr($head, 0, 4) === "\x1A\x45\xDF\xA3");
+
     if (!isset($extMap[$mime])) {
         throw new Exception("Formato de video no permitido ({$mime}). Solo se aceptan MP4 o WebM.");
     }
+    if ($mime === 'video/mp4' && !$isMp4Sig) {
+        throw new Exception("Cabecera MP4 inválida (se esperaba átomo ftyp).");
+    }
+    if ($mime === 'video/webm' && !$isWebmSig) {
+        throw new Exception("Cabecera WebM inválida (se esperaba contenedor EBML).");
+    }
 
-    $save_dir = defined('UPLOAD_DIR') ? UPLOAD_DIR : ($_SERVER['DOCUMENT_ROOT'] . '/Uploads/');
-    $pub_dir  = defined('UPLOAD_URL') ? UPLOAD_URL : '/Uploads/';
-    if (!is_dir($save_dir)) {
-        mkdir($save_dir, 0755, true);
+    $save_dir = rtrim(defined('UPLOAD_DIR') ? UPLOAD_DIR : ($_SERVER['DOCUMENT_ROOT'] . '/Uploads/'), '/\\') . '/';
+    $pub_dir  = rtrim(defined('UPLOAD_URL') ? UPLOAD_URL : '/Uploads/', '/') . '/';
+    rrbbEnsureUploadsHtaccess($save_dir);
+    $realSave = realpath($save_dir);
+    if ($realSave === false || is_link(rtrim($save_dir, '/'))) {
+        throw new Exception("Directorio /Uploads inválido.");
     }
 
     $hash     = substr(bin2hex(random_bytes(3)), 0, 6);
     $filename = 'home-video-arrabbiata-' . $hash . '.' . $extMap[$mime];
-    $dest     = $save_dir . $filename;
-    if (!move_uploaded_file($file['tmp_name'], $dest)) {
-        throw new Exception("No se pudo mover el video a /Uploads.");
+    $dest     = $realSave . '/' . $filename;
+    $moved    = $requireUploadedFile ? @move_uploaded_file($tmpPath, $dest) : @copy($tmpPath, $dest);
+    if (!$moved) {
+        throw new Exception("No se pudo guardar el video en /Uploads.");
     }
+    @chmod($dest, 0644);
 
     $bytes = (int)(@filesize($dest) ?: 0);
     $mb    = $bytes / 1048576;
@@ -810,6 +772,38 @@ function uploadHomeVideoSecure(array $file): array {
 }
 
 // ── Procesamiento de TODAS las acciones POST (protegidas por CSRF) ──────────
+// ── Exportar el JSON actual de un año (tab Pizzas semana) ──
+if (isset($_GET['weekly_export'])) {
+    $ey = (int)$_GET['weekly_export'];
+    $ef = __DIR__ . '/data/pizzas_semana_' . $ey . '.json';
+    if ($ey < 2022 || $ey > 2100 || !is_file($ef)) {
+        http_response_code(404);
+        echo 'No hay JSON para el año ' . $ey;
+        exit;
+    }
+    header('Content-Type: application/json; charset=utf-8');
+    header('Content-Disposition: attachment; filename="pizzas_semana_' . $ey . '_' . date('Ymd') . '.json"');
+    header('Content-Length: ' . filesize($ef));
+    readfile($ef);
+    exit;
+}
+
+// ── Plantilla JSON descargable para un año (tab Pizzas semana) ──
+if (isset($_GET['weekly_template'])) {
+    $ty = max(2022, (int)$_GET['weekly_template']);
+    $d = new DateTimeImmutable($ty . ($ty === 2022 ? '-09-01' : '-01-01'));
+    while ((int)$d->format('N') !== 4) $d = $d->modify('+1 day');
+    $rows = [];
+    for ($n = 1; (int)$d->format('Y') === $ty; $n++, $d = $d->modify('+7 days')) {
+        $rows[] = ['semana_inicio' => $d->format('Y-m-d'), 'semana_fin' => $d->modify('+3 days')->format('Y-m-d'), 'nombre' => '',
+            'ingredientes' => [], 'ingredientes_filtro' => [], 'vegetariana' => null, 'descripcion' => '', 'precio' => null, 'image_url' => null, 'notas' => ''];
+    }
+    header('Content-Type: application/json; charset=utf-8');
+    header('Content-Disposition: attachment; filename="pizzas_semana_' . $ty . '_plantilla.json"');
+    echo json_encode(['anio' => $ty, 'criterio_semana' => 'Jueves a Domingo', 'pizzas_de_la_semana' => $rows], JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
+    exit;
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     verifyCsrf();
     $action = (string)$_POST['action'];
@@ -867,7 +861,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $has_vegan_option   = isset($_POST['has_vegan_option']) ? 1 : 0;
             $is_weekly_special  = isset($_POST['is_weekly_special']) ? 1 : 0;
             $is_secret_menu     = isset($_POST['is_secret_menu']) ? 1 : 0;
-            $no_delivery        = !empty($_POST['no_delivery']) ? 1 : 0;
+            $no_delivery        = (!empty($_POST['no_delivery']) && rrbbCategorySection($pdo, $category_id) === 'tienda') ? 1 : 0;
             $weekly_special_text = trim((string)($_POST['weekly_special_text'] ?? ''));
             if ($weekly_special_text === '') {
                 $weekly_special_text = $is_secret_menu && !$is_weekly_special ? '¡Carta Secreta!' : '¡Pizza de la semana!';
@@ -909,19 +903,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $image_url = uploadImageSecure($_FILES['image'], "Uploads/", $name);
             }
 
-            $insCols = [
-                'name', 'price', 'secondary_price', 'category_id', 'image_url',
-            ];
-            $insPlaceholders = [
-                '?', '?', 'NULL', '?', '?',
-            ];
-            $insVals = [
-                $name, $price, $category_id, $image_url,
-            ];
+            $insCols         = ['name', 'price', 'secondary_price', 'category_id', 'image_url'];
+            $insPlaceholders = ['?', '?', 'NULL', '?', '?'];
+            $insVals         = [$name, $price, $category_id, $image_url];
             if ($has_image_alt_col) {
-                $insCols[] = 'image_alt';
+                $insCols[]         = 'image_alt';
                 $insPlaceholders[] = '?';
-                $insVals[] = $image_alt;
+                $insVals[]         = $image_alt;
             }
             array_push(
                 $insCols,
@@ -945,9 +933,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $display_order, $is_secret_menu
             );
             if ($has_no_delivery_col) {
-                $insCols[] = 'no_delivery';
+                $insCols[]         = 'no_delivery';
                 $insPlaceholders[] = '?';
-                $insVals[] = $no_delivery;
+                $insVals[]         = $no_delivery;
             }
             $stmt = $pdo->prepare(
                 "INSERT INTO menu_items (" . implode(', ', $insCols) . ") VALUES (" . implode(', ', $insPlaceholders) . ")"
@@ -971,8 +959,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             applyItemExcludedExtrasFromPost($pdo, $item_id);
 
             // Si es Pizza de la semana, registrar su ventana Jue-Dom automáticamente
-            if ($is_weekly_special && stripos(mb_strtolower($weekly_special_text, 'UTF-8'), 'semana') !== false) {
+            $isWeeklyPizzaItem = ($is_weekly_special && stripos(mb_strtolower($weekly_special_text, 'UTF-8'), 'semana') !== false);
+            if ($isWeeklyPizzaItem) {
                 rrbbRecordWeeklyPizzaWeek($pdo, $item_id, null, false);
+            }
+
+            // Guardar ingredientes simplificados para filtros del Archivo público
+            $rawArchivoFilt     = (string)($_POST['archivo_filter_ingredients'] ?? '');
+            $touchedArchivoFilt = !empty($_POST['archivo_filter_ingredients_touched']);
+            $parsedArchivoFilt  = array_values(array_filter(array_map('trim', preg_split('/[,;\r\n]+/', $rawArchivoFilt) ?: [])));
+            if (!empty($parsedArchivoFilt)) {
+                rrbbSaveWeeklyFilterIngredientsForItem($pdo, $item_id, $parsedArchivoFilt);
+                touchSeoLastmod($pdo, 'archivo');
+            } elseif (!$touchedArchivoFilt && $isWeeklyPizzaItem && $description !== '') {
+                $aiFiltRes = rrbbExtractFilterIngredientsWithDeepSeek($pdo, $config ?? null, $name, $description);
+                if (!empty($aiFiltRes['ingredients'])) {
+                    rrbbSaveWeeklyFilterIngredientsForItem($pdo, $item_id, $aiFiltRes['ingredients']);
+                    touchSeoLastmod($pdo, 'archivo');
+                }
             }
 
             // Sincronización automática con Pizzalog (crea el producto si aún no existe)
@@ -1007,12 +1011,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 error_log('editor add_item pizzalog sync: ' . $plErr->getMessage());
             }
 
-            touchSeoLastmod($pdo);
+            touchSeoLastmod($pdo, rrbbCategorySection($pdo, $category_id));
             $success[] = "Producto agregado correctamente." . $plNote;
 
         } elseif ($action === 'delete_item') {
             $id = (int)($_POST['id'] ?? 0);
             if ($id > 0) {
+                $itemSec = rrbbItemSection($pdo, $id);
                 $pdo->prepare("DELETE FROM menu_item_subproducts WHERE parent_item_id = ? OR sub_item_id = ?")->execute([$id, $id]);
                 $pdo->prepare("DELETE FROM menu_item_variants WHERE item_id = ?")->execute([$id]);
                 $pdo->prepare("DELETE FROM menu_items WHERE id = ?")->execute([$id]);
@@ -1022,7 +1027,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     saveArchivedItemIds($pdo, $arch);
                 }
                 cleanupItemExcludedExtras($pdo, [$id]);
-                touchSeoLastmod($pdo);
+                touchSeoLastmod($pdo, $itemSec);
                 $success[] = "Producto eliminado correctamente.";
             }
 
@@ -1030,6 +1035,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $id = (int)($_POST['id'] ?? 0);
             $isAjax = !empty($_POST['ajax']);
             if ($id > 0) {
+                $itemSec = rrbbItemSection($pdo, $id);
                 // Conservar registro de semana Jue-Dom si era Pizza de la semana
                 try {
                     $stPrev = $pdo->prepare("SELECT is_weekly_special, weekly_special_text FROM menu_items WHERE id = ? LIMIT 1");
@@ -1048,7 +1054,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 saveArchivedItemIds($pdo, $arch);
                 $pdo->prepare("UPDATE menu_items SET is_visible = 0, is_weekly_special = 0 WHERE id = ?")->execute([$id]);
                 try { rrbbSetPizzalogAvailability($pdo, $config ?? null, $id, false); } catch (Throwable $e) {}
-                touchSeoLastmod($pdo);
+                touchSeoLastmod($pdo, $itemSec);
                 if ($isAjax) {
                     header('Content-Type: application/json; charset=utf-8');
                     echo json_encode(['ok' => true, 'archived' => true, 'archived_count' => count($arch)]);
@@ -1072,10 +1078,492 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     $pdo->prepare("UPDATE menu_items SET is_visible = 1 WHERE id = ?")->execute([$id]);
                     try { rrbbSetPizzalogAvailability($pdo, $config ?? null, $id, true); } catch (Throwable $e) {}
                 }
-                touchSeoLastmod($pdo);
+                touchSeoLastmod($pdo, rrbbItemSection($pdo, $id));
                 $success[] = $makeVisible
                     ? "Producto restaurado y visible nuevamente en la carta."
                     : "Producto restaurado a tu lista activa (oculto al público por ahora).";
+            }
+
+        } elseif ($action === 'weekly_board_clear_year') {
+            $y = (int)($_POST['year'] ?? 0);
+            $f = __DIR__ . '/data/pizzas_semana_' . $y . '.json';
+            if ($y >= 2022 && is_file($f)) {
+                $bk = rrbbWeeklyBackupFile($y);
+                $cur = json_decode((string)file_get_contents($f), true) ?: [];
+                $cur['pizzas_de_la_semana'] = [];
+                file_put_contents($f, json_encode($cur, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
+                $success[] = "Año $y vaciado (respaldo: " . ($bk ?: 'no disponible') . ').';
+            } else { $errors[] = 'No hay datos para vaciar.'; }
+
+        } elseif ($action === 'weekly_board_save_filter') {
+            $y      = (int)($_POST['year'] ?? 0);
+            $idx    = isset($_POST['idx']) ? (int)$_POST['idx'] : -1;
+            $dbId   = (int)($_POST['db_id'] ?? 0);
+            $isAjax = !empty($_POST['ajax']);
+            $raw    = (string)($_POST['ingredientes_filtro'] ?? '');
+            $f      = __DIR__ . '/data/pizzas_semana_' . $y . '.json';
+
+            $sendJson = static function (array $payload, int $status = 200): void {
+                http_response_code($status);
+                header('Content-Type: application/json; charset=utf-8');
+                echo json_encode($payload, JSON_UNESCAPED_UNICODE);
+                exit;
+            };
+
+            $parts = preg_split('/[,;\r\n]+/', $raw) ?: [];
+            $vocab = rrbbCollectArchiveFilterVocabulary($pdo);
+            $clean = rrbbNormalizeFilterIngredientsList($parts, $vocab);
+
+            if ($idx >= 0) {
+                if ($y < 2022 || $y > 2100 || !is_file($f)) {
+                    if ($isAjax) $sendJson(['ok' => false, 'error' => 'No existe el JSON para el año ' . $y . '.'], 404);
+                    $errors[] = 'No existe el JSON para el año ' . $y . '.';
+                } else {
+                    $cur = json_decode((string)file_get_contents($f), true);
+                    if (!is_array($cur) || !is_array($cur['pizzas_de_la_semana'] ?? null) || !isset($cur['pizzas_de_la_semana'][$idx]) || !is_array($cur['pizzas_de_la_semana'][$idx])) {
+                        if ($isAjax) $sendJson(['ok' => false, 'error' => 'No se encontró la pizza en el JSON.'], 404);
+                        $errors[] = 'No se encontró la pizza en el JSON.';
+                    } else {
+                        $cur['pizzas_de_la_semana'][$idx]['ingredientes_filtro'] = $clean;
+                        $encoded = json_encode($cur, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n";
+                        $tmpJson = $f . '.tmp.' . bin2hex(random_bytes(4));
+                        $written = (@file_put_contents($tmpJson, $encoded, LOCK_EX) !== false) && @rename($tmpJson, $f);
+                        if (!$written) {
+                            @unlink($tmpJson);
+                            $written = @file_put_contents($f, $encoded, LOCK_EX) !== false;
+                        }
+                        if (!$written) {
+                            if ($isAjax) $sendJson(['ok' => false, 'error' => 'No se pudo escribir el archivo JSON (permisos).'], 500);
+                            $errors[] = 'No se pudo escribir el archivo JSON (permisos).';
+                        } else {
+                            $entry   = $cur['pizzas_de_la_semana'][$idx];
+                            $syncDbId = (int)($entry['db_id'] ?? $dbId);
+                            if ($syncDbId > 0) {
+                                rrbbSaveWeeklyFilterIngredientsForItem($pdo, $syncDbId, $clean, null, false);
+                            }
+                            touchSeoLastmod($pdo, 'archivo');
+                            $pName   = (string)($entry['nombre'] ?? '');
+                            $manVeg  = (array_key_exists('vegetariana', $entry) && is_bool($entry['vegetariana'])) ? $entry['vegetariana'] : null;
+                            $vegInfo = rrbbClassifyPizzaVegetarian(
+                                is_array($entry['ingredientes'] ?? null) ? $entry['ingredientes'] : [],
+                                $clean,
+                                (string)($entry['descripcion'] ?? ''),
+                                $pName,
+                                $manVeg
+                            );
+                            if ($isAjax) {
+                                $sendJson([
+                                    'ok'         => true,
+                                    'filtros'    => $clean,
+                                    'nombre'     => $pName,
+                                    'veg'        => $vegInfo['is_vegetarian'],
+                                    'veg_source' => $vegInfo['source'],
+                                    'veg_manual' => $vegInfo['manual'],
+                                    'veg_auto'   => $vegInfo['auto_value'],
+                                    'veg_meat'   => $vegInfo['matched_meat'],
+                                ]);
+                            }
+                            $success[] = "Filtros de «$pName» guardados (" . count($clean) . ').';
+                        }
+                    }
+                }
+            } elseif ($dbId > 0) {
+                $stDb = $pdo->prepare("SELECT id, name, description FROM menu_items WHERE id = ? LIMIT 1");
+                $stDb->execute([$dbId]);
+                $dbRow = $stDb->fetch(PDO::FETCH_ASSOC);
+                if (!$dbRow) {
+                    if ($isAjax) $sendJson(['ok' => false, 'error' => 'No se encontró la pizza en la base de datos.'], 404);
+                    $errors[] = 'No se encontró la pizza en la base de datos.';
+                } else {
+                    $clean = rrbbSaveWeeklyFilterIngredientsForItem($pdo, $dbId, $clean, null, true);
+                    touchSeoLastmod($pdo, 'archivo');
+                    $pName   = (string)$dbRow['name'];
+                    $vegInfo = rrbbClassifyPizzaVegetarian([], $clean, (string)($dbRow['description'] ?? ''), $pName, null);
+                    if ($isAjax) {
+                        $sendJson([
+                            'ok'         => true,
+                            'filtros'    => $clean,
+                            'nombre'     => $pName,
+                            'veg'        => $vegInfo['is_vegetarian'],
+                            'veg_source' => $vegInfo['source'],
+                            'veg_manual' => $vegInfo['manual'],
+                            'veg_auto'   => $vegInfo['auto_value'],
+                            'veg_meat'   => $vegInfo['matched_meat'],
+                        ]);
+                    }
+                    $success[] = "Filtros de «$pName» guardados (" . count($clean) . ').';
+                }
+            } else {
+                if ($isAjax) $sendJson(['ok' => false, 'error' => 'Falta identificar la pizza a guardar.'], 400);
+                $errors[] = 'Falta identificar la pizza a guardar.';
+            }
+
+        } elseif ($action === 'extract_filter_ingredients_ai') {
+            $name         = trim((string)($_POST['name'] ?? ''));
+            $description  = trim((string)($_POST['description'] ?? ''));
+            $forceRefresh = !empty($_POST['force']);
+            // Liberar lock de sesión antes de realizar una eventual llamada externa a DeepSeek
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                session_write_close();
+            }
+            $res = rrbbExtractFilterIngredientsWithDeepSeek($pdo, $config ?? null, $name, $description, [], $forceRefresh);
+            http_response_code(200);
+            header('Content-Type: application/json; charset=utf-8');
+            echo json_encode($res, JSON_UNESCAPED_UNICODE);
+            exit;
+
+        } elseif ($action === 'weekly_board_save_vegetarian') {
+            $y      = (int)($_POST['year'] ?? 0);
+            $idx    = isset($_POST['idx']) ? (int)$_POST['idx'] : -1;
+            $isAjax = !empty($_POST['ajax']);
+            $mode   = strtolower(trim((string)($_POST['vegetariana'] ?? 'auto')));
+            $f      = __DIR__ . '/data/pizzas_semana_' . $y . '.json';
+
+            $sendJson = static function (array $payload, int $status = 200): void {
+                http_response_code($status);
+                header('Content-Type: application/json; charset=utf-8');
+                echo json_encode($payload, JSON_UNESCAPED_UNICODE);
+                exit;
+            };
+
+            if ($y < 2022 || $y > 2100 || !is_file($f)) {
+                if ($isAjax) $sendJson(['ok' => false, 'error' => 'No existe el JSON para el año ' . $y . '.'], 404);
+                $errors[] = 'No existe el JSON para el año ' . $y . '.';
+            } else {
+                $cur = json_decode((string)file_get_contents($f), true);
+                if (!is_array($cur) || !is_array($cur['pizzas_de_la_semana'] ?? null) || !isset($cur['pizzas_de_la_semana'][$idx]) || !is_array($cur['pizzas_de_la_semana'][$idx])) {
+                    if ($isAjax) $sendJson(['ok' => false, 'error' => 'No se encontró la pizza en el JSON.'], 404);
+                    $errors[] = 'No se encontró la pizza en el JSON.';
+                } elseif (!in_array($mode, ['1', 'true', '0', 'false', 'auto', ''], true)) {
+                    if ($isAjax) $sendJson(['ok' => false, 'error' => 'Valor inválido para vegetariana.'], 400);
+                    $errors[] = 'Valor inválido para vegetariana.';
+                } else {
+                    if ($mode === '1' || $mode === 'true') {
+                        $cur['pizzas_de_la_semana'][$idx]['vegetariana'] = true;
+                        $manualVal = true;
+                    } elseif ($mode === '0' || $mode === 'false') {
+                        $cur['pizzas_de_la_semana'][$idx]['vegetariana'] = false;
+                        $manualVal = false;
+                    } else {
+                        unset($cur['pizzas_de_la_semana'][$idx]['vegetariana']);
+                        $manualVal = null;
+                    }
+                    $written = @file_put_contents($f, json_encode($cur, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+                    if ($written === false) {
+                        if ($isAjax) $sendJson(['ok' => false, 'error' => 'No se pudo escribir el archivo JSON (permisos).'], 500);
+                        $errors[] = 'No se pudo escribir el archivo JSON (permisos).';
+                    } else {
+                        $entry   = $cur['pizzas_de_la_semana'][$idx];
+                        $pName   = (string)($entry['nombre'] ?? '');
+                        $vegInfo = rrbbClassifyPizzaVegetarian(
+                            is_array($entry['ingredientes'] ?? null) ? $entry['ingredientes'] : [],
+                            is_array($entry['ingredientes_filtro'] ?? null) ? $entry['ingredientes_filtro'] : [],
+                            (string)($entry['descripcion'] ?? ''),
+                            $pName,
+                            $manualVal
+                        );
+                        if ($isAjax) {
+                            $sendJson([
+                                'ok'         => true,
+                                'nombre'     => $pName,
+                                'veg'        => $vegInfo['is_vegetarian'],
+                                'veg_source' => $vegInfo['source'],
+                                'veg_manual' => $vegInfo['manual'],
+                                'veg_auto'   => $vegInfo['auto_value'],
+                                'veg_meat'   => $vegInfo['matched_meat'],
+                            ]);
+                        }
+                        $success[] = "Clasificación vegetariana de «$pName» actualizada.";
+                    }
+                }
+            }
+
+        } elseif ($action === 'weekly_board_toggle_home_carousel') {
+            $isAjax      = !empty($_POST['ajax']);
+            $rawPizzaKey = strtolower(trim((string)($_POST['pizza_key'] ?? '')));
+            $pizzaKey    = rrbbArchivoIsValidPizzaKey($rawPizzaKey) ? $rawPizzaKey : '';
+            $inHome      = !empty($_POST['in_home']) && (string)$_POST['in_home'] !== '0';
+
+            $sendJson = static function (array $payload, int $status = 200): void {
+                http_response_code($status);
+                header('Content-Type: application/json; charset=utf-8');
+                echo json_encode($payload, JSON_UNESCAPED_UNICODE);
+                exit;
+            };
+
+            if ($pizzaKey === '' || strlen($pizzaKey) > 96) {
+                if ($isAjax) $sendJson(['ok' => false, 'error' => 'Clave de pizza inválida.'], 400);
+                $errors[] = 'Clave de pizza inválida.';
+            } else {
+                $cat = rrbbArchivoLoadCatalog($pdo);
+                $aliases = [$pizzaKey => true];
+                $canonKey = $cat['key_map'][$pizzaKey] ?? $pizzaKey;
+                foreach ($cat['pizzas'] ?? [] as $pz) {
+                    if (strtolower((string)($pz['key'] ?? '')) === strtolower($canonKey)) {
+                        $canonKey = (string)$pz['key'];
+                        $aliases[strtolower($canonKey)] = true;
+                        foreach ($pz['legacy_keys'] ?? [] as $la) {
+                            $lal = strtolower(trim((string)$la));
+                            if ($lal !== '') $aliases[$lal] = true;
+                        }
+                        break;
+                    }
+                }
+
+                $cfg  = rrbbGetHomeConfig($pdo);
+                $keys = is_array($cfg['semanales']['pizza_keys'] ?? null) ? $cfg['semanales']['pizza_keys'] : [];
+                $keys = array_values(array_filter($keys, static fn(string $k): bool => !isset($aliases[strtolower(trim($k))])));
+                if ($inHome) {
+                    $keys[] = $canonKey;
+                }
+                $cfg['semanales']['pizza_keys'] = array_values(array_unique($keys));
+                rrbbSaveHomeConfig($pdo, $cfg);
+                touchSeoLastmod($pdo, 'home');
+                if ($isAjax) {
+                    $sendJson([
+                        'ok'        => true,
+                        'pizza_key' => $canonKey,
+                        'in_home'   => $inHome,
+                        'count'     => count($cfg['semanales']['pizza_keys']),
+                    ]);
+                }
+                $success[] = $inHome
+                    ? 'Pizza agregada al carrusel del Home.'
+                    : 'Pizza quitada del carrusel del Home.';
+            }
+
+        } elseif ($action === 'weekly_board_restore') {
+            $y  = (int)($_POST['year'] ?? 0);
+            $bn = basename((string)($_POST['backup'] ?? ''));
+            $src = __DIR__ . '/data/backups/' . $bn;
+            if ($y >= 2022 && preg_match('/^pizzas_semana_' . $y . '_\d{8}_\d{6}\.json$/', $bn) && is_file($src)) {
+                $bk = rrbbWeeklyBackupFile($y); // respaldar el estado actual antes de restaurar
+                copy($src, __DIR__ . '/data/pizzas_semana_' . $y . '.json');
+                $success[] = "Restaurado $bn" . ($bk ? " (estado anterior guardado como $bk)" : '') . '.';
+            } else { $errors[] = 'Respaldo inválido.'; }
+
+        } elseif ($action === 'weekly_board_clear_meta_year') {
+            // Quita SOLO la semana asignada (week_start) de las pizzas cuyo jueves cae en ese año. No borra productos.
+            $y = (int)($_POST['year'] ?? 0);
+            if ($y >= 2022) {
+                rrbbWeeklyMetaSnapshot($pdo, 'limpiar semanas ' . $y);
+                $meta = rrbbGetWeeklyPizzaMeta($pdo); $n = 0;
+                foreach ($meta as $k => $m) {
+                    if (strpos((string)($m['week_start'] ?? ''), $y . '-') === 0) { unset($meta[$k]['week_start']); $n++; }
+                }
+                rrbbSaveWeeklyPizzaMeta($pdo, $meta);
+                $success[] = "Se quitó la semana asignada a $n productos del $y (los productos no se borraron). Podés deshacerlo con «Restaurar asignaciones».";
+            }
+
+        } elseif ($action === 'weekly_board_meta_restore') {
+            $snap = json_decode(getSetting($pdo, 'weekly_pizza_meta_backup', ''), true);
+            if (is_array($snap['meta'] ?? null)) {
+                rrbbWeeklyMetaSnapshot($pdo, 'antes de restaurar');
+                rrbbSaveWeeklyPizzaMeta($pdo, $snap['meta']);
+                $success[] = 'Asignaciones de semana restauradas al estado del ' . ($snap['ts'] ?? '?') . ' (' . ($snap['why'] ?? '') . ').';
+            } else { $errors[] = 'No hay respaldo de asignaciones.'; }
+
+        } elseif ($action === 'weekly_board_upload_json') {
+            // Importador por año: JSON (+ ZIP opcional de fotos). Modo: merge (por semana_inicio) o replace.
+            $impYear = (int)($_POST['year'] ?? 0);
+            $mode    = (($_POST['mode'] ?? 'merge') === 'replace') ? 'replace' : 'merge';
+            $tmp = $_FILES['json_file']['tmp_name'] ?? '';
+            $dec = ($tmp !== '' && is_uploaded_file($tmp)) ? json_decode((string)file_get_contents($tmp), true) : null;
+            if ($impYear < 2022) {
+                $errors[] = 'Año inválido.';
+            } elseif (!is_array($dec) || !is_array($dec['pizzas_de_la_semana'] ?? null)) {
+                $errors[] = 'JSON inválido: falta "pizzas_de_la_semana".';
+            } else {
+                $valid = []; $skipped = 0; $warn = [];
+                foreach ($dec['pizzas_de_la_semana'] as $p) {
+                    $thu = (string)($p['semana_inicio'] ?? '');
+                    $nm  = trim((string)($p['nombre'] ?? ''));
+                    if ($nm === '') { $skipped++; continue; } // filas vacías de la plantilla
+                    $ts  = preg_match('/^\d{4}-\d{2}-\d{2}$/', $thu) ? strtotime($thu . ' 12:00:00 UTC') : false;
+                    if (!$ts || (int)gmdate('Y', $ts) !== $impYear) { $warn[] = "«$nm» (semana_inicio inválida o de otro año: $thu)"; continue; }
+                    if ((int)gmdate('N', $ts) !== 4) { $warn[] = "«$nm» ($thu no es jueves)"; continue; }
+                    if (empty($p['semana_fin'])) $p['semana_fin'] = gmdate('Y-m-d', $ts + 3 * 86400);
+                    $valid[$thu . '|' . mb_strtolower($nm, 'UTF-8')] = $p;
+                }
+                $perWeek = [];
+                foreach ($valid as $p) $perWeek[$p['semana_inicio']] = ($perWeek[$p['semana_inicio']] ?? 0) + 1;
+                if ($perWeek && max($perWeek) > 4 && empty($_POST['force'])) {
+                    $errors[] = 'Importación CANCELADA: hay semanas con más de 4 pizzas (máx. ' . max($perWeek) . ' en una semana, ' . count($valid) . ' en total). Parece un volcado histórico y no pizzas de la semana. Si es correcto, marcá «Forzar importación».';
+                    $valid = null;
+                }
+            }
+            if (is_array($valid ?? null)) {
+                $dir = __DIR__ . '/data';
+                if (!is_dir($dir)) @mkdir($dir, 0755, true);
+                $dest = $dir . '/pizzas_semana_' . $impYear . '.json';
+                $cur  = is_file($dest) ? json_decode((string)file_get_contents($dest), true) : null;
+                $bk   = rrbbWeeklyBackupFile($impYear);
+                if ($bk) $success[] = "Respaldo previo guardado: $bk (podés restaurarlo desde «Recuperación»).";
+                $final        = [];
+                $existingById = [];
+                $usedUploadIds = [];
+                if (is_array($cur['pizzas_de_la_semana'] ?? null)) {
+                    foreach ($cur['pizzas_de_la_semana'] as $cp) {
+                        if (!is_array($cp)) continue;
+                        $cpid = strtolower(trim((string)($cp['pizza_id'] ?? '')));
+                        if ($cpid !== '' && rrbbArchivoIsImmutablePizzaId($cpid)) {
+                            $usedUploadIds[$cpid] = true;
+                            $existingById[$cpid]  = $cp;
+                        }
+                        if ($mode === 'merge') {
+                            $final[(string)($cp['semana_inicio'] ?? '') . '|' . mb_strtolower(trim((string)($cp['nombre'] ?? '')), 'UTF-8')] = $cp;
+                        }
+                    }
+                }
+                foreach ($valid as $k => $p) {
+                    $prev = $final[$k] ?? null;
+                    $incPid = strtolower(trim((string)($p['pizza_id'] ?? '')));
+                    if (!is_array($prev) && $incPid !== '' && isset($existingById[$incPid])) {
+                        $prev = $existingById[$incPid];
+                    }
+                    $thu = (string)($p['semana_inicio'] ?? '');
+                    $nm  = trim((string)($p['nombre'] ?? ''));
+                    if (is_array($prev) && !empty($prev['pizza_id']) && rrbbArchivoIsImmutablePizzaId((string)$prev['pizza_id']) && $incPid === '') {
+                        $p['pizza_id'] = (string)$prev['pizza_id'];
+                    } elseif ($incPid === '' || !rrbbArchivoIsImmutablePizzaId($incPid)) {
+                        $p['pizza_id'] = rrbbArchivoGeneratePizzaId($thu, $thu . '|' . rrbbArchivoNormName($nm), $usedUploadIds);
+                    } else {
+                        $p['pizza_id'] = $incPid;
+                    }
+                    $usedUploadIds[$p['pizza_id']] = true;
+                    $lks = array_merge(
+                        is_array($prev['legacy_keys'] ?? null) ? $prev['legacy_keys'] : [],
+                        is_array($p['legacy_keys'] ?? null) ? $p['legacy_keys'] : [],
+                        [strtolower(rrbbArchivoBuildPizzaKey($thu, $nm))]
+                    );
+                    $cleanLks = [];
+                    foreach ($lks as $lk) {
+                        $lksLow = strtolower(trim((string)$lk));
+                        if ($lksLow !== '' && $lksLow !== $p['pizza_id'] && !in_array($lksLow, $cleanLks, true)) {
+                            $cleanLks[] = $lksLow;
+                        }
+                    }
+                    $p['legacy_keys'] = $cleanLks;
+                    if (is_array($prev) && empty($p['previous_slugs']) && !empty($prev['previous_slugs']) && is_array($prev['previous_slugs'])) {
+                        $p['previous_slugs'] = $prev['previous_slugs'];
+                    }
+                    $final[$k] = $p;
+                }
+                $list = array_values($final);
+                usort($list, fn($x, $y) => strcmp((string)$x['semana_inicio'], (string)$y['semana_inicio']));
+                $out = is_array($cur) && $mode === 'merge' ? $cur : [];
+                $out = array_merge($out, array_diff_key($dec, ['pizzas_de_la_semana' => 1]));
+                $out['anio'] = $impYear;
+                $out['pizzas_de_la_semana'] = $list;
+                file_put_contents($dest, json_encode($out, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+                $success[] = "Año $impYear ($mode): " . count($valid) . ' pizzas válidas importadas, ' . count($list) . ' en total' . ($skipped ? ", $skipped filas vacías ignoradas" : '') . '.';
+                if ($warn) $errors[] = 'Ignoradas: ' . implode('; ', array_slice($warn, 0, 8)) . (count($warn) > 8 ? '…' : '');
+
+                // ZIP opcional de fotos → Uploads/ (mismo nombre que referencia el JSON)
+                $ztmp = $_FILES['zip_file']['tmp_name'] ?? '';
+                if ($ztmp !== '' && is_uploaded_file($ztmp)) {
+                    if (!class_exists('ZipArchive')) {
+                        $errors[] = 'Este hosting no tiene ZipArchive: subí las fotos por FTP a /Uploads/.';
+                    } else {
+                        $zip = new ZipArchive();
+                        if ($zip->open($ztmp) === true) {
+                            $upDir = rtrim(UPLOAD_DIR, '/\\') . '/';
+                            rrbbEnsureUploadsHtaccess($upDir);
+                            $realUp = realpath($upDir);
+                            $allowedZipMime = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+                            $saved = 0; $kept = 0; $bad = 0;
+                            for ($i = 0; $i < $zip->numFiles; $i++) {
+                                $en = (string)$zip->getNameIndex($i);
+                                if (strpos($en, "\0") !== false || strpos($en, '..') !== false || strpos($en, '\\') !== false) { $bad++; continue; }
+                                $bn = basename($en);
+                                if ($bn === '' || substr($en, -1) === '/' || $bn[0] === '.' || strpos($en, '__MACOSX') !== false) continue;
+                                if (!preg_match('/^[A-Za-z0-9._-]+\.(webp|jpe?g|png|gif)$/i', $bn)) { $bad++; continue; }
+                                $data = $zip->getFromIndex($i);
+                                if (!is_string($data) || strlen($data) < 32 || strlen($data) > 10 * 1024 * 1024) { $bad++; continue; }
+                                $finfo = finfo_open(FILEINFO_MIME_TYPE);
+                                $zMime = $finfo ? (string)finfo_buffer($finfo, $data) : '';
+                                if ($finfo) finfo_close($finfo);
+                                $imgInfo = @getimagesizefromstring($data);
+                                if (!in_array($zMime, $allowedZipMime, true)
+                                    || !is_array($imgInfo)
+                                    || !in_array((string)($imgInfo['mime'] ?? ''), $allowedZipMime, true)
+                                    || ($imgInfo[0] ?? 0) <= 0 || ($imgInfo[1] ?? 0) <= 0
+                                    || $imgInfo[0] > 8000 || $imgInfo[1] > 8000) {
+                                    $bad++;
+                                    continue;
+                                }
+                                if ($realUp === false || is_link(rtrim($upDir, '/'))) { $bad++; continue; }
+                                $targetFile = $realUp . '/' . $bn;
+                                if (is_file($targetFile) || is_link($targetFile)) { $kept++; continue; } // no pisar fotos existentes
+                                if (@file_put_contents($targetFile, $data, LOCK_EX) !== false) {
+                                    @chmod($targetFile, 0644);
+                                    $saved++;
+                                } else {
+                                    $bad++;
+                                }
+                            }
+                            $zip->close();
+                            $success[] = "Fotos del ZIP: $saved copiadas a /Uploads/" . ($kept ? ", $kept ya existían (no se pisaron)" : '') . ($bad ? ", $bad descartadas" : '') . '.';
+                        } else { $errors[] = 'No se pudo abrir el ZIP.'; }
+                    }
+                }
+            }
+
+        } elseif ($action === 'weekly_board_load') {
+            $wkYear = max(2022, (int)($_POST['year'] ?? date('Y')));
+            $wkFile = __DIR__ . '/data/pizzas_semana_' . $wkYear . '.json';
+            $wk     = is_file($wkFile) ? json_decode((string)file_get_contents($wkFile), true) : null;
+            $list   = is_array($wk['pizzas_de_la_semana'] ?? null) ? $wk['pizzas_de_la_semana'] : [];
+            $idxRaw = (string)($_POST['idx'] ?? '');
+            $catId  = (int)($_POST['category_id'] ?? 0);
+            $targets = ($idxRaw === 'all') ? array_keys($list) : (isset($list[(int)$idxRaw]) ? [(int)$idxRaw] : []);
+            $normF = function (string $s): string {
+                $s = mb_strtolower(preg_replace('/\([^)]*\)/u', '', $s), 'UTF-8');
+                $s = strtr($s, ['á'=>'a','é'=>'e','í'=>'i','ó'=>'o','ú'=>'u','ü'=>'u','ñ'=>'n']);
+                return trim(preg_replace('/[^a-z0-9]+/', ' ', $s));
+            };
+            $existing = $pdo->query("SELECT id, name, image_url FROM menu_items")->fetchAll(PDO::FETCH_ASSOC);
+            $byName = []; $ids = []; $curImg = [];
+            foreach ($existing as $r) { $curImg[(int)$r['id']] = (string)$r['image_url']; $byName[$normF((string)$r['name'])] ??= (int)$r['id']; $ids[(int)$r['id']] = true; }
+            $created = 0; $linked = 0; $imgOk = 0; $imgFail = [];
+            if ($catId <= 0 || !$targets) {
+                $errors[] = 'Categoría o pizza inválida.';
+            } else {
+                rrbbWeeklyMetaSnapshot($pdo, 'carga ' . $wkYear . ' idx=' . $idxRaw);
+                $arch = getArchivedItemIds($pdo);
+                foreach ($targets as $t) {
+                    $p = $list[$t];
+                    $thu = (string)($p['semana_inicio'] ?? '');
+                    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $thu)) continue;
+                    $id = (!empty($p['db_id']) && isset($ids[(int)$p['db_id']])) ? (int)$p['db_id'] : ($byName[$normF((string)$p['nombre'])] ?? 0);
+                    if (!$id) {
+                        $name = trim(preg_replace('/\s*\([^)]*\)\s*$/u', '', (string)$p['nombre']));
+                        $price = (float)($p['precio'] ?? 0);
+                        $img = rrbbLocalizeImage((string)($p['image_url'] ?? ''), $name, $imgFail);
+                        $st = $pdo->prepare("INSERT INTO menu_items (name, price, secondary_price, category_id, image_url, description, is_visible, has_vegan_option, requires_pizza, is_weekly_special, weekly_special_text, visible_start_time, visible_end_time, visible_days, display_order, required_selections, is_secret_menu) VALUES (?, ?, NULL, ?, ?, ?, 0, 0, 0, 0, '¡Pizza de la semana!', NULL, NULL, NULL, 0, NULL, 0)");
+                        $st->execute([$name, $price, $catId, $img, (string)($p['descripcion'] ?? '')]);
+                        $id = (int)$pdo->lastInsertId();
+                        $ids[$id] = true; $byName[$normF($name)] = $id;
+                        $arch[$id] = true; // queda archivada/oculta: es histórica
+                        $created++;
+                    }
+                    // Foto: si la BD no tiene una local y el JSON trae una, copiarla al hosting
+                    $cur = $curImg[$id] ?? '';
+                    $jimg = (string)($p['image_url'] ?? '');
+                    if ($jimg !== '' && ($cur === '' || preg_match('#^https?://#i', $cur))) {
+                        $local = rrbbLocalizeImage($jimg, (string)$p['nombre'], $imgFail);
+                        if ($local !== '' && $local !== $cur) {
+                            $pdo->prepare("UPDATE menu_items SET image_url = ? WHERE id = ?")->execute([$local, $id]);
+                            $curImg[$id] = $local; $imgOk++;
+                        }
+                    }
+                    rrbbRecordWeeklyPizzaWeek($pdo, $id, $thu, true);
+                    $linked++;
+                }
+                saveArchivedItemIds($pdo, $arch);
+                touchSeoLastmod($pdo, 'archivo');
+                $success[] = "Panel semanal: $created pizzas creadas (archivadas), $linked semanas asignadas, $imgOk fotos copiadas al hosting.";
+                if ($imgFail) $errors[] = 'No se pudo copiar la foto de: ' . implode(', ', array_slice(array_unique($imgFail), 0, 10)) . '.';
             }
 
         } elseif ($action === 'save_weekly_pizza_week') {
@@ -1083,6 +1571,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $weekDate  = trim((string)($_POST['week_date'] ?? ''));
             if ($id > 0 && preg_match('/^\d{4}-\d{2}-\d{2}$/', $weekDate)) {
                 $thu = rrbbRecordWeeklyPizzaWeek($pdo, $id, $weekDate, true);
+                touchSeoLastmod($pdo, 'archivo');
                 $success[] = "Semana actualizada: " . rrbbFormatWeekFromThursday($thu);
             } else {
                 $errors[] = "Fecha inválida para asignar la semana.";
@@ -1265,7 +1754,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $has_vegan_option   = isset($_POST['has_vegan_option']) ? 1 : 0;
             $is_weekly_special  = isset($_POST['is_weekly_special']) ? 1 : 0;
             $is_secret_menu     = isset($_POST['is_secret_menu']) ? 1 : 0;
-            $no_delivery        = !empty($_POST['no_delivery']) ? 1 : 0;
+            $no_delivery        = (!empty($_POST['no_delivery']) && rrbbCategorySection($pdo, $category_id) === 'tienda') ? 1 : 0;
             $weekly_special_text = trim((string)($_POST['weekly_special_text'] ?? ''));
             if ($weekly_special_text === '') {
                 $weekly_special_text = $is_secret_menu && !$is_weekly_special ? '¡Carta Secreta!' : '¡Pizza de la semana!';
@@ -1307,18 +1796,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $image_url = uploadImageSecure($_FILES['image'], "Uploads/", $name);
             }
 
-            $updSets = [
-                'name = ?',
-                'price = ?',
-                'category_id = ?',
-                'image_url = ?',
-            ];
-            $updVals = [
-                $name,
-                $price,
-                $category_id,
-                $image_url,
-            ];
+            $updSets = ['name = ?', 'price = ?', 'category_id = ?', 'image_url = ?'];
+            $updVals = [$name, $price, $category_id, $image_url];
             if ($has_image_alt_col) {
                 $updSets[] = 'image_alt = ?';
                 $updVals[] = $image_alt;
@@ -1381,8 +1860,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     saveArchivedItemIds($pdo, $arch);
                 }
             }
-            if ($is_weekly_special && stripos(mb_strtolower($weekly_special_text, 'UTF-8'), 'semana') !== false) {
+            $isWeeklyPizzaItem = ($is_weekly_special && stripos(mb_strtolower($weekly_special_text, 'UTF-8'), 'semana') !== false);
+            if ($isWeeklyPizzaItem) {
                 rrbbRecordWeeklyPizzaWeek($pdo, $id, null, false);
+            }
+
+            // Guardar o reconocer ingredientes simplificados para el Archivo público
+            $rawArchivoFilt     = (string)($_POST['archivo_filter_ingredients'] ?? '');
+            $touchedArchivoFilt = !empty($_POST['archivo_filter_ingredients_touched']);
+            $parsedArchivoFilt  = array_values(array_filter(array_map('trim', preg_split('/[,;\r\n]+/', $rawArchivoFilt) ?: [])));
+            if (!empty($parsedArchivoFilt)) {
+                rrbbSaveWeeklyFilterIngredientsForItem($pdo, $id, $parsedArchivoFilt);
+                touchSeoLastmod($pdo, 'archivo');
+            } elseif ($touchedArchivoFilt) {
+                rrbbSaveWeeklyFilterIngredientsForItem($pdo, $id, []);
+                touchSeoLastmod($pdo, 'archivo');
+            } elseif ($isWeeklyPizzaItem && $description !== '') {
+                $existingMetaNow = rrbbGetWeeklyPizzaMeta($pdo);
+                $hasSavedFiltNow = !empty($existingMetaNow[(string)$id]['ingredientes_filtro']);
+                if (!$hasSavedFiltNow) {
+                    $aiFiltRes = rrbbExtractFilterIngredientsWithDeepSeek($pdo, $config ?? null, $name, $description);
+                    if (!empty($aiFiltRes['ingredients'])) {
+                        rrbbSaveWeeklyFilterIngredientsForItem($pdo, $id, $aiFiltRes['ingredients']);
+                        touchSeoLastmod($pdo, 'archivo');
+                    }
+                }
             }
 
             $plNote = '';
@@ -1417,7 +1919,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 error_log('editor update_item pizzalog sync: ' . $plErr->getMessage());
             }
 
-            touchSeoLastmod($pdo);
+            touchSeoLastmod($pdo, rrbbCategorySection($pdo, $category_id));
             $success[] = "Producto actualizado correctamente." . $plNote;
 
         } elseif ($action === 'add_category') {
@@ -1428,7 +1930,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 ? (int)$_POST['category_display_order']
                 : ($maxOrd + 1);
             $pdo->prepare("INSERT INTO categories (name, display_order) VALUES (?, ?)")->execute([$name, $display_order]);
-            touchSeoLastmod($pdo);
+            touchSeoLastmod($pdo, (stripos($name, 'tienda') !== false) ? 'tienda' : 'carta');
             $success[] = "Categoría agregada correctamente.";
 
         } elseif ($action === 'add_category_ajax') {
@@ -1442,7 +1944,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $nextOrd = $maxOrd + 1;
             $pdo->prepare("INSERT INTO categories (name, display_order) VALUES (?, ?)")->execute([$name, $nextOrd]);
             $newId = (int)$pdo->lastInsertId();
-            touchSeoLastmod($pdo);
+            touchSeoLastmod($pdo, (stripos($name, 'tienda') !== false) ? 'tienda' : 'carta');
             echo json_encode([
                 'ok'       => true,
                 'category' => ['id' => $newId, 'name' => $name, 'display_order' => $nextOrd],
@@ -1566,6 +2068,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $pdo->prepare("UPDATE menu_items SET is_visible = NOT is_visible WHERE id = ?")->execute([$id]);
             $stVis = $pdo->prepare("SELECT is_visible FROM menu_items WHERE id = ?");
             $stVis->execute([$id]);
+            touchSeoLastmod($pdo, rrbbItemSection($pdo, $id));
             echo json_encode(['ok' => true, 'is_visible' => (bool)$stVis->fetchColumn()]);
             exit;
 
@@ -1636,6 +2139,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $up->execute(['transfer_alias',      $a,         $a]);
             $up->execute(['transfer_holder',     $h,         $h]);
             $up->execute(['store_shipping_cost', $shipClean, $shipClean]);
+            touchSeoLastmod($pdo, 'tienda');
             $success[] = "Datos de transferencia y configuración de Tienda actualizados.";
 
         } elseif ($action === 'update_transfer_settings') {
@@ -1694,7 +2198,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $success[] = "Configuración de envío de Tienda actualizada.";
 
         } elseif ($action === 'update_shipping_settings') {
-            ensureShippingSchema($pdo);
             $prevSettings = rrbbGetShippingSettings($pdo);
 
             $originAddr = substr(trim((string)($_POST['shipping_origin_address'] ?? '')), 0, 250);
@@ -1796,19 +2299,56 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             }
 
         } elseif ($action === 'clear_shipping_cache') {
-            ensureShippingSchema($pdo);
             $pdo->exec("DELETE FROM shipping_quote_cache");
             $success[] = "Caché de direcciones de Google Maps limpiada.";
 
+        } elseif ($action === 'cleanup_orphan_records') {
+            if (empty($_POST['confirm_orphan_cleanup'])) {
+                throw new Exception("Marcá la casilla de confirmación antes de ejecutar la limpieza.");
+            }
+            $adminIdentity = rrbbResolveCurrentAdminIdentity($pdo, $_SESSION);
+            $phrase        = (string)($_POST['confirm_phrase'] ?? '');
+            $previewToken  = (string)($_POST['preview_token'] ?? '');
+            $cleanRes      = rrbbExecuteOrphanCleanup($pdo, $adminIdentity, $phrase, $previewToken);
+            if ($cleanRes['total_deleted'] === 0) {
+                $success[] = "No había registros huérfanos pendientes para eliminar.";
+            } else {
+                $success[] = sprintf(
+                    "Limpieza completada por %s: %d variante(s) y %d subproducto(s) huérfanos eliminados.",
+                    $adminIdentity['admin_username'],
+                    $cleanRes['deleted_variants'],
+                    $cleanRes['deleted_subproducts']
+                );
+            }
+
         } elseif ($action === 'deploy_from_github') {
-            $cleanObs = !empty($_POST['clean_obsolete']);
-            $forceAll = !empty($_POST['force_all']);
-            $res = executeDeployFromGithub($cleanObs, $forceAll);
-            $msgParts = ["¡Publicación completada! {$res['copied']} archivo(s) sincronizados desde /github hacia public_html, /carta y /tienda"];
+            if (empty($_POST['confirm_deploy'])) {
+                throw new Exception("Marcá la casilla de confirmación antes de publicar cambios a producción.");
+            }
+            $deployAdmin = rrbbAuthorizeDeployAdmin($pdo, $_SESSION, isset($config) && is_array($config) ? $config : null);
+            $cleanObs    = !empty($_POST['clean_obsolete']);
+            $forceAll    = !empty($_POST['force_all']);
+            $res         = rrbbExecuteDeploy($pdo, $deployAdmin, $cleanObs, $forceAll);
+            $msgParts = ["¡Publicación completada por {$deployAdmin['admin_username']}! {$res['copied']} archivo(s) sincronizados (snapshot {$res['backup_id']})"];
             if ($res['deleted'] > 0) {
                 $msgParts[] = "{$res['deleted']} archivo(s) obsoleto(s) eliminado(s)";
             }
             $success[] = implode(' · ', $msgParts) . ". Tus fotos (/Uploads), config.php y demás subcarpetas no fueron tocadas.";
+
+        } elseif ($action === 'rollback_deploy') {
+            if (empty($_POST['confirm_rollback'])) {
+                throw new Exception("Marcá la casilla de confirmación antes de ejecutar un rollback.");
+            }
+            $deployAdmin = rrbbAuthorizeDeployAdmin($pdo, $_SESSION, isset($config) && is_array($config) ? $config : null);
+            $backupId    = trim((string)($_POST['backup_id'] ?? ''));
+            $rbRes       = rrbbExecuteDeployRollback($pdo, $deployAdmin, $backupId);
+            $success[]   = sprintf(
+                "Rollback completado por %s hacia %s: %d archivo(s) restaurado(s) y %d archivo(s) nuevo(s) removido(s).",
+                $deployAdmin['admin_username'],
+                $rbRes['backup_id'],
+                $rbRes['restored'],
+                $rbRes['removed']
+            );
         } elseif ($action === 'upload_home_media') {
             header('Content-Type: application/json; charset=utf-8');
             try {
@@ -1829,95 +2369,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             }
             exit;
         } elseif ($action === 'save_home_config') {
-            $validSections = array_keys(rrbbHomeSectionDefinitions());
-            $rawOrder      = isset($_POST['section_order']) && is_array($_POST['section_order']) ? $_POST['section_order'] : $validSections;
-            $rawVisible    = isset($_POST['visible_sections']) && is_array($_POST['visible_sections']) ? $_POST['visible_sections'] : [];
-            $hiddenSecs    = array_values(array_diff($validSections, $rawVisible));
-
-            // Párrafos de ¿Qué hacemos? separados por líneas en blanco
-            $rawParaTxt = str_replace(["\r\n", "\r"], "\n", (string)($_POST['nosotros_paragraphs'] ?? ''));
-            $paragraphs = array_values(array_filter(
-                array_map('trim', preg_split("/\n\s*\n/", $rawParaTxt) ?: []),
-                static fn(string $p): bool => $p !== ''
-            ));
-
-            $featUrls   = isset($_POST['nos_feat_url']) && is_array($_POST['nos_feat_url']) ? $_POST['nos_feat_url'] : [];
-            $featAlts   = isset($_POST['nos_feat_alt']) && is_array($_POST['nos_feat_alt']) ? $_POST['nos_feat_alt'] : [];
-            $featPhotos = [];
-            foreach ($featUrls as $idx => $u) {
-                $u = trim((string)$u);
-                if ($u !== '') {
-                    $featPhotos[] = ['url' => $u, 'alt' => trim((string)($featAlts[$idx] ?? ''))];
-                }
+            $existingHome = rrbbGetHomeConfig($pdo);
+            $mergedHome   = rrbbMergeHomeConfigFromPost($existingHome, $_POST, $pdo);
+            $savedHome    = rrbbSaveHomeConfig($pdo, $mergedHome);
+            if (json_encode($existingHome) !== json_encode($savedHome)) {
+                touchSeoLastmod($pdo, 'home');
             }
-
-            $galUrls   = isset($_POST['nos_gal_url']) && is_array($_POST['nos_gal_url']) ? $_POST['nos_gal_url'] : [];
-            $galAlts   = isset($_POST['nos_gal_alt']) && is_array($_POST['nos_gal_alt']) ? $_POST['nos_gal_alt'] : [];
-            $galPhotos = [];
-            foreach ($galUrls as $idx => $u) {
-                $u = trim((string)$u);
-                if ($u !== '') {
-                    $galPhotos[] = ['url' => $u, 'alt' => trim((string)($galAlts[$idx] ?? ''))];
-                }
-            }
-
-            $featuredIds = isset($_POST['carta_featured_ids']) && is_array($_POST['carta_featured_ids'])
-                ? array_map('intval', $_POST['carta_featured_ids'])
-                : [];
-
-            $newCfg = [
-                'hero' => [
-                    'video_url'          => (string)($_POST['hero_video_url'] ?? ''),
-                    'poster_url'         => (string)($_POST['hero_poster_url'] ?? ''),
-                    'logo_url'           => (string)($_POST['hero_logo_url'] ?? ''),
-                    'h1'                 => (string)($_POST['hero_h1'] ?? ''),
-                    'subtitle'           => (string)($_POST['hero_subtitle'] ?? ''),
-                    'cta_primary_text'   => (string)($_POST['hero_cta_primary_text'] ?? ''),
-                    'cta_secondary_text' => (string)($_POST['hero_cta_secondary_text'] ?? ''),
-                    'show_video'         => !empty($_POST['hero_show_video']),
-                    'show_status_chip'   => !empty($_POST['hero_show_status_chip']),
-                ],
-                'nosotros' => [
-                    'title'           => (string)($_POST['nosotros_title'] ?? ''),
-                    'paragraphs'      => $paragraphs,
-                    'featured_photos' => $featPhotos,
-                    'gallery_title'   => (string)($_POST['nosotros_gallery_title'] ?? ''),
-                    'gallery_photos'  => $galPhotos,
-                ],
-                'carta' => [
-                    'title'               => (string)($_POST['carta_title'] ?? ''),
-                    'subtitle'            => (string)($_POST['carta_subtitle'] ?? ''),
-                    'weekly_title'        => (string)($_POST['carta_weekly_title'] ?? ''),
-                    'featured_title'      => (string)($_POST['carta_featured_title'] ?? ''),
-                    'new_title'           => (string)($_POST['carta_new_title'] ?? ''),
-                    'cta_text'            => (string)($_POST['carta_cta_text'] ?? ''),
-                    'featured_ids'        => $featuredIds,
-                    'new_limit'           => (int)($_POST['carta_new_limit'] ?? 3),
-                    'show_category_chips' => !empty($_POST['carta_show_category_chips']),
-                ],
-                'resenas' => [
-                    'cta_text' => (string)($_POST['resenas_cta_text'] ?? ''),
-                ],
-                'ubicacion' => [
-                    'title'         => (string)($_POST['ubicacion_title'] ?? ''),
-                    'cta_maps_text' => (string)($_POST['ubicacion_cta_maps_text'] ?? ''),
-                    'cta_wa_text'   => (string)($_POST['ubicacion_cta_wa_text'] ?? ''),
-                ],
-                'sticky_cta' => [
-                    'enabled'     => !empty($_POST['sticky_cta_enabled']),
-                    'label'       => (string)($_POST['sticky_cta_label'] ?? ''),
-                    'button_text' => (string)($_POST['sticky_cta_button_text'] ?? ''),
-                ],
-                'section_order'   => $rawOrder,
-                'hidden_sections' => $hiddenSecs,
-            ];
-
-            rrbbSaveHomeConfig($pdo, $newCfg);
-            touchSeoLastmod($pdo);
             $success[] = 'Cambios del Home guardados correctamente. Abrí el Home para verlos en vivo.';
         } elseif ($action === 'reset_home_config') {
             rrbbResetHomeConfig($pdo);
-            touchSeoLastmod($pdo);
+            touchSeoLastmod($pdo, 'home');
             $success[] = 'Se restauraron todos los textos, fotos, video y orden del Home a los valores originales.';
         }
     } catch (Throwable $e) {
@@ -2027,6 +2488,22 @@ $pizzalog_map  = rrbbPizzalogGetProductMap($pdo);
 $ing_cache_cnt = count(rrbbLoadIngredientCache($pdo));
 
 $weekly_pizza_meta = rrbbGetWeeklyPizzaMeta($pdo);
+$archive_filter_vocab = rrbbCollectArchiveFilterVocabulary($pdo);
+$item_filter_ingredients_map = [];
+foreach (glob(__DIR__ . '/data/pizzas_semana_*.json') ?: [] as $__jfMap) {
+    $__jdMap = json_decode((string)@file_get_contents($__jfMap), true);
+    foreach (($__jdMap['pizzas_de_la_semana'] ?? []) as $__jpMap) {
+        if (!is_array($__jpMap)) continue;
+        $__jpDbId = (int)($__jpMap['db_id'] ?? 0);
+        if ($__jpDbId > 0 && is_array($__jpMap['ingredientes_filtro'] ?? null)) {
+            $item_filter_ingredients_map[(string)$__jpDbId] = array_values($__jpMap['ingredientes_filtro']);
+        }
+    }
+}
+foreach ($weekly_pizza_meta as $__mIdStr => $__mInfo) {
+    if (!is_array($__mInfo) || !is_array($__mInfo['ingredientes_filtro'] ?? null)) continue;
+    $item_filter_ingredients_map[(string)$__mIdStr] = array_values($__mInfo['ingredientes_filtro']);
+}
 $archived_flat     = [];
 foreach ($archived_items_by_category as $__arr) {
     foreach ($__arr as $__row) $archived_flat[] = $__row;
@@ -2085,9 +2562,36 @@ $days_of_week = [
 ];
 
 $__raw_tab = (string)($_GET['tab'] ?? $_POST['active_tab'] ?? 'carta');
-$active_editor_tab = in_array($__raw_tab, ['carta', 'ajustes', 'home'], true) ? $__raw_tab : 'carta';
+$active_editor_tab = in_array($__raw_tab, ['carta', 'ajustes', 'home', 'semanales'], true) ? $__raw_tab : 'carta';
 $home_cfg          = rrbbGetHomeConfig($pdo);
 $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary() : ['images' => [], 'videos' => []];
+$home_weekly_catalog = ($active_editor_tab === 'home') ? rrbbArchivoLoadCatalog($pdo) : ['pizzas' => [], 'years' => []];
+$orphan_diag       = ($active_editor_tab === 'ajustes') ? rrbbDiagnoseOrphanMenuRecords($pdo) : null;
+$maintenance_audit_log = ($active_editor_tab === 'ajustes') ? rrbbGetMaintenanceAuditLog($pdo) : [];
+$deploy_backups    = ($active_editor_tab === 'ajustes') ? rrbbListDeployBackups() : [];
+$deploy_audit_log  = ($active_editor_tab === 'ajustes') ? rrbbGetDeployAuditLog($pdo) : [];
+$weekly_veg_overrides = ($active_editor_tab === 'carta')
+    ? rrbbLoadWeeklyVegetarianOverrides(__DIR__ . '/data')
+    : ['by_id' => [], 'by_name' => []];
+$evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($weekly_pizza_meta, $weekly_veg_overrides): bool {
+    $isPizza = rrbbIsPizzaCategoryName($catName)
+        || rrbbIsWeeklyPizzaCandidate($it, $weekly_pizza_meta, $isArch);
+    if (!$isPizza) {
+        return false;
+    }
+    $iid    = (int)($it['id'] ?? 0);
+    $manual = null;
+    if ($iid > 0 && array_key_exists($iid, $weekly_veg_overrides['by_id'])) {
+        $manual = $weekly_veg_overrides['by_id'][$iid];
+    } else {
+        $nk = rrbbArchivoNormName((string)($it['name'] ?? ''));
+        if ($nk !== '' && array_key_exists($nk, $weekly_veg_overrides['by_name'])) {
+            $manual = $weekly_veg_overrides['by_name'][$nk];
+        }
+    }
+    $res = rrbbClassifyPizzaVegetarian([], [], (string)($it['description'] ?? ''), (string)($it['name'] ?? ''), $manual);
+    return !empty($res['is_vegetarian']);
+};
 ?>
 <!DOCTYPE html>
 <html lang="es">
@@ -2284,6 +2788,9 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
         }
         .edit-cat-pill:hover { background: #eef4ff; }
         .edit-cat-pill.active { background: var(--azul-elec); color: #fff; }
+        .edit-veg-pill { border-color: #166534; color: #166534; }
+        .edit-veg-pill:hover { background: #dcfce7; }
+        .edit-veg-pill.active { background: #166534; color: #fff; border-color: #166534; }
         .edit-cat-search {
             flex: 0 1 230px; min-width: 170px; padding: 7px 11px;
             border: 1.5px solid #cbd5e1; border-radius: 8px; font-size: .88rem;
@@ -2371,6 +2878,7 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
         .mini-badge.dest { background: #fee2e2; color: #b91c1c; }
         .mini-badge.sec  { background: #ede9fe; color: #6d28d9; }
         .mini-badge.veg  { background: #dcfce7; color: #15803d; }
+        .mini-badge.veg-sin-carne { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
         .mini-badge.hid  { background: #e5e7eb; color: #374151; }
         .mini-badge.cat  { background: #f7efdf; color: #6b5a45; }
         .mini-badge.nodel { background: #e0f2fe; color: #0369a1; }
@@ -2573,6 +3081,7 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                 <a href="editor.php?tab=carta" role="tab" aria-selected="<?php echo $active_editor_tab === 'carta' ? 'true' : 'false'; ?>" class="editor-tab<?php echo $active_editor_tab === 'carta' ? ' is-active' : ''; ?>">🍕 Carta</a>
                 <a href="editor.php?tab=ajustes" role="tab" aria-selected="<?php echo $active_editor_tab === 'ajustes' ? 'true' : 'false'; ?>" class="editor-tab<?php echo $active_editor_tab === 'ajustes' ? ' is-active' : ''; ?>">⚙️ Ajustes y Datos</a>
                 <a href="editor.php?tab=home" role="tab" aria-selected="<?php echo $active_editor_tab === 'home' ? 'true' : 'false'; ?>" class="editor-tab<?php echo $active_editor_tab === 'home' ? ' is-active' : ''; ?>">🏠 Home</a>
+                <a href="editor.php?tab=semanales" role="tab" aria-selected="<?php echo $active_editor_tab === 'semanales' ? 'true' : 'false'; ?>" class="editor-tab<?php echo $active_editor_tab === 'semanales' ? ' is-active' : ''; ?>">📅 Pizzas semana</a>
             </div>
 
             <?php foreach ($errors as $error): ?>
@@ -2582,7 +3091,9 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                 <p class="success"><?php echo htmlspecialchars($msg, ENT_QUOTES, 'UTF-8'); ?></p>
             <?php endforeach; ?>
 
-            <?php if ($active_editor_tab === 'home'): ?>
+            <?php if ($active_editor_tab === 'semanales'): ?>
+                <?php include __DIR__ . '/_editor_semanales_tab.php'; ?>
+            <?php elseif ($active_editor_tab === 'home'): ?>
                 <?php include __DIR__ . '/_editor_home_tab.php'; ?>
             <?php elseif ($active_editor_tab === 'ajustes'): ?>
                 <?php include __DIR__ . '/_editor_ajustes_tab.php'; ?>
@@ -2815,6 +3326,17 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                         <label>Descripción / Ingredientes:</label>
                         <textarea name="description" rows="3" placeholder="Descripción de ingredientes"></textarea>
 
+                        <div id="archivo-filter-box-add" class="archivo-filter-config-box" style="margin:10px 0 12px;padding:10px 12px;border:1px dashed #d97706;border-radius:8px;background:#fffbeb;">
+                            <input type="hidden" name="archivo_filter_ingredients_touched" value="0" class="archivo-filter-touched">
+                            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                                <label style="margin:0;font-weight:700;color:#92400e;">🏷️ Ingredientes simplificados para el Archivo (DeepSeek IA)</label>
+                                <button type="button" class="btn-ai-extract-filter" style="margin:0;padding:5px 10px;font-size:0.8rem;border-radius:6px;background:#1e40af;color:#fff;border-color:#1e3a8a;box-shadow:none;">🤖 Reconocer con DeepSeek</button>
+                            </div>
+                            <input type="text" name="archivo_filter_ingredients" class="archivo-filter-input" value="" placeholder="Ej: Muzzarella, Queso azul, Rúcula (separados por coma)">
+                            <div class="archivo-filter-chips" style="display:flex;flex-wrap:wrap;gap:5px;margin-top:6px;"></div>
+                            <p class="archivo-filter-status note" style="margin:5px 0 0;color:#78350f;">Al salir de la descripción, la IA sugiere los términos genéricos que usa el Archivo.</p>
+                        </div>
+
                         <label>Imagen (Subir archivo y recortar 1:1):</label>
                         <input type="file" name="image" accept="image/*" class="crop-file-input">
                         <input type="hidden" name="cropped_image_data" class="cropped-data-field">
@@ -2931,6 +3453,7 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                             </button>
                         <?php endforeach; ?>
                     </div>
+                    <button type="button" class="edit-cat-pill edit-veg-pill" id="edit-only-veg" aria-pressed="false" title="Ver solo pizzas sin carnes (pueden incluir queso, huevo o miel)">🥬 Solo vegetarianas</button>
                     <input type="search" id="edit-items-search" class="edit-cat-search" placeholder="🔎 Buscar producto...">
                 </div>
 
@@ -2966,11 +3489,13 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                                             }
                                         }
                                     }
+                                    $__isVegCard = $evalCardVeg($item, (string)$__ec['name'], false);
                                 ?>
                                     <div class="item-card <?php echo !$item['is_visible'] ? 'is-hidden-item' : ''; ?>"
                                          data-id="<?php echo (int)$item['id']; ?>"
                                          data-cat-id="<?php echo (int)$item['category_id']; ?>"
                                          data-name-lower="<?php echo htmlspecialchars(mb_strtolower((string)$item['name'], 'UTF-8'), ENT_QUOTES, 'UTF-8'); ?>"
+                                         data-is-veg-pizza="<?php echo $__isVegCard ? '1' : '0'; ?>"
                                          role="button" tabindex="0"
                                          aria-label="<?php echo htmlspecialchars('Editar ' . (string)$item['name'], ENT_QUOTES, 'UTF-8'); ?>">
                                         <img src="<?php echo htmlspecialchars($item['image_url'] ?: 'https://via.placeholder.com/150?text=Sin+Imagen', ENT_QUOTES, 'UTF-8'); ?>" alt="<?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?>" loading="lazy">
@@ -2979,6 +3504,7 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                                             <?php if (!$item['is_visible']): ?><span class="mini-badge hid">🚫 Oculto</span><?php endif; ?>
                                             <?php if (!empty($item['is_weekly_special'])): ?><span class="mini-badge dest">⭐ <?php echo htmlspecialchars((string)($item['weekly_special_text'] ?: 'Destacado'), ENT_QUOTES, 'UTF-8'); ?></span><?php endif; ?>
                                             <?php if (!empty($item['is_secret_menu'])): ?><span class="mini-badge sec">🕵️ Secreta</span><?php endif; ?>
+                                            <?php if ($__isVegCard): ?><span class="mini-badge veg-sin-carne" title="Sin carnes">🥬 Vegetariana</span><?php endif; ?>
                                             <?php if (!empty($item['has_vegan_option'])): ?><span class="mini-badge veg">🌿 Vegana</span><?php endif; ?>
                                             <?php if (!empty($item['no_delivery'])): ?><span class="mini-badge nodel">🎟️ Sin retiro ni envío</span><?php endif; ?>
                                             <?php if ($__exBadgeTxt !== ''): ?><span class="mini-badge hid" title="Extras desactivados en esta pizza">🚫 <?php echo htmlspecialchars($__exBadgeTxt, ENT_QUOTES, 'UTF-8'); ?></span><?php endif; ?>
@@ -2992,6 +3518,7 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                     <?php if (!$hasActiveAny): ?>
                         <p class="note" style="padding:18px 20px;">No hay productos activos en este momento.</p>
                     <?php endif; ?>
+                    <p id="edit-items-empty" class="note" style="display:none;padding:18px 20px;text-align:center;">No hay productos que coincidan con el filtro seleccionado.</p>
                 </div>
             </details>
 
@@ -3039,6 +3566,11 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                 </div>
 
                 <?php if ($archived_items_count > 0): ?>
+                    <div class="edit-cat-toolbar">
+                        <button type="button" class="edit-cat-pill edit-veg-pill" id="arch-items-only-veg" aria-pressed="false" title="Ver solo pizzas archivadas sin carnes (pueden incluir queso, huevo o miel)">🥬 Solo pizzas vegetarianas</button>
+                        <input type="search" id="arch-items-search" class="edit-cat-search" placeholder="🔎 Buscar en archivados...">
+                    </div>
+                    <div id="archived-items-by-cat">
                     <?php foreach ($categories as $__ac):
                         $__acid  = (int)$__ac['id'];
                         $aItems  = $archived_items_by_category[$__acid] ?? [];
@@ -3056,14 +3588,20 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                                     $__wkThu    = (string)($weekly_pizza_meta[(string)$__aid]['week_start'] ?? ($inferred_weekly_weeks[$__aid] ?? ''));
                                     $__wkLbl    = $__wkThu !== '' ? rrbbFormatWeekFromThursday($__wkThu) : 'Sin semana';
                                     $__wkIsManual = !empty($weekly_pizza_meta[(string)$__aid]['week_start']);
+                                    $__isArchVegCard = $evalCardVeg($ait, (string)$__ac['name'], true);
                                 ?>
-                                    <div class="item-card is-hidden-item archived-card" data-id="<?php echo $__aid; ?>" style="cursor:default;">
+                                    <div class="item-card is-hidden-item archived-card"
+                                         data-id="<?php echo $__aid; ?>"
+                                         data-name-lower="<?php echo htmlspecialchars(mb_strtolower((string)$ait['name'], 'UTF-8'), ENT_QUOTES, 'UTF-8'); ?>"
+                                         data-is-veg-pizza="<?php echo $__isArchVegCard ? '1' : '0'; ?>"
+                                         style="cursor:default;">
                                         <img src="<?php echo htmlspecialchars($ait['image_url'] ?: 'https://via.placeholder.com/150?text=Sin+Imagen', ENT_QUOTES, 'UTF-8'); ?>" alt="<?php echo htmlspecialchars((string)$ait['name'], ENT_QUOTES, 'UTF-8'); ?>" loading="lazy">
                                         <h3><?php echo htmlspecialchars((string)$ait['name'], ENT_QUOTES, 'UTF-8'); ?></h3>
                                         <div class="item-card-badges">
                                             <span class="mini-badge cat">$<?php echo number_format((float)$ait['price'], 0, ',', '.'); ?></span>
                                             <span class="mini-badge hid">📦 Archivado</span>
                                             <?php if (!empty($ait['no_delivery'])): ?><span class="mini-badge nodel">🎟️ Sin entrega</span><?php endif; ?>
+                                            <?php if ($__isArchVegCard): ?><span class="mini-badge veg-sin-carne" title="Sin carnes">🥬 Vegetariana</span><?php endif; ?>
                                             <?php if (!empty($ait['has_vegan_option'])): ?><span class="mini-badge veg">🌿 Vegana</span><?php endif; ?>
                                         </div>
                                         <?php if ($__isWkCand): ?>
@@ -3113,6 +3651,8 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                             </div>
                         </div>
                     <?php endforeach; ?>
+                    <p id="arch-items-empty" class="note" style="display:none;padding:18px 20px;text-align:center;">No hay productos archivados que coincidan con el filtro.</p>
+                    </div>
                 <?php else: ?>
                     <p class="note" style="padding:10px 20px 20px;">Todavía no hay productos archivados. Podés archivar cualquier producto con el ícono <strong>📦</strong> en la tabla de categorías o desde el botón <strong>📦 Archivar</strong> dentro de su ficha.</p>
                 <?php endif; ?>
@@ -3163,6 +3703,9 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
         const ALL_VARIANTS         = <?php echo json_encode($variants, JSON_UNESCAPED_UNICODE); ?> || {};
         const ALL_EXTRAS           = <?php echo json_encode($editor_available_extras, JSON_UNESCAPED_UNICODE); ?> || [];
         const ITEM_EXCLUDED_EXTRAS = <?php echo json_encode($item_excluded_extras_map, JSON_UNESCAPED_UNICODE); ?> || {};
+        const ITEM_FILTER_INGS     = <?php echo json_encode($item_filter_ingredients_map, JSON_UNESCAPED_UNICODE); ?> || {};
+        const ARCHIVE_FILTER_VOCAB = <?php echo json_encode($archive_filter_vocab, JSON_UNESCAPED_UNICODE); ?> || [];
+        const DEEPSEEK_READY       = <?php echo !empty($deepseek_cfg['is_ready']) ? 'true' : 'false'; ?>;
         const CSRF_TOKEN           = <?php echo json_encode($_SESSION['csrf_token']); ?>;
 
         var _scheduleAllDays = <?php echo json_encode(array_keys($days_of_week), JSON_UNESCAPED_UNICODE); ?>;
@@ -3182,6 +3725,157 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
             if (!c || !c.name) return false;
             const nm = String(c.name).toLowerCase();
             return nm.indexOf('pizza') !== -1 || nm.indexOf('secreta') !== -1;
+        }
+
+        function buildArchivoFilterConfigHtml(initialList) {
+            const valStr = Array.isArray(initialList) ? initialList.join(', ') : '';
+            return `
+                <div class="archivo-filter-config-box" style="margin:10px 0 12px;padding:10px 12px;border:1px dashed #d97706;border-radius:8px;background:#fffbeb;">
+                    <input type="hidden" name="archivo_filter_ingredients_touched" value="0" class="archivo-filter-touched">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                        <label style="margin:0;font-weight:700;color:#92400e;">🏷️ Ingredientes simplificados para el Archivo (DeepSeek IA)</label>
+                        <button type="button" class="btn-ai-extract-filter" style="margin:0;padding:5px 10px;font-size:0.8rem;border-radius:6px;background:#1e40af;color:#fff;border-color:#1e3a8a;box-shadow:none;">🤖 Reconocer con DeepSeek</button>
+                    </div>
+                    <input type="text" name="archivo_filter_ingredients" class="archivo-filter-input" value="${escAttr(valStr)}" placeholder="Ej: Muzzarella, Queso azul, Rúcula (separados por coma)">
+                    <div class="archivo-filter-chips" style="display:flex;flex-wrap:wrap;gap:5px;margin-top:6px;"></div>
+                    <p class="archivo-filter-status note" style="margin:5px 0 0;color:#78350f;">Al salir de la descripción (si está vacío), la IA sugiere los términos genéricos que usa el Archivo.</p>
+                </div>`;
+        }
+
+        function bindArchivoFilterBox(boxEl, catSelectEl, formEl) {
+            if (!boxEl || !formEl) return;
+            const inputEl   = boxEl.querySelector('.archivo-filter-input');
+            const touchedEl = boxEl.querySelector('.archivo-filter-touched');
+            const btnAi     = boxEl.querySelector('.btn-ai-extract-filter');
+            const chipsBox  = boxEl.querySelector('.archivo-filter-chips');
+            const statusEl  = boxEl.querySelector('.archivo-filter-status');
+            const nameEl    = formEl.querySelector('input[name="name"]');
+            const descEl    = formEl.querySelector('textarea[name="description"]');
+
+            function parseCsvTags(str) {
+                return String(str || '').split(/[,;\r\n]+/).map(s => s.trim()).filter(Boolean);
+            }
+
+            function renderChips() {
+                if (!chipsBox || !inputEl) return;
+                const cur = parseCsvTags(inputEl.value);
+                const curLow = new Set(cur.map(x => x.toLowerCase()));
+                const pool = [];
+                const seenPool = new Set();
+                cur.concat(ARCHIVE_FILTER_VOCAB.slice(0, 20)).forEach(t => {
+                    const k = String(t).toLowerCase();
+                    if (!k || seenPool.has(k)) return;
+                    seenPool.add(k);
+                    pool.push(t);
+                });
+                chipsBox.innerHTML = '';
+                pool.forEach(tag => {
+                    const active = curLow.has(String(tag).toLowerCase());
+                    const b = document.createElement('button');
+                    b.type = 'button';
+                    b.textContent = (active ? '✓ ' : '+ ') + tag;
+                    b.style.cssText = active
+                        ? 'margin:0;padding:3px 9px;font-size:0.74rem;border-radius:999px;background:#b45309;color:#fff;border:1px solid #92400e;box-shadow:none;cursor:pointer;'
+                        : 'margin:0;padding:3px 9px;font-size:0.74rem;border-radius:999px;background:#fff;color:#78350f;border:1px solid #fcd34d;box-shadow:none;cursor:pointer;';
+                    b.addEventListener('click', function () {
+                        const list = parseCsvTags(inputEl.value);
+                        const tl = String(tag).toLowerCase();
+                        const idx = list.findIndex(x => x.toLowerCase() === tl);
+                        if (idx >= 0) list.splice(idx, 1);
+                        else list.push(tag);
+                        inputEl.value = list.join(', ');
+                        if (touchedEl) touchedEl.value = '1';
+                        renderChips();
+                    });
+                    chipsBox.appendChild(b);
+                });
+            }
+
+            if (inputEl) {
+                inputEl.addEventListener('input', function () {
+                    if (touchedEl) touchedEl.value = '1';
+                    renderChips();
+                });
+            }
+
+            let inFlight = false;
+            async function runExtract(force) {
+                if (inFlight || !btnAi) return;
+                const nm = nameEl ? nameEl.value.trim() : '';
+                const ds = descEl ? descEl.value.trim() : '';
+                if (!ds && !nm) {
+                    if (statusEl) {
+                        statusEl.textContent = 'Ingresá primero una descripción para reconocer ingredientes.';
+                        statusEl.style.color = '#b91c1c';
+                    }
+                    return;
+                }
+                inFlight = true;
+                btnAi.disabled = true;
+                if (statusEl) {
+                    statusEl.textContent = DEEPSEEK_READY ? 'Reconociendo ingredientes con DeepSeek…' : 'Simplificando ingredientes…';
+                    statusEl.style.color = '#1e40af';
+                }
+                try {
+                    const fd = new FormData();
+                    fd.append('csrf_token', CSRF_TOKEN);
+                    fd.append('action', 'extract_filter_ingredients_ai');
+                    fd.append('name', nm);
+                    fd.append('description', ds);
+                    if (force) fd.append('force', '1');
+                    const res = await fetch('editor.php', { method: 'POST', body: fd, credentials: 'same-origin' });
+                    const data = await res.json();
+                    if (!res.ok || !data || !data.ok) {
+                        throw new Error((data && data.error) || 'No se pudieron reconocer los ingredientes.');
+                    }
+                    const ings = Array.isArray(data.ingredients) ? data.ingredients : [];
+                    if (inputEl) inputEl.value = ings.join(', ');
+                    if (touchedEl) touchedEl.value = '1';
+                    renderChips();
+                    if (statusEl) {
+                        if (data.warning) {
+                            statusEl.textContent = data.warning;
+                            statusEl.style.color = '#b45309';
+                        } else {
+                            statusEl.textContent = '✓ Reconocidos ' + ings.length + ' ingredientes (' + (data.source === 'cache' ? 'caché' : 'DeepSeek') + '). Guardá el producto para conservarlos.';
+                            statusEl.style.color = '#166534';
+                        }
+                    }
+                } catch (err) {
+                    if (statusEl) {
+                        statusEl.textContent = (err && err.message) ? err.message : 'Error al consultar DeepSeek.';
+                        statusEl.style.color = '#b91c1c';
+                    }
+                } finally {
+                    inFlight = false;
+                    btnAi.disabled = false;
+                }
+            }
+
+            if (btnAi) {
+                btnAi.addEventListener('click', function () { runExtract(true); });
+            }
+            if (descEl) {
+                descEl.addEventListener('blur', function () {
+                    if (catSelectEl && !isPizzaCategoryId(catSelectEl.value)) return;
+                    if (touchedEl && touchedEl.value === '1') return;
+                    if (inputEl && inputEl.value.trim() !== '') return;
+                    if (descEl.value.trim().length < 12) return;
+                    runExtract(false);
+                });
+            }
+
+            function syncVisibility() {
+                const isPz = !catSelectEl || isPizzaCategoryId(catSelectEl.value);
+                boxEl.style.display = isPz ? '' : 'none';
+                if (inputEl) inputEl.disabled = !isPz;
+                if (touchedEl) touchedEl.disabled = !isPz;
+            }
+            if (catSelectEl) {
+                catSelectEl.addEventListener('change', syncVisibility);
+            }
+            syncVisibility();
+            renderChips();
         }
 
         function buildExtrasConfigHtml(itemId) {
@@ -3804,6 +4498,7 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
 
                     <label>Descripción / Ingredientes:</label>
                     <textarea name="description" rows="3">${escAttr(item.description || '')}</textarea>
+                    ${buildArchivoFilterConfigHtml(ITEM_FILTER_INGS[String(item.id)] || [])}
 
                     <label>Cambiar Imagen (Subir archivo y recortar 1:1):</label>
                     <input type="file" name="image" accept="image/*" class="crop-file-input">
@@ -3915,12 +4610,15 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
             const editCatSelect = form.querySelector('select[name="category_id"]');
             bindExtrasConfigBox(form.querySelector('.extras-config-box'), editCatSelect);
             bindStoreDeliveryBox(form.querySelector('.store-delivery-config-box'), editCatSelect);
+            bindArchivoFilterBox(form.querySelector('.archivo-filter-config-box'), editCatSelect, form);
         }
 
-        // Inicializar caja de extras y opciones de entrega de tienda del formulario "Agregar Nuevo Producto"
+        // Inicializar caja de extras, entrega de tienda y filtros IA del formulario "Agregar Nuevo Producto"
         const addCatSelect = document.getElementById('add-item-cat-select');
         bindExtrasConfigBox(document.getElementById('extras-config-add'), addCatSelect);
         bindStoreDeliveryBox(document.getElementById('store-delivery-config-add'), addCatSelect);
+        const addFiltBox = document.getElementById('archivo-filter-box-add');
+        bindArchivoFilterBox(addFiltBox, addCatSelect, addFiltBox ? addFiltBox.closest('form') : null);
 
         // ── Descarga confiable del CSV de Pizzas de la semana (feedback en vivo + Blob download) ──
         (function() {
@@ -4037,28 +4735,44 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
             });
         });
 
-        // ── Filtro por categoría y búsqueda en «Editar productos existentes» ──
+        // Apertura directa de la ficha desde otros paneles (?edit=ID), p. ej. Pizzas semana → ✏️
+        (function() {
+            const mm = location.search.match(/[?&]edit=(\d+)/);
+            if (mm) openModal(mm[1]);
+        })();
+
+        // ── Filtro por categoría, vegetarianas y búsqueda en «Editar productos existentes» ──
         (function() {
             const pillsWrap = document.getElementById('edit-cat-pills');
+            const vegBtn    = document.getElementById('edit-only-veg');
             const searchEl  = document.getElementById('edit-items-search');
             const container = document.getElementById('edit-items-by-cat');
+            const emptyEl   = document.getElementById('edit-items-empty');
             if (!container) return;
             let activeCat = 'all';
+            let onlyVeg   = false;
 
             function applyEditFilter() {
                 const q = (searchEl ? searchEl.value : '').trim().toLowerCase();
-                container.querySelectorAll('.edit-cat-group').forEach(grp => {
+                const groups = container.querySelectorAll('.edit-cat-group');
+                let totalVisible = 0;
+                groups.forEach(grp => {
                     const catId = grp.dataset.catGroup || '';
                     const catMatch = (activeCat === 'all' || activeCat === catId);
                     let visibleCards = 0;
                     grp.querySelectorAll('.item-card').forEach(card => {
                         const name = card.dataset.nameLower || '';
-                        const show = catMatch && (!q || name.indexOf(q) !== -1);
+                        const vegMatch = !onlyVeg || card.dataset.isVegPizza === '1';
+                        const show = catMatch && vegMatch && (!q || name.indexOf(q) !== -1);
                         card.style.display = show ? '' : 'none';
                         if (show) visibleCards++;
                     });
                     grp.style.display = visibleCards > 0 ? '' : 'none';
+                    totalVisible += visibleCards;
                 });
+                if (emptyEl) {
+                    emptyEl.style.display = (groups.length > 0 && totalVisible === 0) ? '' : 'none';
+                }
             }
 
             if (pillsWrap) {
@@ -4070,8 +4784,59 @@ $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary(
                     applyEditFilter();
                 });
             }
+            if (vegBtn) {
+                vegBtn.addEventListener('click', () => {
+                    onlyVeg = !onlyVeg;
+                    vegBtn.classList.toggle('active', onlyVeg);
+                    vegBtn.setAttribute('aria-pressed', onlyVeg ? 'true' : 'false');
+                    applyEditFilter();
+                });
+            }
             if (searchEl) {
                 searchEl.addEventListener('input', applyEditFilter);
+            }
+        })();
+
+        // ── Filtro de pizzas vegetarianas y búsqueda en «📦 Archivo de productos» ──
+        (function() {
+            const vegBtn    = document.getElementById('arch-items-only-veg');
+            const searchEl  = document.getElementById('arch-items-search');
+            const container = document.getElementById('archived-items-by-cat');
+            const emptyEl   = document.getElementById('arch-items-empty');
+            if (!container) return;
+            let onlyVeg = false;
+
+            function applyArchFilter() {
+                const q = (searchEl ? searchEl.value : '').trim().toLowerCase();
+                const groups = container.querySelectorAll('.edit-cat-group');
+                let totalVisible = 0;
+                groups.forEach(grp => {
+                    let visibleCards = 0;
+                    grp.querySelectorAll('.item-card').forEach(card => {
+                        const name = card.dataset.nameLower || '';
+                        const vegMatch = !onlyVeg || card.dataset.isVegPizza === '1';
+                        const show = vegMatch && (!q || name.indexOf(q) !== -1);
+                        card.style.display = show ? '' : 'none';
+                        if (show) visibleCards++;
+                    });
+                    grp.style.display = visibleCards > 0 ? '' : 'none';
+                    totalVisible += visibleCards;
+                });
+                if (emptyEl) {
+                    emptyEl.style.display = (groups.length > 0 && totalVisible === 0) ? '' : 'none';
+                }
+            }
+
+            if (vegBtn) {
+                vegBtn.addEventListener('click', () => {
+                    onlyVeg = !onlyVeg;
+                    vegBtn.classList.toggle('active', onlyVeg);
+                    vegBtn.setAttribute('aria-pressed', onlyVeg ? 'true' : 'false');
+                    applyArchFilter();
+                });
+            }
+            if (searchEl) {
+                searchEl.addEventListener('input', applyArchFilter);
             }
         })();
 

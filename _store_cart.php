@@ -733,6 +733,9 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
             }
         } catch (e) {}
 
+        const __attr = (typeof window.rrbbGetAttribution === 'function') ? (window.rrbbGetAttribution() || {}) : {};
+        const __sid  = (typeof window.rrbbGetSessionId === 'function') ? String(window.rrbbGetSessionId() || '') : '';
+        const __clickId = String(__attr.click_id || __attr.fbclid || __attr.gclid || __attr.gbraid || __attr.wbraid || __attr.ttclid || __attr.msclkid || '');
         const payload = {
             items: cart.map(i => ({
                 id: i.id,
@@ -746,7 +749,12 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
                 type: effectiveDeliveryType,
                 address: effectiveDeliveryType === 'envio' ? address : '',
                 floor: effectiveDeliveryType === 'envio' ? floor : ''
-            }
+            },
+            session_id: __sid,
+            utm_source: String(__attr.utm_source || (__attr.fbclid ? 'facebook_ads' : ((__attr.gclid || __attr.gbraid || __attr.wbraid) ? 'google_ads' : ''))),
+            utm_medium: String(__attr.utm_medium || ''),
+            utm_campaign: String(__attr.utm_campaign || ''),
+            click_id: __clickId
         };
 
         const btn = document.getElementById('storeContinueBtn');

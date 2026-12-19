@@ -1,0 +1,81 @@
+name: CI — Stabilization & SEO
+
+on:
+  push:
+    branches:
+      - home-rediseno
+      - main
+  pull_request:
+    branches:
+      - home-rediseno
+      - main
+
+jobs:
+  checks:
+    name: PHP Stabilization & SEO Checks
+    runs-on: ubuntu-latest
+
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: ci_root_password_123
+          MARIADB_DATABASE: rrbb_ci
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=12
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup PHP 8.3
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, mysqli, gd, fileinfo, curl, mbstring, xml, dom, sqlite3, pdo_sqlite
+          tools: none
+
+      - name: Write external config.php for CI
+        run: |
+          cat <<'PHP' > "${GITHUB_WORKSPACE}/../config.php"
+          <?php
+          return [
+              'db' => [
+                  'host'     => '127.0.0.1',
+                  'name'     => 'rrbb_ci',
+                  'user'     => 'root',
+                  'password' => 'ci_root_password_123',
+              ],
+              'votes_secret'          => 'ci_votes_hmac_secret_32bytes_min_key',
+              'track_salt'            => 'ci_track_hmac_salt_32bytes_min_key!',
+              'disable_external_sync' => true,
+              'deploy' => [
+                  'enabled' => false,
+              ],
+          ];
+          PHP
+
+      - name: Load base pre-migration schema
+        run: |
+          php -r '
+          require "db_connect.php";
+          require "migrations/migrate.php";
+          $sql = (string)file_get_contents("tests/fixtures/ci_base_schema.sql");
+          foreach (rrbbSplitSqlStatements($sql) as $stmt) {
+              $pdo->exec($stmt);
+          }
+          echo "CI_BASE_SCHEMA_LOADED\n";
+          '
+
+      - name: Run database migrations (fresh & idempotent check)
+        run: |
+          php migrations/migrate.php up
+          php migrations/migrate.php status
+
+      - name: Run automated PHP stabilization & SEO tests
+        run: php tests/run.php

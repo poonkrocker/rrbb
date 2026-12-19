@@ -16,6 +16,12 @@ function rrbbHomeSectionDefinitions(): array {
             'nav'   => 'Nosotros',
             'href'  => '#nosotros',
         ],
+        'semanales' => [
+            'label' => 'Carrusel de Pizzas de la semana',
+            'desc'  => 'Carrusel con ficha sobreimpresa: muestra una cantidad configurable al azar en cada visita de las pizzas semanales que elijas.',
+            'nav'   => 'Semanales',
+            'href'  => '#semanales',
+        ],
         'carta'     => [
             'label' => 'Carta resumida',
             'desc'  => 'Pizza de la semana, clásicas de la casa, novedades y chips hacia la carta.',
@@ -90,6 +96,16 @@ function rrbbDefaultHomeConfig(): array {
                 ],
             ],
         ],
+        'semanales' => [
+            'title'            => 'Pizzas de la semana',
+            'subtitle'         => 'Cada jueves a domingo encendemos el horno con una edición limitada fuera de carta. Estas son algunas de las que pasaron por Arrabbiata.',
+            'cta_text'         => 'Explorar el archivo completo',
+            'show_cta'         => true,
+            'show_ingredients' => true,
+            'autoplay'         => true,
+            'max_items'        => 6,
+            'pizza_keys'       => [],
+        ],
         'carta' => [
             'title'               => 'Nuestra Carta',
             'subtitle'            => 'Un adelanto de lo que sale del horno. Armá tu pedido en la carta completa.',
@@ -114,24 +130,103 @@ function rrbbDefaultHomeConfig(): array {
             'label'       => 'Pizzería Arrabbiata',
             'button_text' => 'Pedir ahora',
         ],
-        'section_order'   => ['nosotros', 'carta', 'resenas', 'tienda', 'ubicacion'],
+        'section_order'   => ['nosotros', 'semanales', 'carta', 'resenas', 'tienda', 'ubicacion'],
         'hidden_sections' => [],
     ];
 }}
 
+if (!function_exists('rrbbHomeAllowedMediaHosts')) {
+function rrbbHomeAllowedMediaHosts(): array {
+    $hosts = [
+        'arrabbiata.com.ar',
+        'www.arrabbiata.com.ar',
+        'carta.arrabbiata.com.ar',
+        'tienda.arrabbiata.com.ar',
+        'lafamosa.com.ar',
+        'www.lafamosa.com.ar',
+        'lh3.googleusercontent.com',
+    ];
+    if (isset($GLOBALS['config']['home']['allowed_media_hosts']) && is_array($GLOBALS['config']['home']['allowed_media_hosts'])) {
+        foreach ($GLOBALS['config']['home']['allowed_media_hosts'] as $h) {
+            $h = strtolower(trim((string)$h));
+            if ($h !== '' && !in_array($h, $hosts, true)) {
+                $hosts[] = $h;
+            }
+        }
+    }
+    return $hosts;
+}}
+
 if (!function_exists('rrbbSanitizeHomeUrl')) {
-function rrbbSanitizeHomeUrl(string $url, string $fallback = ''): string {
+function rrbbSanitizeHomeUrl(string $url, string $fallback = '', string $kind = 'any'): string {
     $u = trim($url);
     if ($u === '') return $fallback;
-    if (preg_match('/[\r\n\0]/', $u)) return $fallback;
-    if (preg_match('#^(https?://|/)#i', $u)) {
+    if (preg_match('/[\x00-\x1f\x7f\\\\]/', $u)) return $fallback;
+    if (strpos($u, '..') !== false) return $fallback;
+    if (strpos($u, '//') === 0) return $fallback;
+    if (preg_match('/^(javascript|data|vbscript|file|blob|ftp):/i', $u)) return $fallback;
+
+    $imgExts = ['webp', 'png', 'jpg', 'jpeg', 'gif', 'ico'];
+    $vidExts = ['mp4', 'webm'];
+
+    // Rutas locales seguras
+    if ($u[0] === '/' || preg_match('#^(Uploads|Images|images)/#', $u)) {
+        $norm = '/' . ltrim($u, '/');
+        if ($kind === 'link') {
+            if (preg_match('#^/(carta/?|tienda/?|archivo(/[0-9]{4}/[A-Za-z0-9_-]+)?|index\.php)?$#', $norm)) {
+                return $norm;
+            }
+            return $fallback;
+        }
+        if (!preg_match('#^/(Uploads|Images|images)/[a-zA-Z0-9._/-]+$#', $norm)) {
+            return $fallback;
+        }
+        if (strpos($norm, '//') !== false) {
+            return $fallback;
+        }
+        $ext = strtolower(pathinfo($norm, PATHINFO_EXTENSION));
+        if ($kind === 'image' && !in_array($ext, $imgExts, true)) return $fallback;
+        if ($kind === 'video' && !in_array($ext, $vidExts, true)) return $fallback;
+        if ($kind === 'any' && !in_array($ext, array_merge($imgExts, $vidExts), true)) return $fallback;
+        return $norm;
+    }
+
+    if ($kind === 'link' && preg_match('/^#[a-zA-Z0-9_-]+$/', $u)) {
         return $u;
     }
-    // Permitir rutas relativas simples como Uploads/... o Images/...
-    if (preg_match('#^[a-zA-Z0-9_\-./]+$#', $u) && strpos($u, '..') === false) {
-        return '/' . ltrim($u, '/');
+
+    // Solo URLs HTTPS externas autorizadas (sin credenciales ni puertos no estándar)
+    if (!preg_match('#^https://#i', $u)) {
+        return $fallback;
     }
-    return $fallback;
+    $parts = @parse_url($u);
+    if (!is_array($parts)) return $fallback;
+    $scheme = strtolower((string)($parts['scheme'] ?? ''));
+    $host   = strtolower(trim((string)($parts['host'] ?? ''), '.'));
+    if ($scheme !== 'https' || $host === '') return $fallback;
+    if (isset($parts['user']) || isset($parts['pass']) || isset($parts['port'])) return $fallback;
+
+    if ($kind === 'link') {
+        $linkHosts = array_merge(rrbbHomeAllowedMediaHosts(), [
+            'maps.app.goo.gl', 'goo.gl', 'maps.google.com', 'www.google.com',
+            'wa.me', 'api.whatsapp.com', 'instagram.com', 'www.instagram.com',
+        ]);
+        return in_array($host, $linkHosts, true) ? $u : $fallback;
+    }
+
+    if (!in_array($host, rrbbHomeAllowedMediaHosts(), true)) {
+        return $fallback;
+    }
+
+    $path = (string)($parts['path'] ?? '');
+    if ($host !== 'lh3.googleusercontent.com') {
+        $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+        if ($kind === 'image' && !in_array($ext, $imgExts, true)) return $fallback;
+        if ($kind === 'video' && !in_array($ext, $vidExts, true)) return $fallback;
+        if ($kind === 'any' && !in_array($ext, array_merge($imgExts, $vidExts), true)) return $fallback;
+    }
+
+    return $u;
 }}
 
 if (!function_exists('rrbbCleanHomeText')) {
@@ -152,9 +247,9 @@ function rrbbNormalizeHomeConfig(array $raw): array {
 
     $hRaw = is_array($raw['hero'] ?? null) ? $raw['hero'] : [];
     $hero = [
-        'video_url'          => rrbbSanitizeHomeUrl((string)($hRaw['video_url'] ?? ''), $def['hero']['video_url']),
-        'poster_url'         => rrbbSanitizeHomeUrl((string)($hRaw['poster_url'] ?? ''), $def['hero']['poster_url']),
-        'logo_url'           => rrbbSanitizeHomeUrl((string)($hRaw['logo_url'] ?? ''), $def['hero']['logo_url']),
+        'video_url'          => rrbbSanitizeHomeUrl((string)($hRaw['video_url'] ?? ''), $def['hero']['video_url'], 'video'),
+        'poster_url'         => rrbbSanitizeHomeUrl((string)($hRaw['poster_url'] ?? ''), $def['hero']['poster_url'], 'image'),
+        'logo_url'           => rrbbSanitizeHomeUrl((string)($hRaw['logo_url'] ?? ''), $def['hero']['logo_url'], 'image'),
         'h1'                 => rrbbCleanHomeText($hRaw['h1'] ?? null, $def['hero']['h1'], 120),
         'subtitle'           => rrbbCleanHomeText($hRaw['subtitle'] ?? null, $def['hero']['subtitle'], 220),
         'cta_primary_text'   => rrbbCleanHomeText($hRaw['cta_primary_text'] ?? null, $def['hero']['cta_primary_text'], 50),
@@ -182,7 +277,7 @@ function rrbbNormalizeHomeConfig(array $raw): array {
         foreach (array_slice($nRaw['featured_photos'], 0, 2) as $idx => $ph) {
             if (!is_array($ph)) continue;
             $defPh = $def['nosotros']['featured_photos'][$idx] ?? ['url' => '', 'alt' => 'Pizzería Arrabbiata'];
-            $u = rrbbSanitizeHomeUrl((string)($ph['url'] ?? ''), '');
+            $u = rrbbSanitizeHomeUrl((string)($ph['url'] ?? ''), '', 'image');
             if ($u !== '') {
                 $featPhotos[] = [
                     'url' => $u,
@@ -199,7 +294,7 @@ function rrbbNormalizeHomeConfig(array $raw): array {
     if (isset($nRaw['gallery_photos']) && is_array($nRaw['gallery_photos'])) {
         foreach (array_slice($nRaw['gallery_photos'], 0, 12) as $ph) {
             if (!is_array($ph)) continue;
-            $u = rrbbSanitizeHomeUrl((string)($ph['url'] ?? ''), '');
+            $u = rrbbSanitizeHomeUrl((string)($ph['url'] ?? ''), '', 'image');
             if ($u !== '') {
                 $galleryPhotos[] = [
                     'url' => $u,
@@ -217,6 +312,33 @@ function rrbbNormalizeHomeConfig(array $raw): array {
         'featured_photos' => $featPhotos,
         'gallery_title'   => rrbbCleanHomeText($nRaw['gallery_title'] ?? null, $def['nosotros']['gallery_title'], 100),
         'gallery_photos'  => $galleryPhotos,
+    ];
+
+    $semRaw = is_array($raw['semanales'] ?? null) ? $raw['semanales'] : [];
+    $pizzaKeys = [];
+    if (isset($semRaw['pizza_keys']) && is_array($semRaw['pizza_keys'])) {
+        foreach ($semRaw['pizza_keys'] as $pk) {
+            if (!is_scalar($pk)) continue;
+            $cleanKey = preg_replace('/[^a-z0-9_-]/', '', strtolower(trim((string)$pk))) ?? '';
+            if ($cleanKey === '' || strlen($cleanKey) > 96) continue;
+            if (!in_array($cleanKey, $pizzaKeys, true)) {
+                $pizzaKeys[] = $cleanKey;
+            }
+        }
+    }
+    $semMaxRaw   = $semRaw['max_items'] ?? null;
+    $semMaxItems = (is_numeric($semMaxRaw) && (int)$semMaxRaw > 0)
+        ? max(1, min(30, (int)$semMaxRaw))
+        : (int)$def['semanales']['max_items'];
+    $semanales = [
+        'title'            => rrbbCleanHomeText($semRaw['title'] ?? null, $def['semanales']['title'], 100),
+        'subtitle'         => rrbbCleanHomeText($semRaw['subtitle'] ?? null, $def['semanales']['subtitle'], 240),
+        'cta_text'         => rrbbCleanHomeText($semRaw['cta_text'] ?? null, $def['semanales']['cta_text'], 80),
+        'show_cta'         => array_key_exists('show_cta', $semRaw) ? (bool)$semRaw['show_cta'] : $def['semanales']['show_cta'],
+        'show_ingredients' => array_key_exists('show_ingredients', $semRaw) ? (bool)$semRaw['show_ingredients'] : $def['semanales']['show_ingredients'],
+        'autoplay'         => array_key_exists('autoplay', $semRaw) ? (bool)$semRaw['autoplay'] : $def['semanales']['autoplay'],
+        'max_items'        => $semMaxItems,
+        'pizza_keys'       => $pizzaKeys,
     ];
 
     $cRaw = is_array($raw['carta'] ?? null) ? $raw['carta'] : [];
@@ -266,7 +388,7 @@ function rrbbNormalizeHomeConfig(array $raw): array {
         'button_text' => rrbbCleanHomeText($sRaw['button_text'] ?? null, $def['sticky_cta']['button_text'], 40),
     ];
 
-    // Orden de secciones: garantizar que contenga exactamente las 5 claves válidas sin duplicados
+    // Orden de secciones: garantizar que contenga exactamente las claves válidas sin duplicados
     $order = [];
     if (isset($raw['section_order']) && is_array($raw['section_order'])) {
         foreach ($raw['section_order'] as $sec) {
@@ -278,6 +400,13 @@ function rrbbNormalizeHomeConfig(array $raw): array {
     }
     foreach ($validSections as $sec) {
         if (!in_array($sec, $order, true)) {
+            if ($sec === 'semanales') {
+                $nosIdx = array_search('nosotros', $order, true);
+                if ($nosIdx !== false) {
+                    array_splice($order, (int)$nosIdx + 1, 0, ['semanales']);
+                    continue;
+                }
+            }
             $order[] = $sec;
         }
     }
@@ -295,6 +424,7 @@ function rrbbNormalizeHomeConfig(array $raw): array {
     return [
         'hero'            => $hero,
         'nosotros'        => $nosotros,
+        'semanales'       => $semanales,
         'carta'           => $carta,
         'resenas'         => $resenas,
         'ubicacion'       => $ubicacion,
@@ -302,6 +432,235 @@ function rrbbNormalizeHomeConfig(array $raw): array {
         'section_order'   => $order,
         'hidden_sections' => $hidden,
     ];
+}}
+
+if (!function_exists('rrbbMergeHomeConfigFromPost')) {
+/**
+ * Combina cambios del editor Home preservando secciones omitidas en envíos parciales
+ * y validando IDs de productos y claves históricas del Archivo contra datos reales.
+ */
+function rrbbMergeHomeConfigFromPost(array $existing, array $post, ?PDO $pdo = null): array {
+    $cfg           = rrbbNormalizeHomeConfig($existing);
+    $validSections = array_keys(rrbbHomeSectionDefinitions());
+
+    $allowedGroups = ['layout', 'hero', 'nosotros', 'semanales', 'carta', 'resenas', 'ubicacion', 'sticky_cta'];
+    $hasMarkers    = isset($post['home_form_sections']) && is_array($post['home_form_sections']) && !empty($post['home_form_sections']);
+    $activeGroups  = [];
+
+    if ($hasMarkers) {
+        foreach ($post['home_form_sections'] as $g) {
+            $g = (string)$g;
+            if (in_array($g, $allowedGroups, true) && !in_array($g, $activeGroups, true)) {
+                $activeGroups[] = $g;
+            }
+        }
+        // resenas_cta_text vive dentro de card 6 junto con ubicacion
+        if (in_array('ubicacion', $activeGroups, true) && !in_array('resenas', $activeGroups, true)) {
+            $activeGroups[] = 'resenas';
+        }
+    } else {
+        $groupKeys = [
+            'layout'     => ['section_order', 'visible_sections'],
+            'hero'       => ['hero_video_url', 'hero_poster_url', 'hero_logo_url', 'hero_h1', 'hero_subtitle', 'hero_cta_primary_text', 'hero_cta_secondary_text', 'hero_show_video', 'hero_show_status_chip'],
+            'nosotros'   => ['nosotros_title', 'nosotros_paragraphs', 'nosotros_gallery_title', 'nos_feat_url', 'nos_gal_url'],
+            'semanales'  => ['semanales_title', 'semanales_subtitle', 'semanales_cta_text', 'semanales_max_items', 'semanales_pizza_keys', 'semanales_show_cta', 'semanales_show_ingredients', 'semanales_autoplay'],
+            'carta'      => ['carta_title', 'carta_subtitle', 'carta_weekly_title', 'carta_featured_title', 'carta_new_title', 'carta_cta_text', 'carta_new_limit', 'carta_featured_ids', 'carta_show_category_chips'],
+            'resenas'    => ['resenas_cta_text'],
+            'ubicacion'  => ['ubicacion_title', 'ubicacion_cta_maps_text', 'ubicacion_cta_wa_text'],
+            'sticky_cta' => ['sticky_cta_enabled', 'sticky_cta_label', 'sticky_cta_button_text'],
+        ];
+        foreach ($groupKeys as $grp => $keys) {
+            foreach ($keys as $k) {
+                if (array_key_exists($k, $post)) {
+                    $activeGroups[] = $grp;
+                    break;
+                }
+            }
+        }
+    }
+
+    if (in_array('layout', $activeGroups, true)) {
+        if (isset($post['section_order']) && is_array($post['section_order'])) {
+            $cfg['section_order'] = $post['section_order'];
+        }
+        if ($hasMarkers || isset($post['visible_sections'])) {
+            $rawVisible = isset($post['visible_sections']) && is_array($post['visible_sections']) ? $post['visible_sections'] : [];
+            $cleanVis   = array_values(array_intersect($validSections, array_map('strval', $rawVisible)));
+            $cfg['hidden_sections'] = array_values(array_diff($validSections, $cleanVis));
+        }
+    }
+
+    if (in_array('hero', $activeGroups, true)) {
+        foreach (['video_url' => 'hero_video_url', 'poster_url' => 'hero_poster_url', 'logo_url' => 'hero_logo_url',
+                  'h1' => 'hero_h1', 'subtitle' => 'hero_subtitle',
+                  'cta_primary_text' => 'hero_cta_primary_text', 'cta_secondary_text' => 'hero_cta_secondary_text'] as $f => $pk) {
+            if (array_key_exists($pk, $post)) {
+                $cfg['hero'][$f] = (string)$post[$pk];
+            }
+        }
+        if ($hasMarkers) {
+            $cfg['hero']['show_video']       = !empty($post['hero_show_video']);
+            $cfg['hero']['show_status_chip'] = !empty($post['hero_show_status_chip']);
+        } else {
+            if (array_key_exists('hero_show_video', $post)) $cfg['hero']['show_video'] = !empty($post['hero_show_video']);
+            if (array_key_exists('hero_show_status_chip', $post)) $cfg['hero']['show_status_chip'] = !empty($post['hero_show_status_chip']);
+        }
+    }
+
+    if (in_array('nosotros', $activeGroups, true)) {
+        if (array_key_exists('nosotros_title', $post)) {
+            $cfg['nosotros']['title'] = (string)$post['nosotros_title'];
+        }
+        if (array_key_exists('nosotros_gallery_title', $post)) {
+            $cfg['nosotros']['gallery_title'] = (string)$post['nosotros_gallery_title'];
+        }
+        if (array_key_exists('nosotros_paragraphs', $post)) {
+            $rawParaTxt = str_replace(["\r\n", "\r"], "\n", (string)$post['nosotros_paragraphs']);
+            $paragraphs = array_values(array_filter(
+                array_map('trim', preg_split("/\n\s*\n/", $rawParaTxt) ?: []),
+                static fn(string $p): bool => $p !== ''
+            ));
+            if (!empty($paragraphs)) {
+                $cfg['nosotros']['paragraphs'] = $paragraphs;
+            }
+        }
+        if (isset($post['nos_feat_url']) && is_array($post['nos_feat_url'])) {
+            $featAlts   = isset($post['nos_feat_alt']) && is_array($post['nos_feat_alt']) ? $post['nos_feat_alt'] : [];
+            $featPhotos = [];
+            foreach ($post['nos_feat_url'] as $idx => $u) {
+                $u = trim((string)$u);
+                if ($u !== '') {
+                    $featPhotos[] = ['url' => $u, 'alt' => trim((string)($featAlts[$idx] ?? ''))];
+                }
+            }
+            if (!empty($featPhotos)) {
+                $cfg['nosotros']['featured_photos'] = $featPhotos;
+            }
+        }
+        if (isset($post['nos_gal_url']) && is_array($post['nos_gal_url'])) {
+            $galAlts   = isset($post['nos_gal_alt']) && is_array($post['nos_gal_alt']) ? $post['nos_gal_alt'] : [];
+            $galPhotos = [];
+            foreach ($post['nos_gal_url'] as $idx => $u) {
+                $u = trim((string)$u);
+                if ($u !== '') {
+                    $galPhotos[] = ['url' => $u, 'alt' => trim((string)($galAlts[$idx] ?? ''))];
+                }
+            }
+            $cfg['nosotros']['gallery_photos'] = $galPhotos;
+        }
+    }
+
+    if (in_array('semanales', $activeGroups, true)) {
+        foreach (['title' => 'semanales_title', 'subtitle' => 'semanales_subtitle', 'cta_text' => 'semanales_cta_text'] as $f => $pk) {
+            if (array_key_exists($pk, $post)) {
+                $cfg['semanales'][$f] = (string)$post[$pk];
+            }
+        }
+        if (array_key_exists('semanales_max_items', $post)) {
+            $cfg['semanales']['max_items'] = (int)$post['semanales_max_items'];
+        }
+        if ($hasMarkers) {
+            $cfg['semanales']['show_cta']         = !empty($post['semanales_show_cta']);
+            $cfg['semanales']['show_ingredients'] = !empty($post['semanales_show_ingredients']);
+            $cfg['semanales']['autoplay']         = !empty($post['semanales_autoplay']);
+        } else {
+            if (array_key_exists('semanales_show_cta', $post)) $cfg['semanales']['show_cta'] = !empty($post['semanales_show_cta']);
+            if (array_key_exists('semanales_show_ingredients', $post)) $cfg['semanales']['show_ingredients'] = !empty($post['semanales_show_ingredients']);
+            if (array_key_exists('semanales_autoplay', $post)) $cfg['semanales']['autoplay'] = !empty($post['semanales_autoplay']);
+        }
+        if ($hasMarkers || isset($post['semanales_pizza_keys'])) {
+            $rawKeys = isset($post['semanales_pizza_keys']) && is_array($post['semanales_pizza_keys'])
+                ? array_values(array_map('strval', $post['semanales_pizza_keys']))
+                : [];
+            if (!function_exists('rrbbArchivoLoadCatalog') && is_file(__DIR__ . '/_archivo_data.php')) {
+                require_once __DIR__ . '/_archivo_data.php';
+            }
+            if (function_exists('rrbbArchivoLoadCatalog')) {
+                $cat       = rrbbArchivoLoadCatalog($pdo);
+                $validKeys = [];
+                foreach ($cat['pizzas'] ?? [] as $pz) {
+                    if (!empty($pz['key'])) {
+                        $pk = (string)$pz['key'];
+                        $validKeys[strtolower($pk)] = $pk;
+                        foreach ($pz['legacy_keys'] ?? [] as $lk) {
+                            $lks = strtolower(trim((string)$lk));
+                            if ($lks !== '' && !isset($validKeys[$lks])) {
+                                $validKeys[$lks] = $pk;
+                            }
+                        }
+                    }
+                }
+                $normalizedKeys = [];
+                foreach ($rawKeys as $rk) {
+                    $lk = strtolower(trim($rk));
+                    if ($lk !== '' && isset($validKeys[$lk])) {
+                        $canon = $validKeys[$lk];
+                        if (!in_array($canon, $normalizedKeys, true)) {
+                            $normalizedKeys[] = $canon;
+                        }
+                    }
+                }
+                $rawKeys = $normalizedKeys;
+            }
+            $cfg['semanales']['pizza_keys'] = $rawKeys;
+        }
+    }
+
+    if (in_array('carta', $activeGroups, true)) {
+        foreach (['title' => 'carta_title', 'subtitle' => 'carta_subtitle', 'weekly_title' => 'carta_weekly_title',
+                  'featured_title' => 'carta_featured_title', 'new_title' => 'carta_new_title', 'cta_text' => 'carta_cta_text'] as $f => $pk) {
+            if (array_key_exists($pk, $post)) {
+                $cfg['carta'][$f] = (string)$post[$pk];
+            }
+        }
+        if (array_key_exists('carta_new_limit', $post)) {
+            $cfg['carta']['new_limit'] = (int)$post['carta_new_limit'];
+        }
+        if ($hasMarkers) {
+            $cfg['carta']['show_category_chips'] = !empty($post['carta_show_category_chips']);
+        } elseif (array_key_exists('carta_show_category_chips', $post)) {
+            $cfg['carta']['show_category_chips'] = !empty($post['carta_show_category_chips']);
+        }
+        if ($hasMarkers || isset($post['carta_featured_ids'])) {
+            $rawIds = isset($post['carta_featured_ids']) && is_array($post['carta_featured_ids'])
+                ? array_values(array_unique(array_filter(array_map('intval', $post['carta_featured_ids']), static fn(int $id): bool => $id > 0)))
+                : [];
+            if ($pdo !== null && !empty($rawIds)) {
+                try {
+                    $validIdsMap = array_flip(array_map('intval', $pdo->query("SELECT id FROM menu_items")->fetchAll(PDO::FETCH_COLUMN)));
+                    $rawIds      = array_values(array_filter($rawIds, static fn(int $id): bool => isset($validIdsMap[$id])));
+                } catch (Throwable $e) {}
+            }
+            $cfg['carta']['featured_ids'] = $rawIds;
+        }
+    }
+
+    if (in_array('resenas', $activeGroups, true) && array_key_exists('resenas_cta_text', $post)) {
+        $cfg['resenas']['cta_text'] = (string)$post['resenas_cta_text'];
+    }
+
+    if (in_array('ubicacion', $activeGroups, true)) {
+        foreach (['title' => 'ubicacion_title', 'cta_maps_text' => 'ubicacion_cta_maps_text', 'cta_wa_text' => 'ubicacion_cta_wa_text'] as $f => $pk) {
+            if (array_key_exists($pk, $post)) {
+                $cfg['ubicacion'][$f] = (string)$post[$pk];
+            }
+        }
+    }
+
+    if (in_array('sticky_cta', $activeGroups, true)) {
+        foreach (['label' => 'sticky_cta_label', 'button_text' => 'sticky_cta_button_text'] as $f => $pk) {
+            if (array_key_exists($pk, $post)) {
+                $cfg['sticky_cta'][$f] = (string)$post[$pk];
+            }
+        }
+        if ($hasMarkers) {
+            $cfg['sticky_cta']['enabled'] = !empty($post['sticky_cta_enabled']);
+        } elseif (array_key_exists('sticky_cta_enabled', $post)) {
+            $cfg['sticky_cta']['enabled'] = !empty($post['sticky_cta_enabled']);
+        }
+    }
+
+    return rrbbNormalizeHomeConfig($cfg);
 }}
 
 if (!function_exists('rrbbGetHomeConfig')) {
@@ -344,6 +703,102 @@ if (!function_exists('rrbbResetHomeConfig')) {
 function rrbbResetHomeConfig(PDO $pdo): void {
     $st = $pdo->prepare("DELETE FROM site_settings WHERE setting_key = 'home_config'");
     $st->execute();
+}}
+
+if (!function_exists('rrbbResolveHomeWeeklyCarousel')) {
+function rrbbResolveHomeWeeklyCarousel(PDO $pdo, array $semanalesCfg, ?array $preloadedCatalog = null, ?int $maxItems = null, bool $randomize = true): array {
+    require_once __DIR__ . '/_archivo_data.php';
+    $catalog = is_array($preloadedCatalog) ? $preloadedCatalog : rrbbArchivoLoadCatalog($pdo);
+    $all     = is_array($catalog['pizzas'] ?? null) ? $catalog['pizzas'] : [];
+    $byKey   = [];
+    foreach ($all as $pz) {
+        if (!empty($pz['key'])) {
+            $pk = strtolower((string)$pz['key']);
+            $byKey[$pk] = $pz;
+            foreach ($pz['legacy_keys'] ?? [] as $lk) {
+                $lks = strtolower(trim((string)$lk));
+                if ($lks !== '' && !isset($byKey[$lks])) {
+                    $byKey[$lks] = $pz;
+                }
+            }
+        }
+    }
+
+    $shuffleItems = static function (array $list): array {
+        $n = count($list);
+        for ($i = $n - 1; $i > 0; $i--) {
+            $j = random_int(0, $i);
+            if ($j !== $i) {
+                $tmp      = $list[$i];
+                $list[$i] = $list[$j];
+                $list[$j] = $tmp;
+            }
+        }
+        return $list;
+    };
+
+    $pool       = [];
+    $seenKeys   = [];
+    $wantedKeys = is_array($semanalesCfg['pizza_keys'] ?? null) ? $semanalesCfg['pizza_keys'] : [];
+    foreach ($wantedKeys as $wk) {
+        $wkStr = strtolower(trim((string)$wk));
+        if ($wkStr !== '' && isset($byKey[$wkStr])) {
+            $pz     = $byKey[$wkStr];
+            $canonK = strtolower((string)($pz['key'] ?? $wkStr));
+            if (!isset($seenKeys[$canonK])) {
+                $seenKeys[$canonK] = true;
+                $pool[] = $pz;
+            }
+        }
+    }
+
+    if ($maxItems !== null && $maxItems > 0) {
+        $limit = $maxItems;
+    } elseif (isset($semanalesCfg['max_items']) && is_numeric($semanalesCfg['max_items']) && (int)$semanalesCfg['max_items'] > 0) {
+        $limit = max(1, min(30, (int)$semanalesCfg['max_items']));
+    } else {
+        $limit = 6;
+    }
+
+    $items      = [];
+    $poolCount  = 0;
+    $isFallback = false;
+
+    if (!empty($pool)) {
+        $poolCount = count($pool);
+        $items     = ($randomize && $poolCount > 1) ? $shuffleItems($pool) : $pool;
+        if (count($items) > $limit) {
+            $items = array_slice($items, 0, $limit);
+        }
+    } elseif (!empty($all)) {
+        $isFallback = true;
+        $poolCount  = count($all);
+        $withPhoto  = [];
+        $noPhoto    = [];
+        foreach ($all as $pz) {
+            if (!empty($pz['has_photo']) && !empty($pz['img'])) {
+                $withPhoto[] = $pz;
+            } else {
+                $noPhoto[] = $pz;
+            }
+        }
+        if ($randomize) {
+            if (count($withPhoto) > 1) $withPhoto = $shuffleItems($withPhoto);
+            if (count($noPhoto) > 1) $noPhoto = $shuffleItems($noPhoto);
+        }
+        $items = array_slice($withPhoto, 0, $limit);
+        if (count($items) < $limit && !empty($noPhoto)) {
+            $items = array_merge($items, array_slice($noPhoto, 0, $limit - count($items)));
+        }
+    }
+
+    return [
+        'items'            => $items,
+        'pool_count'       => $poolCount,
+        'max_items'        => $limit,
+        'is_auto_fallback' => $isFallback,
+        'total_catalog'    => count($all),
+    ];
 }}
 
 if (!function_exists('rrbbListHomeMediaLibrary')) {

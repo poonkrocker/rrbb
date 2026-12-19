@@ -13,6 +13,13 @@ require_once __DIR__ . '/_mp_store_helpers.php';
 
 if (!function_exists('ensureCartaMpOrdersSchema')) {
     function ensureCartaMpOrdersSchema(PDO $pdo): void {
+        try {
+            $pdo->query("SELECT 1 FROM carta_mp_orders LIMIT 0");
+            return;
+        } catch (Throwable $e) {
+            // Intentar crear solo si aún no existe
+        }
+
         $pdo->exec("
             CREATE TABLE IF NOT EXISTS carta_mp_orders (
                 id               BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -168,8 +175,10 @@ if (!function_exists('rrbbSyncCartaMpOrderPayment')) {
                 $chk->execute([$orderCode]);
                 if (!$chk->fetchColumn()) {
                     $rawDigits = preg_replace('/\D+/', '', (string)($order['customer_phone'] ?? ''));
-                    $secretKey = (string)($config['track_salt'] ?? ($config['db']['password'] ?? 'rrbb-track-2026'));
-                    $phoneHash = (strlen($rawDigits) >= 7) ? hash_hmac('sha256', substr($rawDigits, -10), $secretKey) : null;
+                    $secretKey = rrbbTrackSecretKey($config);
+                    $phoneHash = ($secretKey !== null && strlen($rawDigits) >= 7)
+                        ? hash_hmac('sha256', substr($rawDigits, -10), $secretKey)
+                        : null;
 
                     $insEv = $pdo->prepare("
                         INSERT INTO order_events
@@ -198,7 +207,8 @@ if (!function_exists('rrbbSyncCartaMpOrderPayment')) {
             }
 
             // 2. Sincronizar con Pizzalog (una sola vez por pedido aprobado)
-            if ($shouldSyncPlog) {
+            $__extDisabled = !empty($config['disable_external_sync']) || getenv('RRBB_DISABLE_EXTERNAL_SYNC') === '1';
+            if ($shouldSyncPlog && !$__extDisabled) {
                 try {
                     $pizzalogUrl = 'https://api.pizzalog.net/public/arrabbiata/external-order';
                     $notes = trim((string)($order['extra_comments'] ?? ''));

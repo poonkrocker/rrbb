@@ -50,8 +50,66 @@ if (!function_exists('rrbbGetMpConfig')) {
     }
 }
 
+if (!function_exists('rrbbTrackSecretKey')) {
+    /**
+     * Obtiene la clave privada para HMAC de tracking/analytics sin secretos hardcodeados.
+     */
+    function rrbbTrackSecretKey(?array $config = null): ?string {
+        $cfg = is_array($config) ? $config : [];
+        $candidates = [
+            $cfg['track_salt'] ?? null,
+            $cfg['votes_secret'] ?? null,
+            getenv('RRBB_TRACK_SALT') ?: null,
+            $cfg['db']['password'] ?? null,
+        ];
+        $forbidden = [
+            'cambia-esto',
+            'changeme',
+        ];
+        foreach ($candidates as $cand) {
+            if (!is_string($cand)) continue;
+            $val = trim($cand);
+            if ($val === '' || strlen($val) < 12) continue;
+            if (in_array(strtolower($val), $forbidden, true)) continue;
+            if (preg_match('/^rrbb-(track|votes)-/i', $val)) continue;
+            return $val;
+        }
+        return null;
+    }
+}
+
 if (!function_exists('ensureStoreOrdersSchema')) {
     function ensureStoreOrdersSchema(PDO $pdo): void {
+        try {
+            $cols = [];
+            foreach ($pdo->query("SHOW COLUMNS FROM store_orders")->fetchAll(PDO::FETCH_ASSOC) as $c) {
+                $cols[$c['Field']] = true;
+            }
+            $required = ['mp_status_detail', 'session_id', 'utm_source', 'utm_medium', 'utm_campaign', 'click_id'];
+            $missing = array_values(array_diff($required, array_keys($cols)));
+            if (empty($missing)) {
+                return;
+            }
+            foreach ($missing as $col) {
+                if ($col === 'mp_status_detail') {
+                    $pdo->exec("ALTER TABLE store_orders ADD COLUMN mp_status_detail VARCHAR(64) NULL AFTER mp_payment_id");
+                } elseif ($col === 'session_id') {
+                    $pdo->exec("ALTER TABLE store_orders ADD COLUMN session_id VARCHAR(40) NULL AFTER stock_deducted");
+                } elseif ($col === 'utm_source') {
+                    $pdo->exec("ALTER TABLE store_orders ADD COLUMN utm_source VARCHAR(64) NULL AFTER session_id");
+                } elseif ($col === 'utm_medium') {
+                    $pdo->exec("ALTER TABLE store_orders ADD COLUMN utm_medium VARCHAR(64) NULL AFTER utm_source");
+                } elseif ($col === 'utm_campaign') {
+                    $pdo->exec("ALTER TABLE store_orders ADD COLUMN utm_campaign VARCHAR(96) NULL AFTER utm_medium");
+                } elseif ($col === 'click_id') {
+                    $pdo->exec("ALTER TABLE store_orders ADD COLUMN click_id VARCHAR(120) NULL AFTER utm_campaign");
+                }
+            }
+            return;
+        } catch (Throwable $e) {
+            // La tabla aún no existe o falta privilegio DDL; intentar CREATE IF NOT EXISTS abajo
+        }
+
         $pdo->exec("
             CREATE TABLE IF NOT EXISTS store_orders (
                 id               BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -69,45 +127,64 @@ if (!function_exists('ensureStoreOrdersSchema')) {
                 mp_status_detail VARCHAR(64) NULL,
                 status           VARCHAR(24) NOT NULL DEFAULT 'pending',
                 stock_deducted   TINYINT(1) NOT NULL DEFAULT 0,
+                session_id       VARCHAR(40) NULL,
+                utm_source       VARCHAR(64) NULL,
+                utm_medium       VARCHAR(64) NULL,
+                utm_campaign     VARCHAR(96) NULL,
+                click_id         VARCHAR(120) NULL,
                 created_at       DATETIME NOT NULL,
                 updated_at       DATETIME NOT NULL,
                 INDEX idx_created (created_at),
-                INDEX idx_status (status)
+                INDEX idx_status (status),
+                INDEX idx_session_id (session_id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
         ");
-
-        // Migración aditiva si la tabla ya existía sin mp_status_detail
-        $cols = [];
-        foreach ($pdo->query("SHOW COLUMNS FROM store_orders")->fetchAll(PDO::FETCH_ASSOC) as $c) {
-            $cols[$c['Field']] = true;
-        }
-        if (!isset($cols['mp_status_detail'])) {
-            $pdo->exec("ALTER TABLE store_orders ADD COLUMN mp_status_detail VARCHAR(64) NULL AFTER mp_payment_id");
-        }
     }
 }
 
-if (!function_exists('ensureMenuItemNoDeliveryColumn')) {
-    function ensureMenuItemNoDeliveryColumn(PDO $pdo): bool {
-        static $cache = null;
-        if ($cache !== null) return $cache;
+if (!function_exists('rrbbHasMenuNoDeliveryColumn')) {
+    /**
+     * Comprueba de forma pasiva (sin DDL en runtime) si menu_items.no_delivery existe.
+     */
+    function rrbbHasMenuNoDeliveryColumn(PDO $pdo): bool {
         try {
-            $col = $pdo->query("SHOW COLUMNS FROM menu_items LIKE 'no_delivery'")->fetch(PDO::FETCH_ASSOC);
-            if (!$col) {
-                $pdo->exec("ALTER TABLE menu_items ADD COLUMN no_delivery TINYINT(1) NOT NULL DEFAULT 0");
+            $driver = strtolower((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
+            if ($driver === 'sqlite') {
+                $cols = $pdo->query("PRAGMA table_info(menu_items)")->fetchAll(PDO::FETCH_ASSOC);
+                foreach ($cols as $c) {
+                    if (strtolower((string)($c['name'] ?? '')) === 'no_delivery') {
+                        return true;
+                    }
+                }
+                return false;
             }
-            $cache = true;
-            return true;
+            $col = $pdo->query("SHOW COLUMNS FROM menu_items LIKE 'no_delivery'")->fetch(PDO::FETCH_ASSOC);
+            return (bool)$col;
         } catch (Throwable $e) {
-            error_log('menu_items.no_delivery migration: ' . $e->getMessage());
-            $cache = false;
+            error_log('menu_items.no_delivery check: ' . $e->getMessage());
             return false;
         }
     }
 }
 
+if (!function_exists('ensureMenuItemNoDeliveryColumn')) {
+    /**
+     * Alias de compatibilidad pasivo: la columna se crea mediante migrations/005_add_menu_item_no_delivery.sql.
+     */
+    function ensureMenuItemNoDeliveryColumn(PDO $pdo): bool {
+        return rrbbHasMenuNoDeliveryColumn($pdo);
+    }
+}
+
 if (!function_exists('ensureOrderEventsTableForStore')) {
     function ensureOrderEventsTableForStore(PDO $pdo): void {
+        try {
+            $pdo->query("SELECT 1 FROM order_events LIMIT 0");
+            return;
+        } catch (Throwable $e) {
+            // Intentar crear solo si aún no existe
+        }
+
         $pdo->exec("
             CREATE TABLE IF NOT EXISTS order_events (
                 id             BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -245,14 +322,20 @@ if (!function_exists('rrbbSyncStoreOrderPayment')) {
                     }
 
                     $rawDigits = preg_replace('/\D+/', '', (string)($order['customer_phone'] ?? ''));
-                    $secretKey = (string)($config['track_salt'] ?? ($config['db']['password'] ?? 'rrbb-track-2026'));
-                    $phoneHash = (strlen($rawDigits) >= 7) ? hash_hmac('sha256', substr($rawDigits, -10), $secretKey) : null;
+                    $secretKey = rrbbTrackSecretKey($config);
+                    $phoneHash = ($secretKey !== null && strlen($rawDigits) >= 7)
+                        ? hash_hmac('sha256', substr($rawDigits, -10), $secretKey)
+                        : null;
+                    $ordSid  = substr(preg_replace('/[^a-zA-Z0-9_\-]/', '', (string)($order['session_id'] ?? '')), 0, 40) ?: null;
+                    $ordUtmS = substr(trim((string)($order['utm_source'] ?? '')), 0, 64) ?: null;
+                    $ordUtmC = substr(trim((string)($order['utm_campaign'] ?? '')), 0, 96) ?: null;
 
                     $insEv = $pdo->prepare("
                         INSERT INTO order_events
                             (created_at, source, order_code, delivery_type, payment_method, total,
-                             pickup_time, item_count, items_json, phone_hash, is_preorder, status)
-                        VALUES (?, 'tienda', ?, ?, 'Mercado Pago', ?, 'Tienda Online', ?, ?, ?, 0, 'confirmed')
+                             pickup_time, item_count, items_json, phone_hash, session_id, is_preorder,
+                             utm_source, utm_campaign, status)
+                        VALUES (?, 'tienda', ?, ?, 'Mercado Pago', ?, 'Tienda Online', ?, ?, ?, ?, 0, ?, ?, 'confirmed')
                     ");
                     $insEv->execute([
                         date('Y-m-d H:i:s'),
@@ -262,6 +345,9 @@ if (!function_exists('rrbbSyncStoreOrderPayment')) {
                         max(1, $itemCount),
                         json_encode($cleanItems, JSON_UNESCAPED_UNICODE),
                         $phoneHash,
+                        $ordSid,
+                        $ordUtmS,
+                        $ordUtmC,
                     ]);
                 }
             } catch (Throwable $evErr) {

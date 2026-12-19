@@ -4,8 +4,12 @@
 Options -Indexes
 RewriteEngine On
 
-# --- Bloquear acceso a directorios .git ---
+# --- Bloquear acceso a directorios internos (.git, .deploy_backups, migrations, docs, tests) ---
 RewriteRule (^|/)\.git(/|$) - [F,L]
+RewriteRule (^|/)\.deploy_backups(/|$) - [F,L]
+RewriteRule ^migrations(/|$) - [F,L]
+RewriteRule ^docs(/|$) - [F,L]
+RewriteRule ^tests(/|$) - [F,L]
 
 # --- Unificar www -> sin www y forzar HTTPS (dominios principales) ---
 RewriteCond %{REQUEST_URI} !^/.well-known/acme-challenge/
@@ -27,6 +31,14 @@ RewriteRule ^carta\.php$ /carta/ [R=301,L,QSA]
 # --- Unificar tienda.php legado hacia /tienda/ ---
 RewriteRule ^tienda\.php$ /tienda/ [R=301,L,QSA]
 
+# --- Archivo público: fichas individuales /archivo/{año}/{slug} y galería /archivo ---
+RewriteRule ^archivo/([0-9]{4})/([a-zA-Z0-9_-]+)/$ /archivo/$1/$2 [R=301,L,QSA]
+RewriteRule ^archivo/([0-9]{4})/([a-zA-Z0-9_-]+)$ archivo.php?arch_year=$1&arch_slug=$2 [L,QSA]
+RewriteRule ^archivo/?$ archivo.php [L,QSA]
+
+# --- Bloquear acceso directo a JSONs internos en /data/ ---
+RewriteRule ^data(/|$) - [F,L]
+
 # --- editor.arrabbiata.com.ar → editor.php ---
 RewriteCond %{HTTP_HOST} ^editor\.arrabbiata\.com\.ar$ [NC,OR]
 RewriteCond %{HTTP_HOST} ^www\.editor\.arrabbiata\.com\.ar$ [NC]
@@ -34,6 +46,10 @@ RewriteRule ^(.*)$ https://arrabbiata.com.ar/editor.php [R=301,L]
 
 # --- Bloquear ejecución de scripts en Uploads ---
 RewriteCond %{REQUEST_URI} ^/Uploads/.*\.(php\d?|phtml|phar|shtml|cgi|pl|svg)$ [NC]
+RewriteRule .* - [F,L]
+
+# --- Bloquear acceso directo a metadatos internos de marketing ---
+RewriteCond %{REQUEST_URI} ^/Uploads/marketing/.*\.json$ [NC]
 RewriteRule .* - [F,L]
 
 # --- Archivos sensibles, backups y diagnósticos ---
@@ -50,7 +66,7 @@ RewriteRule .* - [F,L]
   Header always set X-Content-Type-Options "nosniff"
   Header always set X-Frame-Options "SAMEORIGIN"
   Header always set Referrer-Policy "strict-origin-when-cross-origin"
-  <FilesMatch "^(editor|login|logout|panel|panel_concurso|tienda_checkout|tienda_gracias|tienda_webhook|shipping_quote|reviews_proxy|track)\.php$|^(bib|csv|dni|rena|tools)\.html$">
+  <FilesMatch "^(editor|login|logout|panel|panel_concurso|tienda_checkout|tienda_gracias|tienda_webhook|shipping_quote|reviews_proxy|track|archivo_vote)\.php$|^(bib|csv|dni|rena|tools)\.html$">
     Header set X-Robots-Tag "noindex, nofollow"
   </FilesMatch>
   <FilesMatch "\.(woff2|woff|webp|png|jpe?g|gif|ico|svg|mp4|webm)$">

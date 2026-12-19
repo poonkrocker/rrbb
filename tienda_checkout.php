@@ -57,9 +57,34 @@ $raw  = (string)file_get_contents('php://input');
 $data = json_decode($raw, true);
 if (!is_array($data)) fail('Solicitud inválida.');
 
+$attrPayload = is_array($data['attribution'] ?? null) ? $data['attribution'] : [];
+$cookieAttr  = [];
+if (!empty($_COOKIE['rrbb_attr']) && is_string($_COOKIE['rrbb_attr'])) {
+    $decAttr = json_decode($_COOKIE['rrbb_attr'], true);
+    if (is_array($decAttr)) {
+        $cookieAttr = $decAttr;
+    }
+}
+
 $items    = $data['items']    ?? [];
 $customer = $data['customer'] ?? [];
 $delivery = $data['delivery'] ?? [];
+
+$rawSid     = trim((string)($data['session_id'] ?? ($attrPayload['session_id'] ?? ($_COOKIE['rrbb_sid'] ?? ''))));
+$sessionId  = substr(preg_replace('/[^a-zA-Z0-9_\-]/', '', $rawSid), 0, 40) ?: null;
+$rawUtmS    = trim((string)($data['utm_source'] ?? ($attrPayload['utm_source'] ?? ($cookieAttr['utm_source'] ?? ''))));
+$rawClickId = trim((string)($data['click_id'] ?? ($attrPayload['click_id'] ?? ($cookieAttr['click_id'] ?? ($cookieAttr['fbclid'] ?? ($cookieAttr['gclid'] ?? ($cookieAttr['gbraid'] ?? ($cookieAttr['wbraid'] ?? ($cookieAttr['ttclid'] ?? ($cookieAttr['msclkid'] ?? ''))))))))));
+if ($rawUtmS === '') {
+    if (!empty($attrPayload['fbclid']) || !empty($cookieAttr['fbclid'])) {
+        $rawUtmS = 'facebook_ads';
+    } elseif (!empty($attrPayload['gclid']) || !empty($cookieAttr['gclid']) || !empty($cookieAttr['gbraid']) || !empty($cookieAttr['wbraid'])) {
+        $rawUtmS = 'google_ads';
+    }
+}
+$utmSource   = substr($rawUtmS, 0, 64) ?: null;
+$utmMedium   = substr(trim((string)($data['utm_medium'] ?? ($attrPayload['utm_medium'] ?? ($cookieAttr['utm_medium'] ?? '')))), 0, 64) ?: null;
+$utmCampaign = substr(trim((string)($data['utm_campaign'] ?? ($attrPayload['utm_campaign'] ?? ($cookieAttr['utm_campaign'] ?? '')))), 0, 96) ?: null;
+$clickId     = substr(preg_replace('/[^a-zA-Z0-9._\-:]/', '', $rawClickId), 0, 120) ?: null;
 
 if (empty($items) || !is_array($items)) fail('El carrito está vacío.');
 
@@ -226,8 +251,9 @@ try {
     $ins = $pdo->prepare("
         INSERT INTO store_orders
             (reference, customer_name, customer_email, customer_phone, delivery_type, address,
-             shipping_cost, total, items_json, status, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             shipping_cost, total, items_json, status, session_id, utm_source, utm_medium, utm_campaign, click_id,
+             created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ");
     $ins->execute([
         $external_reference,
@@ -240,6 +266,11 @@ try {
         $total,
         json_encode($storedItems, JSON_UNESCAPED_UNICODE),
         $initialStatus,
+        $sessionId,
+        $utmSource,
+        $utmMedium,
+        $utmCampaign,
+        $clickId,
         $nowStr,
         $nowStr,
     ]);
@@ -284,6 +315,8 @@ $preference = [
         'delivery_type' => $deliveryType,
         'address'       => $deliveryType === 'envio' ? $address : '',
         'phone'         => $phone,
+        'session_id'    => $sessionId,
+        'utm_source'    => $utmSource,
     ],
 ];
 

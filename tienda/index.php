@@ -40,7 +40,7 @@ $breadcrumb_schema = [
         ],
     ],
 ];
-$json_flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT;
+$json_flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
 
 $analytics_source            = 'tienda';
 $track_endpoint              = 'track.php';

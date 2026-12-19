@@ -67,7 +67,7 @@ $__has_vegan = !empty($item['has_vegan_option']);
 $__is_featured = !empty($item['is_weekly_special']);
 ?>
 <article id="<?php echo htmlspecialchars($itemAnchor, ENT_QUOTES, 'UTF-8'); ?>"
-         class="pizza-item <?php echo !empty($item['is_secret_menu']) ? 'secret-item' : ''; ?> <?php echo $has_variants ? 'has-variants' : ''; ?> <?php echo $is_pizza_semana_ribbon ? 'is-pizza-semana' : ''; ?>"
+         class="pizza-item <?php echo !empty($item['is_secret_menu']) ? 'secret-item' : ''; ?> <?php echo $has_variants ? 'has-variants' : ''; ?> <?php echo $is_pizza_semana_ribbon ? 'is-pizza-semana' : ''; ?> <?php echo $__has_vegan ? 'has-vegan' : ''; ?>"
          data-item-id="<?php echo (int)$item['id']; ?>"
          data-item-name="<?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?>"
          data-item-price="<?php echo (float)$item['price']; ?>"
@@ -111,13 +111,6 @@ $__is_featured = !empty($item['is_weekly_special']);
             <?php endif; ?>
             <div class="item-title-row">
                 <<?php echo $__item_htag; ?>><?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?></<?php echo $__item_htag; ?>>
-                <?php if ($__has_vegan): ?>
-                    <?php if ($has_variants && $variants_use_modal): ?>
-                        <button type="button" class="vegan-badge-btn" onclick="event.stopPropagation(); openVariantModal(this.closest('.pizza-item').dataset.itemId, true)" title="Elegir variante en versión vegana">🌿 Vegana</button>
-                    <?php else: ?>
-                        <button type="button" class="vegan-badge-btn" onclick="event.stopPropagation(); addCardItemToCart(this.closest('.pizza-item'), true)" title="Pedir en versión vegana">🌿 Vegana</button>
-                    <?php endif; ?>
-                <?php endif; ?>
             </div>
             <?php if (trim((string)($item['description'] ?? '')) !== ''): ?>
                 <p class="item-desc"><?php echo nl2br(htmlspecialchars((string)$item['description'], ENT_QUOTES, 'UTF-8')); ?></p>
@@ -170,6 +163,9 @@ $__is_featured = !empty($item['is_weekly_special']);
             </div>
             <div class="card-cta-group">
                 <button type="button" class="card-add-btn" onclick="event.stopPropagation(); addCardItemToCart(this.closest('.pizza-item'), false)">+ Agregar</button>
+                <?php if ($__has_vegan): ?>
+                    <button type="button" class="vegan-badge-btn card-vegan-btn" onclick="event.stopPropagation(); addCardItemToCart(this.closest('.pizza-item'), true)" title="Pedir en versión vegana">🌿 Vegana</button>
+                <?php endif; ?>
             </div>
         </div>
 
@@ -181,6 +177,9 @@ $__is_featured = !empty($item['is_weekly_special']);
             </div>
             <div class="card-cta-group">
                 <button type="button" class="card-add-btn is-choose" onclick="event.stopPropagation(); openVariantModal(this.closest('.pizza-item').dataset.itemId)">Elegir</button>
+                <?php if ($__has_vegan): ?>
+                    <button type="button" class="vegan-badge-btn card-vegan-btn" onclick="event.stopPropagation(); openVariantModal(this.closest('.pizza-item').dataset.itemId, true)" title="Elegir variante en versión vegana">🌿 Vegana</button>
+                <?php endif; ?>
             </div>
         </div>
 
@@ -216,6 +215,9 @@ $__is_featured = !empty($item['is_weekly_special']);
                     <button type="button" class="card-step-btn" onclick="event.stopPropagation(); addCardItemToCart(this.closest('.pizza-item'), false)" aria-label="Agregar otra unidad">+</button>
                 </div>
                 <button type="button" class="card-add-btn" onclick="event.stopPropagation(); addCardItemToCart(this.closest('.pizza-item'), false)">+ Agregar</button>
+                <?php if ($__has_vegan): ?>
+                    <button type="button" class="vegan-badge-btn card-vegan-btn" onclick="event.stopPropagation(); addCardItemToCart(this.closest('.pizza-item'), true)" title="Pedir en versión vegana">🌿 Vegana</button>
+                <?php endif; ?>
             </div>
         </div>
     <?php endif; ?>

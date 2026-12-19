@@ -1,0 +1,4 @@
+-- 005_add_menu_item_no_delivery.sql
+-- Agrega la columna menu_items.no_delivery (TINYINT(1) NOT NULL DEFAULT 0) de forma
+-- condicional e idempotente mediante migrations/migrate.php para soportar productos de
+-- Tienda que no requieren retiro ni envío ('sin_entrega').

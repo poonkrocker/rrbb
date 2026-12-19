@@ -713,7 +713,16 @@ $__pl_linked = is_array($pizzalog_map ?? null) ? count($pizzalog_map) : 0;
         </div>
     <?php endif; ?>
 
-    <form method="POST" action="editor.php?tab=ajustes" onsubmit="return confirm('¿Publicar ahora los archivos desde /github hacia public_html, /carta y /tienda? (Tus fotos en /Uploads, config.php y otras carpetas no se tocan)');" style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-top:8px;">
+    <?php if (!empty($deploy_status['rejected'])): ?>
+        <p style="font-size:0.84rem;font-weight:700;color:#991b1b;margin-top:6px;">Archivos ignorados por seguridad (symlinks / rutas no permitidas):</p>
+        <div class="deploy-pill-list">
+            <?php foreach ($deploy_status['rejected'] as $rf): ?>
+                <span class="deploy-pill obs">⚠ <?php echo htmlspecialchars($rf, ENT_QUOTES, 'UTF-8'); ?></span>
+            <?php endforeach; ?>
+        </div>
+    <?php endif; ?>
+
+    <form method="POST" action="editor.php?tab=ajustes" onsubmit="return confirm('¿Publicar ahora los archivos desde /github hacia public_html, /carta, /tienda, /api/marketing y /migrations? Se creará un snapshot previo en .deploy_backups/.');" style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-top:8px;">
         <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($__csrf, ENT_QUOTES, 'UTF-8'); ?>">
         <input type="hidden" name="action" value="deploy_from_github">
         <input type="hidden" name="active_tab" value="ajustes">
@@ -726,10 +735,185 @@ $__pl_linked = is_array($pizzalog_map ?? null) ? count($pizzalog_map) : 0;
                 <span>Eliminar también los <?php echo $obsCount; ?> archivo(s) viejos/inseguros listados arriba</span>
             </label>
         <?php endif; ?>
+        <label class="ae-check" style="font-size:13px;">
+            <input type="checkbox" name="confirm_deploy" value="1" required>
+            <span>Confirmo publicar desde <code>/github</code> generando snapshot de respaldo previo</span>
+        </label>
         <button type="submit" class="btn-deploy-now">
             <?php echo ($pendingCount > 0 || $obsCount > 0) ? '🚀 Publicar cambios a Producción ahora' : '🔄 Re-sincronizar todos los archivos'; ?>
         </button>
     </form>
+
+    <?php if (!empty($deploy_backups)): ?>
+        <div style="margin-top:16px;padding-top:14px;border-top:1px solid #e2e8f0;">
+            <h4 style="margin:0 0 8px;font-size:13.5px;color:#0f172a;">⏪ Recuperación rápida (Snapshots en <code>.deploy_backups/</code>)</h4>
+            <form method="POST" action="editor.php?tab=ajustes" onsubmit="return confirm('¿Restaurar los archivos de producción al snapshot seleccionado?');" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
+                <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($__csrf, ENT_QUOTES, 'UTF-8'); ?>">
+                <input type="hidden" name="action" value="rollback_deploy">
+                <input type="hidden" name="active_tab" value="ajustes">
+                <select name="backup_id" required style="padding:7px 10px;border-radius:8px;border:1px solid #cbd5e1;font-size:12.5px;background:#fff;">
+                    <?php foreach ($deploy_backups as $bk): ?>
+                        <option value="<?php echo htmlspecialchars($bk['backup_id'], ENT_QUOTES, 'UTF-8'); ?>">
+                            <?php echo htmlspecialchars($bk['timestamp'] . ' · ' . $bk['backup_id'] . ' · ' . $bk['admin_username'] . ' (' . $bk['status'] . ')', ENT_QUOTES, 'UTF-8'); ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+                <label class="ae-check" style="font-size:12.5px;">
+                    <input type="checkbox" name="confirm_rollback" value="1" required>
+                    <span>Confirmo revertir archivos a este snapshot</span>
+                </label>
+                <button type="submit" style="padding:8px 14px;border-radius:8px;border:1px solid #b45309;background:#fffbeb;color:#92400e;font-weight:700;font-size:12.5px;cursor:pointer;">
+                    ⏪ Ejecutar Rollback
+                </button>
+            </form>
+        </div>
+    <?php endif; ?>
+
+    <?php if (!empty($deploy_audit_log)): ?>
+        <div style="margin-top:16px;padding-top:14px;border-top:1px solid #e2e8f0;">
+            <h4 style="margin:0 0 8px;font-size:13.5px;color:#0f172a;">Historial de publicaciones y recuperaciones</h4>
+            <table class="ae-audit-table">
+                <thead>
+                    <tr>
+                        <th>Fecha</th>
+                        <th>Acción</th>
+                        <th>Usuario</th>
+                        <th>Commit</th>
+                        <th>Archivos</th>
+                        <th>Snapshot / Estado</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php foreach (array_slice($deploy_audit_log, 0, 10) as $logItem): ?>
+                        <tr>
+                            <td><?php echo htmlspecialchars((string)($logItem['timestamp'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></td>
+                            <td><?php echo htmlspecialchars((string)($logItem['action'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></td>
+                            <td><?php echo htmlspecialchars((string)($logItem['admin_username'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></td>
+                            <td><code><?php echo htmlspecialchars((string)($logItem['git_hash'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></code></td>
+                            <td><?php echo (int)($logItem['copied_count'] ?? 0); ?> / -<?php echo (int)($logItem['deleted_count'] ?? 0); ?></td>
+                            <td>
+                                <code><?php echo htmlspecialchars((string)($logItem['backup_id'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></code>
+                                (<?php echo htmlspecialchars((string)($logItem['status'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>)
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                </tbody>
+            </table>
+        </div>
+    <?php endif; ?>
+    </div>
+</details>
+<?php endif; ?>
+
+<!-- 5. MANTENIMIENTO EXPLÍCITO DE BASE DE DATOS (REGISTROS HUÉRFANOS) -->
+<?php if (is_array($orphan_diag ?? null)):
+    $__orphTotal = (int)($orphan_diag['total_orphans'] ?? 0);
+    $__fkVars    = $orphan_diag['foreign_keys']['menu_item_variants'] ?? [];
+    $__fkSubs    = $orphan_diag['foreign_keys']['menu_item_subproducts'] ?? [];
+?>
+<details class="ae-details" <?php echo $__orphTotal > 0 ? 'open' : ''; ?>>
+    <summary>
+        <span class="ae-sum-wrap">
+            🧰 Mantenimiento de BD (Registros huérfanos)
+            <span class="ae-sum-sub"><?php echo $__orphTotal > 0 ? ($__orphTotal . ' huérfano(s)') : 'Limpia'; ?></span>
+        </span>
+    </summary>
+    <div class="ae-details-body">
+        <p class="ae-note">
+            El editor ya no ejecuta limpiezas automáticas al abrirse. Acá podés revisar de forma segura si existen variantes o subproductos apuntando a ítems eliminados y eliminarlos solo con confirmación explícita.
+        </p>
+
+        <div class="ae-banner <?php echo (!empty($__fkVars) && !empty($__fkSubs)) ? 'ae-banner--ok' : 'ae-banner--info'; ?>">
+            <strong>Estado de claves foráneas:</strong>
+            <code>menu_item_variants</code>: <?php echo !empty($__fkVars) ? htmlspecialchars(implode(', ', array_map(fn($f) => $f['column'] . '→' . $f['ref_table'] . '(' . ($f['on_delete'] ?: 'RESTRICT') . ')', $__fkVars)), ENT_QUOTES, 'UTF-8') : 'sin FK declarada'; ?>
+            ·
+            <code>menu_item_subproducts</code>: <?php echo !empty($__fkSubs) ? htmlspecialchars(implode(', ', array_map(fn($f) => $f['column'] . '→' . $f['ref_table'] . '(' . ($f['on_delete'] ?: 'RESTRICT') . ')', $__fkSubs)), ENT_QUOTES, 'UTF-8') : 'sin FK declarada'; ?>.
+        </div>
+
+        <?php if ($__orphTotal === 0): ?>
+            <div class="ae-banner ae-banner--ok">
+                ✓ No se detectaron registros huérfanos en <code>menu_item_variants</code> ni en <code>menu_item_subproducts</code>.
+            </div>
+        <?php else: ?>
+            <div class="ae-banner ae-banner--warn">
+                <strong>Atención:</strong> se detectaron <strong><?php echo $__orphTotal; ?></strong> registro(s) huérfano(s) que serían eliminados si confirmás la limpieza:
+            </div>
+
+            <?php if (!empty($orphan_diag['variants'])): ?>
+                <h4 class="ae-subhead">Variantes huérfanas (<code>menu_item_variants</code>: <?php echo count($orphan_diag['variants']); ?>)</h4>
+                <div class="ae-table-wrap">
+                    <table class="ae-table">
+                        <thead><tr><th>ID</th><th>item_id inexistente</th><th>Nombre</th><th>Precio</th></tr></thead>
+                        <tbody>
+                            <?php foreach ($orphan_diag['variants'] as $ov): ?>
+                            <tr>
+                                <td>#<?php echo (int)$ov['id']; ?></td>
+                                <td><code><?php echo (int)$ov['item_id']; ?></code></td>
+                                <td><?php echo htmlspecialchars((string)$ov['name'], ENT_QUOTES, 'UTF-8'); ?></td>
+                                <td>$<?php echo number_format((float)$ov['price'], 2, ',', '.'); ?></td>
+                            </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            <?php endif; ?>
+
+            <?php if (!empty($orphan_diag['subproducts'])): ?>
+                <h4 class="ae-subhead">Subproductos huérfanos (<code>menu_item_subproducts</code>: <?php echo count($orphan_diag['subproducts']); ?>)</h4>
+                <div class="ae-table-wrap">
+                    <table class="ae-table">
+                        <thead><tr><th>ID</th><th>parent_item_id</th><th>sub_item_id</th><th>Motivo</th></tr></thead>
+                        <tbody>
+                            <?php foreach ($orphan_diag['subproducts'] as $os): ?>
+                            <tr>
+                                <td>#<?php echo (int)$os['id']; ?></td>
+                                <td><code><?php echo (int)$os['parent_item_id']; ?></code></td>
+                                <td><code><?php echo (int)$os['sub_item_id']; ?></code></td>
+                                <td><?php echo ($os['missing_parent'] ? 'Falta padre ' : '') . ($os['missing_sub'] ? 'Falta hijo' : ''); ?></td>
+                            </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            <?php endif; ?>
+
+            <form method="POST" action="editor.php?tab=ajustes" onsubmit="return confirm('¿Confirmás eliminar definitivamente estos <?php echo $__orphTotal; ?> registros huérfanos listados?');" style="margin-top:12px;">
+                <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($__csrf, ENT_QUOTES, 'UTF-8'); ?>">
+                <input type="hidden" name="action" value="cleanup_orphan_records">
+                <input type="hidden" name="active_tab" value="ajustes">
+                <input type="hidden" name="preview_token" value="<?php echo htmlspecialchars((string)$orphan_diag['preview_token'], ENT_QUOTES, 'UTF-8'); ?>">
+                <div class="ae-field" style="max-width:320px;">
+                    <label for="ae_confirm_orphan_phrase">Escribí <code>ELIMINAR HUERFANOS</code> para confirmar</label>
+                    <input type="text" id="ae_confirm_orphan_phrase" name="confirm_phrase" placeholder="ELIMINAR HUERFANOS" autocomplete="off" required>
+                </div>
+                <label class="ae-check" style="margin-bottom:12px;">
+                    <input type="checkbox" name="confirm_orphan_cleanup" value="1" required>
+                    <span>Revisé la lista de registros afectados y confirmo su eliminación auditada.</span>
+                </label>
+                <button type="submit" class="ae-btn ae-btn--danger" style="padding:10px 18px;font-size:14px;">🗑 Ejecutar limpieza confirmada</button>
+            </form>
+        <?php endif; ?>
+
+        <?php if (!empty($maintenance_audit_log)): ?>
+            <hr class="ae-divider">
+            <h4 class="ae-subhead">Bitácora de limpiezas ejecutadas</h4>
+            <div class="ae-table-wrap">
+                <table class="ae-table">
+                    <thead><tr><th>Fecha / Hora</th><th>Usuario</th><th>Variantes</th><th>Subproductos</th><th>Total</th></tr></thead>
+                    <tbody>
+                        <?php foreach (array_slice($maintenance_audit_log, 0, 10) as $logRow): ?>
+                        <tr>
+                            <td><?php echo htmlspecialchars((string)($logRow['ts'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></td>
+                            <td><?php echo htmlspecialchars((string)($logRow['admin_username'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></td>
+                            <td><?php echo (int)($logRow['deleted_variants'] ?? 0); ?></td>
+                            <td><?php echo (int)($logRow['deleted_subproducts'] ?? 0); ?></td>
+                            <td><strong><?php echo (int)($logRow['total_deleted'] ?? 0); ?></strong></td>
+                        </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+        <?php endif; ?>
     </div>
 </details>
 <?php endif; ?>

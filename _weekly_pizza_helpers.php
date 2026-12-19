@@ -96,10 +96,46 @@ if (!function_exists('rrbbThursdaySundayWeek')) {
     }
 }
 
+if (!function_exists('rrbbArchivoIsImmutablePizzaId')) {
+    function rrbbArchivoIsImmutablePizzaId(string $key): bool {
+        return (bool)preg_match('/^pz_\d{4}_[a-f0-9]{8,16}$/', strtolower(trim($key)));
+    }
+}
+
+if (!function_exists('rrbbArchivoIsValidPizzaKey')) {
+    function rrbbArchivoIsValidPizzaKey(string $key): bool {
+        $k = strtolower(trim($key));
+        if ($k === '' || strlen($k) > 96) {
+            return false;
+        }
+        return rrbbArchivoIsImmutablePizzaId($k)
+            || (bool)preg_match('/^\d{4}-\d{2}-\d{2}_[a-z0-9][a-z0-9\-_]{0,108}$/', $k);
+    }
+}
+
+if (!function_exists('rrbbArchivoGeneratePizzaId')) {
+    function rrbbArchivoGeneratePizzaId(string $weekStart, ?string $deterministicSeed = null, array $usedIds = []): string {
+        $year = preg_match('/^(\d{4})-\d{2}-\d{2}$/', trim($weekStart), $m) ? $m[1] : date('Y');
+        if ($deterministicSeed !== null && $deterministicSeed !== '') {
+            $salt = 0;
+            do {
+                $payload   = 'rrbb-pizza-v1|' . $deterministicSeed . ($salt > 0 ? ('|' . $salt) : '');
+                $candidate = 'pz_' . $year . '_' . substr(hash('sha256', $payload), 0, 10);
+                $salt++;
+            } while (isset($usedIds[$candidate]));
+            return $candidate;
+        }
+        do {
+            $candidate = 'pz_' . $year . '_' . bin2hex(random_bytes(5));
+        } while (isset($usedIds[$candidate]));
+        return $candidate;
+    }
+}
+
 if (!function_exists('rrbbGetWeeklyPizzaMeta')) {
     /**
      * Mapa en site_settings['weekly_pizza_meta']:
-     *   { "<item_id>": { "week_start": "YYYY-MM-DD" (jueves), "is_weekly_pizza": true } }
+     *   { "<item_id>": { "week_start": "YYYY-MM-DD" (jueves), "is_weekly_pizza": true, "pizza_id": "pz_YYYY_...", "legacy_keys": [...], "ingredientes_filtro": [...] } }
      */
     function rrbbGetWeeklyPizzaMeta(PDO $pdo): array {
         try {
@@ -116,12 +152,22 @@ if (!function_exists('rrbbGetWeeklyPizzaMeta')) {
 
     function rrbbSaveWeeklyPizzaMeta(PDO $pdo, array $meta): void {
         try {
-            $st = $pdo->prepare("
-                INSERT INTO site_settings (setting_key, setting_value)
-                VALUES ('weekly_pizza_meta', ?)
-                ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)
-            ");
-            $st->execute([json_encode($meta, JSON_UNESCAPED_UNICODE)]);
+            $driver = strtolower((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
+            $json   = json_encode($meta, JSON_UNESCAPED_UNICODE);
+            if ($driver === 'sqlite') {
+                $st = $pdo->prepare("
+                    INSERT INTO site_settings (setting_key, setting_value)
+                    VALUES ('weekly_pizza_meta', ?)
+                    ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value
+                ");
+            } else {
+                $st = $pdo->prepare("
+                    INSERT INTO site_settings (setting_key, setting_value)
+                    VALUES ('weekly_pizza_meta', ?)
+                    ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)
+                ");
+            }
+            $st->execute([$json]);
         } catch (Throwable $e) {
             error_log('weekly_pizza_meta save: ' . $e->getMessage());
         }
@@ -131,11 +177,16 @@ if (!function_exists('rrbbGetWeeklyPizzaMeta')) {
         if ($itemId <= 0) return '';
         $meta = rrbbGetWeeklyPizzaMeta($pdo);
         $key  = (string)$itemId;
+        $existing = is_array($meta[$key] ?? null) ? $meta[$key] : [];
 
-        if (!$overwrite && !empty($meta[$key]['week_start'])) {
-            $meta[$key]['is_weekly_pizza'] = true;
+        if (!$overwrite && !empty($existing['week_start'])) {
+            $existing['is_weekly_pizza'] = true;
+            if (empty($existing['pizza_id']) || !rrbbArchivoIsImmutablePizzaId((string)$existing['pizza_id'])) {
+                $existing['pizza_id'] = rrbbArchivoGeneratePizzaId((string)$existing['week_start'], 'db|' . $itemId . '|' . $existing['week_start']);
+            }
+            $meta[$key] = $existing;
             rrbbSaveWeeklyPizzaMeta($pdo, $meta);
-            return (string)$meta[$key]['week_start'];
+            return (string)$existing['week_start'];
         }
 
         $tz = new DateTimeZone('America/Argentina/Cordoba');
@@ -144,10 +195,16 @@ if (!function_exists('rrbbGetWeeklyPizzaMeta')) {
             try { $dt = new DateTimeImmutable(trim($customDateYmd) . ' 12:00:00', $tz); } catch (Throwable $e) { $dt = null; }
         }
         $w = rrbbThursdaySundayWeek($dt);
-        $meta[$key] = [
-            'week_start'      => $w['thursday'],
-            'is_weekly_pizza' => true,
-        ];
+        $pizzaId = (!empty($existing['pizza_id']) && rrbbArchivoIsImmutablePizzaId((string)$existing['pizza_id']))
+            ? strtolower(trim((string)$existing['pizza_id']))
+            : rrbbArchivoGeneratePizzaId($w['thursday'], 'db|' . $itemId . '|' . $w['thursday']);
+
+        $updated = $existing;
+        $updated['week_start']      = $w['thursday'];
+        $updated['is_weekly_pizza'] = true;
+        $updated['pizza_id']        = $pizzaId;
+        $meta[$key]                 = $updated;
+
         rrbbSaveWeeklyPizzaMeta($pdo, $meta);
         return $w['thursday'];
     }
@@ -592,3 +649,510 @@ if (!function_exists('rrbbIsWeeklyPizzaCandidate')) {
         return false;
     }
 }
+
+if (!function_exists('rrbbIsExternalSyncDisabled')) {
+    function rrbbIsExternalSyncDisabled(?array $config = null): bool {
+        if (getenv('RRBB_DISABLE_EXTERNAL_SYNC') === '1') {
+            return true;
+        }
+        if (is_array($config) && !empty($config['disable_external_sync'])) {
+            return true;
+        }
+        return false;
+    }
+}
+
+if (!function_exists('rrbbFilterNormStr')) {
+    function rrbbFilterNormStr(string $s): string {
+        $low = mb_strtolower(trim($s), 'UTF-8');
+        $norm = strtr($low, [
+            'á' => 'a', 'à' => 'a', 'ä' => 'a', 'â' => 'a', 'ã' => 'a',
+            'é' => 'e', 'è' => 'e', 'ë' => 'e', 'ê' => 'e',
+            'í' => 'i', 'ì' => 'i', 'ï' => 'i', 'î' => 'i',
+            'ó' => 'o', 'ò' => 'o', 'ö' => 'o', 'ô' => 'o', 'õ' => 'o',
+            'ú' => 'u', 'ù' => 'u', 'ü' => 'u', 'û' => 'u',
+            'ñ' => 'n', 'ç' => 'c',
+        ]);
+        $norm = preg_replace('/\bmozzarella\b/u', 'muzzarella', $norm) ?? $norm;
+        $norm = preg_replace('/\byogurt\b/u', 'yogur', $norm) ?? $norm;
+        $norm = preg_replace('/[^a-z0-9]+/', ' ', $norm) ?? '';
+        return trim($norm);
+    }
+}
+
+if (!function_exists('rrbbLoadFilterIngredientCache')) {
+    function rrbbLoadFilterIngredientCache(PDO $pdo): array {
+        try {
+            $st = $pdo->prepare("SELECT setting_value FROM site_settings WHERE setting_key = 'deepseek_filter_ingredient_cache' LIMIT 1");
+            $st->execute();
+            $raw = $st->fetchColumn();
+            if ($raw === false) return [];
+            $arr = json_decode((string)$raw, true);
+            return is_array($arr) ? $arr : [];
+        } catch (Throwable $e) {
+            return [];
+        }
+    }
+
+    function rrbbSaveFilterIngredientCache(PDO $pdo, array $cache): void {
+        try {
+            if (count($cache) > 400) {
+                $cache = array_slice($cache, -400, null, true);
+            }
+            $driver = strtolower((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
+            $json   = json_encode($cache, JSON_UNESCAPED_UNICODE);
+            if ($driver === 'sqlite') {
+                $st = $pdo->prepare("
+                    INSERT INTO site_settings (setting_key, setting_value)
+                    VALUES ('deepseek_filter_ingredient_cache', ?)
+                    ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value
+                ");
+            } else {
+                $st = $pdo->prepare("
+                    INSERT INTO site_settings (setting_key, setting_value)
+                    VALUES ('deepseek_filter_ingredient_cache', ?)
+                    ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)
+                ");
+            }
+            $st->execute([$json]);
+        } catch (Throwable $e) {
+            error_log('deepseek_filter_ingredient_cache save: ' . $e->getMessage());
+        }
+    }
+}
+
+if (!function_exists('rrbbCollectArchiveFilterVocabulary')) {
+    function rrbbCollectArchiveFilterVocabulary(PDO $pdo, ?string $dataDir = null): array {
+        $baseVocab = [
+            'Salsa de tomate', 'Muzzarella', 'Queso azul', 'Provolone', 'Parmesano',
+            'Burrata', 'Ricotta', 'Fontina', 'Cheddar', 'Provoleta', 'Gouda', 'Brie',
+            'Pecorino', 'Mascarpone', 'Stracciatella', 'Cebolla', 'Ajo', 'Albahaca',
+            'Rúcula', 'Espinaca', 'Hongos', 'Tomate', 'Morrón', 'Berenjena', 'Zucchini',
+            'Zapallo', 'Papa', 'Batata', 'Brócoli', 'Coliflor', 'Choclo', 'Palta',
+            'Puerro', 'Espárragos', 'Alcaparras', 'Aceitunas', 'Pepinillos', 'Jalapeño',
+            'Ají', 'Miel', 'Nueces', 'Almendras', 'Pistacho', 'Maní', 'Pera',
+            'Manzana', 'Higos', 'Ananá', 'Limón', 'Lima', 'Naranja', 'Panceta',
+            'Jamón crudo', 'Jamón cocido', 'Pepperoni', 'Salame', 'Mortadela',
+            'Longaniza', 'Chorizo', 'Bondiola', 'Carne', 'Pollo', 'Anchoas',
+            'Atún', 'Langostinos', 'Huevo', 'Pesto', 'Salsa blanca', 'Barbacoa',
+            'Mostaza', 'Crema',
+        ];
+
+        $counts = [];
+        $labels = [];
+        $addLabel = static function (string $lbl, int $weight) use (&$counts, &$labels): void {
+            $clean = trim(preg_replace('/\s+/u', ' ', $lbl) ?? '');
+            if ($clean === '') return;
+            $norm = rrbbFilterNormStr($clean);
+            if ($norm === '') return;
+            $counts[$norm] = ($counts[$norm] ?? 0) + $weight;
+            if (!isset($labels[$norm]) || ($weight > 1)) {
+                $labels[$norm] = $clean;
+            }
+        };
+
+        $dir = ($dataDir !== null && $dataDir !== '') ? rtrim($dataDir, '/\\') : (__DIR__ . '/data');
+        if (is_dir($dir)) {
+            $files = glob($dir . '/pizzas_semana_*.json') ?: [];
+            foreach ($files as $fp) {
+                $dec = json_decode((string)@file_get_contents($fp), true);
+                if (!is_array($dec) || !is_array($dec['pizzas_de_la_semana'] ?? null)) continue;
+                foreach ($dec['pizzas_de_la_semana'] as $entry) {
+                    if (!is_array($entry) || !is_array($entry['ingredientes_filtro'] ?? null)) continue;
+                    foreach ($entry['ingredientes_filtro'] as $ft) {
+                        if (is_scalar($ft)) {
+                            $addLabel((string)$ft, 10);
+                        }
+                    }
+                }
+            }
+        }
+
+        $meta = rrbbGetWeeklyPizzaMeta($pdo);
+        foreach ($meta as $mRow) {
+            if (!is_array($mRow) || !is_array($mRow['ingredientes_filtro'] ?? null)) continue;
+            foreach ($mRow['ingredientes_filtro'] as $ft) {
+                if (is_scalar($ft)) {
+                    $addLabel((string)$ft, 5);
+                }
+            }
+        }
+
+        foreach ($baseVocab as $bv) {
+            $addLabel($bv, 1);
+        }
+
+        $norms = array_keys($counts);
+        usort($norms, static function (string $a, string $b) use ($counts, $labels): int {
+            $cmp = ($counts[$b] <=> $counts[$a]);
+            if ($cmp !== 0) return $cmp;
+            return strcasecmp($labels[$a] ?? $a, $labels[$b] ?? $b);
+        });
+
+        $out = [];
+        foreach ($norms as $n) {
+            if (isset($labels[$n])) {
+                $out[] = $labels[$n];
+            }
+        }
+        return $out;
+    }
+}
+
+if (!function_exists('rrbbNormalizeFilterIngredientsList')) {
+    function rrbbNormalizeFilterIngredientsList(array $rawList, array $vocab = []): array {
+        $vocabByNorm = [];
+        foreach ($vocab as $v) {
+            if (!is_scalar($v)) continue;
+            $lbl = trim(preg_replace('/\s+/u', ' ', (string)$v) ?? '');
+            if ($lbl === '') continue;
+            $n = rrbbFilterNormStr($lbl);
+            if ($n !== '' && !isset($vocabByNorm[$n])) {
+                $vocabByNorm[$n] = $lbl;
+            }
+        }
+
+        $synonyms = [
+            'muzzarella'               => 'Muzzarella',
+            'muzzarella fior di latte' => 'Muzzarella',
+            'muzzarella de bufala'     => 'Muzzarella',
+            'muzzarella di bufala'     => 'Muzzarella',
+            'muzzarella ahumada'       => 'Muzzarella',
+            'fior di latte'            => 'Muzzarella',
+            'fior'                     => 'Muzzarella',
+            'queso muzzarella'         => 'Muzzarella',
+            'muzza'                    => 'Muzzarella',
+            'roquefort'               => 'Queso azul',
+            'gorgonzola'              => 'Queso azul',
+            'queso roquefort'         => 'Queso azul',
+            'queso gorgonzola'        => 'Queso azul',
+            'azul'                    => 'Queso azul',
+            'champinones'             => 'Hongos',
+            'champignon'              => 'Hongos',
+            'portobello'              => 'Hongos',
+            'portobellos'             => 'Hongos',
+            'girgolas'                => 'Hongos',
+            'girgola'                 => 'Hongos',
+            'setas'                   => 'Hongos',
+            'hongos de pino'          => 'Hongos',
+            'shitake'                 => 'Hongos',
+            'shiitake'                => 'Hongos',
+            'prosciutto'              => 'Jamón crudo',
+            'jamon crudo'             => 'Jamón crudo',
+            'jamon'                   => 'Jamón cocido',
+            'jamon cocido'            => 'Jamón cocido',
+            'bacon'                   => 'Panceta',
+            'panceta'                 => 'Panceta',
+            'panceta ahumada'         => 'Panceta',
+            'guanciale'               => 'Panceta',
+            'lardon'                  => 'Panceta',
+            'pomodoro'                => 'Salsa de tomate',
+            'salsa pomodoro'          => 'Salsa de tomate',
+            'fileto'                  => 'Salsa de tomate',
+            'salsa fileto'            => 'Salsa de tomate',
+            'salsa de tomate organico'=> 'Salsa de tomate',
+            'tomate triturado'        => 'Salsa de tomate',
+            'base de tomate'          => 'Salsa de tomate',
+            'parmigiano'              => 'Parmesano',
+            'parmigiano reggiano'     => 'Parmesano',
+            'reggianito'              => 'Parmesano',
+            'sardo'                   => 'Parmesano',
+            'queso parmesano'         => 'Parmesano',
+            'queso provolone'         => 'Provolone',
+            'ricota'                  => 'Ricotta',
+            'rucula fresca'           => 'Rúcula',
+            'cebolla morada'          => 'Cebolla',
+            'cebolla caramelizada'    => 'Cebolla',
+            'cebolla de verdeo'       => 'Cebolla',
+            'verdeo'                  => 'Cebolla',
+            'cebollas'                => 'Cebolla',
+            'tomate cherry'           => 'Tomate',
+            'tomates cherry'          => 'Tomate',
+            'tomates secos'           => 'Tomate',
+            'tomate confitado'        => 'Tomate',
+            'aceitunas negras'        => 'Aceitunas',
+            'aceitunas verdes'        => 'Aceitunas',
+            'olivas negras'           => 'Aceitunas',
+            'olivas verdes'           => 'Aceitunas',
+            'olivas'                  => 'Aceitunas',
+            'morron rojo'             => 'Morrón',
+            'morrones'                => 'Morrón',
+            'pimiento'                => 'Morrón',
+            'pimientos'               => 'Morrón',
+            'ajo confitado'           => 'Ajo',
+            'ajos'                    => 'Ajo',
+            'miel picante'            => 'Miel',
+            'miel de abejas'          => 'Miel',
+            'ralladura de limon'      => 'Limón',
+            'jugo de limon'           => 'Limón',
+            'ralladura de lima'       => 'Lima',
+            'nuez'                    => 'Nueces',
+            'almendra'                => 'Almendras',
+            'pistachos'               => 'Pistacho',
+            'papas'                   => 'Papa',
+            'patata'                  => 'Papa',
+            'patatas'                 => 'Papa',
+            'batatas'                 => 'Batata',
+            'boniato'                 => 'Batata',
+            'berenjenas'              => 'Berenjena',
+            'zucchinis'               => 'Zucchini',
+            'calabaza'                => 'Zapallo',
+            'cabutia'                 => 'Zapallo',
+            'calabacin'               => 'Zapallo',
+            'esparrago'               => 'Espárragos',
+            'jalapenos'               => 'Jalapeño',
+            'aji molido'              => 'Ají',
+            'peperoncino'             => 'Ají',
+            'chilli'                  => 'Ají',
+            'chili'                   => 'Ají',
+        ];
+
+        $out  = [];
+        $seen = [];
+        foreach ($rawList as $raw) {
+            if (!is_scalar($raw)) continue;
+            $item = trim((string)$raw, " \t\n\r\0\x0B.,;•-*\"'¡!¿?()");
+            $item = preg_replace('/\s+/u', ' ', $item) ?? '';
+            if ($item === '' || mb_strlen($item, 'UTF-8') < 2) continue;
+
+            // Quitar prefijos genéricos residuales
+            $item = preg_replace('/^(?:con|de|del|y|sobre|base de|toques? de|lascas de|hojas? de|mix de)\s+/iu', '', $item) ?? $item;
+            $item = trim($item);
+            if ($item === '' || mb_strlen($item, 'UTF-8') < 2) continue;
+
+            $norm = rrbbFilterNormStr($item);
+            if ($norm === '') continue;
+
+            if (isset($synonyms[$norm])) {
+                $item = $synonyms[$norm];
+                $norm = rrbbFilterNormStr($item);
+            } elseif (isset($vocabByNorm[$norm])) {
+                $item = $vocabByNorm[$norm];
+            } else {
+                $low = mb_strtolower($item, 'UTF-8');
+                $first = mb_strtoupper(mb_substr($low, 0, 1, 'UTF-8'), 'UTF-8');
+                $item = $first . mb_substr($low, 1, null, 'UTF-8');
+            }
+
+            if (isset($seen[$norm])) continue;
+            $seen[$norm] = true;
+            $out[] = $item;
+            if (count($out) >= 12) break;
+        }
+        return $out;
+    }
+}
+
+if (!function_exists('rrbbSimplifyFilterIngredientsFallback')) {
+    function rrbbSimplifyFilterIngredientsFallback(string $description, array $vocab = []): array {
+        $rawParts = rrbbExtractIngredientsFallback($description);
+        if (empty($rawParts)) {
+            return [];
+        }
+
+        $simplified = [];
+        $stripPrefixes = '/^(?:nuestra\s+|con\s+|base\s+de\s+|salsa\s+de\s+(?!tomate|blanca)|crema\s+de\s+|aceite\s+de\s+|reducci[oó]n\s+de\s+|emulsi[oó]n\s+de\s+|ralladura\s+de\s+|(?:hojas?|brotes?|lascas|l[aá]minas|fetas|rodajas|tiras|cubos)(?:\s+(?:fresc[oa]s?|verdes?|fin[oa]s?|delgad[oa]s?|crocantes?))?\s+de\s+|mix\s+de\s+|blend\s+de\s+|queso\s+(?!(?:azul|crema)\b))/iu';
+        $stripSuffixes = '/\s+\b(?:ahumad[oa]s?|caramelizad[oa]s?|confitad[oa]s?|asad[oa]s?|saltead[oa]s?|tostad[oa]s?|hornead[oa]s?|grillad[oa]s?|marindad[oa]s?|marinad[oa]s?|estofad[oa]s?|fermentad[oa]s?|deshidratad[oa]s?|hidratad[oa]s?|crocantes?|fresc[oa]s?|picantes?|org[aá]nic[oa]s?|artesanal(?:es)?|caser[oa]s?|natural(?:es)?|tradicional(?:es)?|fino|fina|finos|finas|filetead[oa]s?|rallad[oa]s?|molido|molida|al\s+horno|al\s+aceto|al\s+vino|al\s+oliva|a\s+la\s+parrilla|fior\s+di\s+latte|de\s+estaci[oó]n|de\s+huerta|extra\s+virgen)\b.*$/iu';
+
+        foreach ($rawParts as $part) {
+            $p = trim((string)$part);
+            if ($p === '') continue;
+            // Si menciona aceite de oliva u olivas sin otros ingredientes claros, evitar ruidos genéricos como solo "aceite"
+            if (preg_match('/^aceite\s+(?:de\s+oliva|oliva)\b/iu', $p)) {
+                continue;
+            }
+            $clean = preg_replace($stripPrefixes, '', $p) ?? $p;
+            $clean = preg_replace($stripSuffixes, '', $clean) ?? $clean;
+            $clean = trim($clean, " \t\n\r\0\x0B.,;•-*\"'¡!¿?()");
+            if ($clean === '') continue;
+
+            // Intentar coincidencia con vocabulario conocido contenido en la frase (p.ej. "pesto de albahaca")
+            $normFull = rrbbFilterNormStr($p);
+            if (strpos($normFull, 'salsa de tomate') !== false || strpos($normFull, 'pomodoro') !== false || strpos($normFull, 'fileto') !== false) {
+                $simplified[] = 'Salsa de tomate';
+                continue;
+            }
+            if (strpos($normFull, 'salsa blanca') !== false || strpos($normFull, 'bechamel') !== false) {
+                $simplified[] = 'Salsa blanca';
+                continue;
+            }
+            $simplified[] = $clean;
+        }
+
+        return rrbbNormalizeFilterIngredientsList($simplified, $vocab);
+    }
+}
+
+if (!function_exists('rrbbExtractFilterIngredientsWithDeepSeek')) {
+    function rrbbExtractFilterIngredientsWithDeepSeek(
+        PDO $pdo,
+        ?array $config,
+        string $name,
+        string $description,
+        array $vocab = [],
+        bool $forceRefresh = false
+    ): array {
+        $dsCfg       = rrbbGetDeepSeekConfig($config);
+        $cleanName   = trim($name);
+        $cleanDesc   = trim($description);
+
+        if ($cleanDesc === '' && $cleanName === '') {
+            return [
+                'ok'             => true,
+                'ingredients'    => [],
+                'source'         => 'empty',
+                'deepseek_ready' => $dsCfg['is_ready'],
+                'warning'        => '',
+            ];
+        }
+
+        $vocab = !empty($vocab) ? $vocab : rrbbCollectArchiveFilterVocabulary($pdo);
+        $hash  = sha1(mb_strtolower($cleanName . '|' . $cleanDesc, 'UTF-8'));
+        $cache = rrbbLoadFilterIngredientCache($pdo);
+
+        if (!$forceRefresh && !empty($cache[$hash]) && is_array($cache[$hash])) {
+            $cachedNorm = rrbbNormalizeFilterIngredientsList($cache[$hash], $vocab);
+            if (!empty($cachedNorm)) {
+                return [
+                    'ok'             => true,
+                    'ingredients'    => $cachedNorm,
+                    'source'         => 'cache',
+                    'deepseek_ready' => $dsCfg['is_ready'],
+                    'warning'        => '',
+                ];
+            }
+        }
+
+        if ($dsCfg['is_ready'] && !rrbbIsExternalSyncDisabled($config)) {
+            $vocabHint = array_slice($vocab, 0, 120);
+            $prompt = "Extraé únicamente los ingredientes principales SIMPLIFICADOS y GENÉRICOS de esta pizza para usarlos como etiquetas de filtro en el archivo público de una pizzería argentina.\n\n"
+                . "Reglas estrictas:\n"
+                . "- Devolvé un ÚNICO objeto JSON: {\"ingredients\": [\"...\"]}.\n"
+                . "- Simplificá preparaciones y variedades al término genérico de filtro:\n"
+                . "  * 'mozzarella fior di latte' / 'mozzarella de búfala' -> 'Muzzarella'\n"
+                . "  * 'queso azul artesanal' / 'roquefort' / 'gorgonzola' -> 'Queso azul'\n"
+                . "  * 'portobellos asados' / 'champiñones salteados' / 'gírgolas' -> 'Hongos'\n"
+                . "  * 'cebolla morada caramelizada al aceto' / 'cebolla de verdeo' -> 'Cebolla'\n"
+                . "  * 'tomates cherry confitados' / 'tomates secos' -> 'Tomate'\n"
+                . "  * 'salsa pomodoro orgánico' / 'salsa fileto' / 'base de tomate' -> 'Salsa de tomate'\n"
+                . "  * 'ajo confitado' -> 'Ajo', 'panceta crocante' -> 'Panceta', 'jamón crudo tipo prosciutto' -> 'Jamón crudo'.\n"
+                . "- Reutilizá exactamente los nombres del vocabulario existente cuando apliquen.\n"
+                . "- NO incluyas masa, harina, agua, levadura, sal, pimienta ni 'aceite de oliva'.\n"
+                . "- Cada etiqueta en Title Case breve (1 a 3 palabras) y sin duplicados (máximo 10).\n\n"
+                . "Vocabulario existente del Archivo:\n" . json_encode($vocabHint, JSON_UNESCAPED_UNICODE) . "\n\n"
+                . "Pizza: " . ($cleanName !== '' ? $cleanName : 'Pizza') . "\n"
+                . "Descripción: " . $cleanDesc;
+
+            $res = rrbbDeepSeekChatPost($dsCfg, [
+                'model'           => $dsCfg['model'],
+                'temperature'     => 0,
+                'max_tokens'      => 600,
+                'response_format' => ['type' => 'json_object'],
+                'messages'        => [
+                    ['role' => 'system', 'content' => 'Sos un asistente gastronómico argentino que clasifica pizzas devolviendo exclusivamente un JSON válido {"ingredients":[...]} con ingredientes genéricos para filtros.'],
+                    ['role' => 'user',   'content' => $prompt],
+                ],
+            ], 18);
+
+            if (!empty($res['ok'])) {
+                $content = preg_replace('/^\s*```(?:json)?\s*|\s*```\s*$/i', '', (string)$res['content']);
+                $parsed  = json_decode((string)$content, true);
+                if (is_array($parsed) && is_array($parsed['ingredients'] ?? null)) {
+                    $norm = rrbbNormalizeFilterIngredientsList($parsed['ingredients'], $vocab);
+                    if (!empty($norm)) {
+                        $cache[$hash] = $norm;
+                        rrbbSaveFilterIngredientCache($pdo, $cache);
+                        return [
+                            'ok'             => true,
+                            'ingredients'    => $norm,
+                            'source'         => 'deepseek',
+                            'deepseek_ready' => true,
+                            'warning'        => '',
+                        ];
+                    }
+                }
+            }
+
+            $fallback = rrbbSimplifyFilterIngredientsFallback($cleanDesc, $vocab);
+            $warnMsg  = !empty($res['error'])
+                ? ('DeepSeek no respondió (' . $res['error'] . '); se usó simplificación local.')
+                : 'DeepSeek no devolvió etiquetas válidas; se usó simplificación local.';
+            return [
+                'ok'             => true,
+                'ingredients'    => $fallback,
+                'source'         => 'fallback',
+                'deepseek_ready' => true,
+                'warning'        => $warnMsg,
+            ];
+        }
+
+        $fallback = rrbbSimplifyFilterIngredientsFallback($cleanDesc, $vocab);
+        $warnMsg  = $dsCfg['is_ready']
+            ? 'Modo sin red activo; se usó simplificación local.'
+            : 'DeepSeek sin configurar; se usó simplificación local.';
+        return [
+            'ok'             => true,
+            'ingredients'    => $fallback,
+            'source'         => 'fallback',
+            'deepseek_ready' => $dsCfg['is_ready'],
+            'warning'        => $warnMsg,
+        ];
+    }
+}
+
+if (!function_exists('rrbbSaveWeeklyFilterIngredientsForItem')) {
+    function rrbbSaveWeeklyFilterIngredientsForItem(
+        PDO $pdo,
+        int $itemId,
+        array $filterIngredients,
+        ?string $dataDir = null,
+        bool $syncJson = true
+    ): array {
+        $vocab = rrbbCollectArchiveFilterVocabulary($pdo, $dataDir);
+        $clean = rrbbNormalizeFilterIngredientsList($filterIngredients, $vocab);
+
+        if ($itemId > 0) {
+            $meta = rrbbGetWeeklyPizzaMeta($pdo);
+            $k    = (string)$itemId;
+            $cur  = is_array($meta[$k] ?? null) ? $meta[$k] : [];
+            $cur['ingredientes_filtro'] = $clean;
+            $meta[$k] = $cur;
+            rrbbSaveWeeklyPizzaMeta($pdo, $meta);
+
+            if ($syncJson) {
+                $targetPid = strtolower(trim((string)($cur['pizza_id'] ?? '')));
+                $dir       = ($dataDir !== null && $dataDir !== '') ? rtrim($dataDir, '/\\') : (__DIR__ . '/data');
+                if (is_dir($dir)) {
+                    $files = glob($dir . '/pizzas_semana_*.json') ?: [];
+                    foreach ($files as $fp) {
+                        $raw = @file_get_contents($fp);
+                        $dec = is_string($raw) ? json_decode($raw, true) : null;
+                        if (!is_array($dec) || !is_array($dec['pizzas_de_la_semana'] ?? null)) continue;
+                        $changed = false;
+                        foreach ($dec['pizzas_de_la_semana'] as $i => $entry) {
+                            if (!is_array($entry)) continue;
+                            $entryDbId = (int)($entry['db_id'] ?? 0);
+                            $entryPid  = strtolower(trim((string)($entry['pizza_id'] ?? '')));
+                            if (($entryDbId > 0 && $entryDbId === $itemId) || ($targetPid !== '' && $entryPid === $targetPid)) {
+                                $dec['pizzas_de_la_semana'][$i]['ingredientes_filtro'] = $clean;
+                                $changed = true;
+                            }
+                        }
+                        if ($changed) {
+                            $tmp = $fp . '.tmp.' . bin2hex(random_bytes(4));
+                            $encoded = json_encode($dec, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n";
+                            if (@file_put_contents($tmp, $encoded, LOCK_EX) !== false) {
+                                if (!@rename($tmp, $fp)) {
+                                    @unlink($tmp);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        return $clean;
+    }
+}
+

@@ -36,14 +36,14 @@ $imgAlt     = rrbbBuildItemAlt($item, (string)($category['name'] ?? 'Tienda'));
 $prodAnchor = 'producto-' . rrbbSlugify((string)($item['name'] ?? ''), 'item') . '-' . (int)$item['id'];
 $__is_eager = (!empty($store_is_standalone) && isset($__store_card_idx) && $__store_card_idx < 2);
 
+$no_delivery          = !empty($item['no_delivery']);
 $has_featured_ribbon  = (!$soldout && !empty($item['is_weekly_special']));
 $featured_ribbon_text = $has_featured_ribbon
     ? (trim((string)($item['weekly_special_text'] ?? '')) ?: '¡Destacado!')
     : '';
-$no_delivery          = !empty($item['no_delivery']);
 ?>
 <article id="<?php echo htmlspecialchars($prodAnchor, ENT_QUOTES, 'UTF-8'); ?>"
-         class="pizza-item store-card <?php echo $soldout ? 'store-soldout' : ''; ?> <?php echo $has_variants ? 'has-variants' : ''; ?> <?php echo $has_featured_ribbon ? 'is-pizza-semana' : ''; ?> <?php echo $no_delivery ? 'store-no-delivery' : ''; ?>"
+         class="pizza-item store-card <?php echo $soldout ? 'store-soldout' : ''; ?> <?php echo $has_variants ? 'has-variants' : ''; ?> <?php echo $has_featured_ribbon ? 'is-pizza-semana' : ''; ?>"
          data-item-id="<?php echo (int)$item['id']; ?>"
          data-item-name="<?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?>"
          data-item-price="<?php echo (float)$item['price']; ?>"
