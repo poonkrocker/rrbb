@@ -436,6 +436,7 @@ body.secret-mode .category-section.secret-category { display: block; }
    ============================================================ */
 .pizza-item {
   position: relative;
+  container: pizza-card / inline-size;
   background: var(--surface);
   border: 1.5px solid var(--crema-borde);
   border-radius: var(--radius-md);
@@ -711,7 +712,8 @@ body.secret-mode .pizza-item.secret-item { display: flex; }
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px 10px;
   margin-top: auto;
   padding-top: 6px;
   border-top: 1px dashed #EDE4D3;
@@ -721,6 +723,7 @@ body.secret-mode .pizza-item.secret-item { display: flex; }
   display: flex;
   flex-direction: column;
   gap: 1px;
+  min-width: 0;
 }
 
 .price-main {
@@ -775,6 +778,33 @@ body.secret-mode .pizza-item.secret-item { display: flex; }
 }
 .card-add-btn.is-choose:hover { background: var(--azul-barra-d); }
 
+.card-vegan-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 38px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: var(--verde-veg-bg);
+  color: var(--verde-veg);
+  border: 1px solid #BBF7D0;
+  font-family: var(--font-body);
+  font-size: .82rem;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .15s ease, transform .12s ease;
+}
+.card-vegan-btn:hover {
+  background: #DCFCE7;
+  transform: translateY(-1px);
+}
+.card-vegan-btn:active {
+  transform: scale(.98);
+}
+
 .card-stepper {
   display: none;
   align-items: center;
@@ -807,6 +837,38 @@ body.secret-mode .pizza-item.secret-item { display: flex; }
   font-size: .88rem;
   font-weight: 700;
   color: var(--marron);
+}
+
+@container pizza-card (max-width: 295px) {
+  .price-container:has(.card-vegan-btn) {
+    gap: 6px;
+  }
+  .price-container:has(.card-vegan-btn) .price-main {
+    font-size: .96rem;
+  }
+  .price-container:has(.card-vegan-btn) .card-cta-group {
+    gap: 5px;
+  }
+  .price-container:has(.card-vegan-btn) .card-add-btn,
+  .price-container:has(.card-vegan-btn) .card-vegan-btn {
+    padding: 7px 9px;
+    font-size: .77rem;
+  }
+  .price-container:has(.card-vegan-btn) .card-step-btn {
+    width: 28px;
+    height: 30px;
+  }
+  .price-container:has(.card-vegan-btn) .card-step-qty {
+    min-width: 20px;
+    font-size: .82rem;
+  }
+}
+
+@media (pointer: coarse) {
+  .card-add-btn,
+  .card-vegan-btn {
+    min-height: 44px;
+  }
 }
 
 .added-toast {
