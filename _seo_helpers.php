@@ -62,12 +62,11 @@ if (!function_exists('rrbbBuildImageSrcset')) {
 
             foreach ($candidates as $diskPath) {
                 if (@is_file($diskPath)) {
-                    $isLocalRel = (strpos($raw, '/') === 0 || preg_match('#^Uploads/#i', $raw));
-                    $prefix     = $isLocalRel ? '' : $m[1];
-                    $thumbUrl   = $prefix . $relThumb;
-                    $fullUrl    = $prefix . $m[2] . '.webp';
-                    $srcset     = $thumbUrl . ' 400w, ' . $fullUrl . ' 800w';
-                    $sizes      = '(max-width: 600px) 170px, (max-width: 900px) 220px, 260px';
+                    // Usar siempre URL absoluta de arrabbiata.com.ar para que funcione
+                    // también desde subdominios (carta.arrabbiata.com.ar, tienda.arrabbiata.com.ar).
+                    $absThumb = $m[1] . $relThumb;
+                    $srcset   = $absThumb . ' 400w, ' . $abs . ' 800w';
+                    $sizes    = '(max-width: 600px) 170px, (max-width: 900px) 220px, 260px';
                     break;
                 }
             }
