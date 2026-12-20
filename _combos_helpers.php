@@ -263,9 +263,14 @@ if (!function_exists('rrbbComputeComboPricing')) {
 if (!function_exists('rrbbNormalizeComboItemsPayload')) {
     /**
      * Normaliza un array (o JSON string) de componentes del combo.
+     * Roles soportados:
+     *   - fixed: producto fijo (item_id + variant_id opcional)
+     *   - weekly_pizza: slot dinámico que sigue a la Pizza de la Semana visible
+     *   - any_variant: el cliente elige qty variantes de item_id
+     *   - category_choice: el cliente elige qty productos/variantes de category_id (acotable con allowed_item_ids)
      *
      * @param mixed $rawItems
-     * @return array<int,array{item_id:int,variant_id:?int,qty:int,role:string}>
+     * @return array<int,array<string,mixed>>
      */
     function rrbbNormalizeComboItemsPayload($rawItems): array {
         if (is_string($rawItems)) {
@@ -279,8 +284,72 @@ if (!function_exists('rrbbNormalizeComboItemsPayload')) {
         $merged = [];
         foreach ($rawItems as $row) {
             if (!is_array($row)) continue;
+
+            $roleRaw = strtolower(trim((string)($row['role'] ?? 'fixed')));
+            if (!in_array($roleRaw, ['fixed', 'weekly_pizza', 'any_variant', 'category_choice'], true)) {
+                $roleRaw = 'fixed';
+            }
+
+            $qty = max(1, min(6, (int)($row['qty'] ?? $row['quantity'] ?? $row['cantidad'] ?? 1)));
+            $labelRaw = trim(preg_replace('/\s+/u', ' ', (string)($row['label'] ?? '')) ?? '');
+            $label = $labelRaw !== '' ? mb_substr($labelRaw, 0, 80, 'UTF-8') : '';
+
+            if ($roleRaw === 'category_choice') {
+                $catId = (int)($row['category_id'] ?? $row['cat_id'] ?? 0);
+                if ($catId <= 0) continue;
+
+                $allowed = [];
+                $rawAllowed = $row['allowed_item_ids'] ?? [];
+                if (is_string($rawAllowed)) {
+                    $decA = json_decode($rawAllowed, true);
+                    $rawAllowed = is_array($decA) ? $decA : explode(',', $rawAllowed);
+                }
+                if (is_array($rawAllowed)) {
+                    foreach ($rawAllowed as $aid) {
+                        $n = (int)$aid;
+                        if ($n > 0) $allowed[$n] = $n;
+                    }
+                    ksort($allowed, SORT_NUMERIC);
+                    $allowed = array_values($allowed);
+                }
+
+                $key = 'cat:' . $catId . ':' . implode(',', $allowed) . ':' . mb_strtolower($label, 'UTF-8');
+                if (isset($merged[$key])) {
+                    $merged[$key]['qty'] = min(6, $merged[$key]['qty'] + $qty);
+                } else {
+                    $entry = [
+                        'item_id'     => 0,
+                        'variant_id'  => null,
+                        'category_id' => $catId,
+                        'qty'         => $qty,
+                        'role'        => 'category_choice',
+                    ];
+                    if ($label !== '') $entry['label'] = $label;
+                    if (!empty($allowed)) $entry['allowed_item_ids'] = $allowed;
+                    $merged[$key] = $entry;
+                }
+                continue;
+            }
+
             $itemId = (int)($row['item_id'] ?? $row['id'] ?? $row['product_id'] ?? 0);
             if ($itemId <= 0) continue;
+
+            if ($roleRaw === 'any_variant') {
+                $key = 'anyv:' . $itemId . ':' . mb_strtolower($label, 'UTF-8');
+                if (isset($merged[$key])) {
+                    $merged[$key]['qty'] = min(6, $merged[$key]['qty'] + $qty);
+                } else {
+                    $entry = [
+                        'item_id'    => $itemId,
+                        'variant_id' => null,
+                        'qty'        => $qty,
+                        'role'       => 'any_variant',
+                    ];
+                    if ($label !== '') $entry['label'] = $label;
+                    $merged[$key] = $entry;
+                }
+                continue;
+            }
 
             $varRaw    = $row['variant_id'] ?? null;
             $variantId = null;
@@ -289,12 +358,7 @@ if (!function_exists('rrbbNormalizeComboItemsPayload')) {
                 if ($vClean > 0) $variantId = $vClean;
             }
 
-            $qty = max(1, min(6, (int)($row['qty'] ?? $row['quantity'] ?? $row['cantidad'] ?? 1)));
-
-            $roleRaw = strtolower(trim((string)($row['role'] ?? 'fixed')));
-            $role    = ($roleRaw === 'weekly_pizza') ? 'weekly_pizza' : 'fixed';
-
-            $key = $itemId . ':' . ($variantId ?? 0) . ':' . $role;
+            $key = $itemId . ':' . ($variantId ?? 0) . ':' . $roleRaw;
             if (isset($merged[$key])) {
                 $merged[$key]['qty'] = min(6, $merged[$key]['qty'] + $qty);
             } else {
@@ -302,7 +366,7 @@ if (!function_exists('rrbbNormalizeComboItemsPayload')) {
                     'item_id'    => $itemId,
                     'variant_id' => $variantId,
                     'qty'        => $qty,
-                    'role'       => $role,
+                    'role'       => $roleRaw,
                 ];
             }
         }
@@ -614,26 +678,273 @@ if (!function_exists('rrbbResolveSingleCombo')) {
         array $visibleCatNames,
         array $variantsByItem,
         ?array $weeklyPizza,
-        array $allItemsFallbackMap = []
+        array $allItemsFallbackMap = [],
+        ?array $selectedChoices = null
     ): array {
         $comboId         = (int)($row['id'] ?? 0);
         $rawItems        = rrbbNormalizeComboItemsPayload($row['items_json'] ?? '[]');
         $autoSyncWeekly  = !empty($row['auto_sync_weekly']);
         $autoRotateGlob  = !empty($cfg['auto_rotate_weekly']);
 
-        $components      = [];
-        $componentIds    = [];
-        $summaryParts    = [];
-        $thumbImages     = [];
-        $unavailable     = [];
-        $originalPrice   = 0.0;
-        $weeklyApplied   = false;
+        $visibleByCat = [];
+        foreach ($visibleItemMap as $viId => $viRow) {
+            $vcid = (int)($viRow['category_id'] ?? 0);
+            if ($vcid > 0) {
+                $visibleByCat[$vcid][$viId] = $viRow;
+            }
+        }
 
-        foreach ($rawItems as $slot) {
+        $hasSelectedMap = is_array($selectedChoices);
+        $choicesBySlot  = [];
+        if ($hasSelectedMap) {
+            foreach ($selectedChoices as $sc) {
+                if (!is_array($sc)) continue;
+                $sIdx = isset($sc['slot_index']) ? (int)$sc['slot_index'] : -1;
+                if ($sIdx < 0) continue;
+                $sItemId = (int)($sc['item_id'] ?? 0);
+                $sVarId  = (isset($sc['variant_id']) && $sc['variant_id'] !== null && $sc['variant_id'] !== '' && (int)$sc['variant_id'] > 0)
+                    ? (int)$sc['variant_id']
+                    : null;
+                $sQty = max(0, (int)($sc['qty'] ?? 1));
+                if ($sItemId <= 0 || $sQty <= 0) continue;
+                $choicesBySlot[$sIdx][] = [
+                    'item_id'    => $sItemId,
+                    'variant_id' => $sVarId,
+                    'qty'        => $sQty,
+                ];
+            }
+        }
+
+        $components       = [];
+        $componentIds     = [];
+        $summaryParts     = [];
+        $thumbImages      = [];
+        $unavailable      = [];
+        $minOriginalPrice = 0.0;
+        $maxOriginalPrice = 0.0;
+        $weeklyApplied    = false;
+        $hasChoices       = false;
+
+        foreach ($rawItems as $slotIndex => $slot) {
             $slotRole    = (string)$slot['role'];
-            $slotItemId  = (int)$slot['item_id'];
-            $slotVarId   = $slot['variant_id'];
+            $slotItemId  = (int)($slot['item_id'] ?? 0);
+            $slotCatId   = (int)($slot['category_id'] ?? 0);
+            $slotVarId   = $slot['variant_id'] ?? null;
+            $slotLabel   = trim((string)($slot['label'] ?? ''));
             $qty         = max(1, (int)$slot['qty']);
+
+            if ($slotRole === 'any_variant' || $slotRole === 'category_choice') {
+                $hasChoices = true;
+                $pool = [];
+
+                if ($slotRole === 'any_variant') {
+                    $resolvedItem = $visibleItemMap[$slotItemId] ?? null;
+                    if ($resolvedItem === null) {
+                        $fbName = isset($allItemsFallbackMap[$slotItemId])
+                            ? (string)$allItemsFallbackMap[$slotItemId]['name']
+                            : ('Producto #' . $slotItemId);
+                        $unavailable[] = "«{$fbName}» no está visible o está fuera de horario";
+                        $components[] = [
+                            'slot_index'  => $slotIndex,
+                            'item_id'     => $slotItemId,
+                            'category_id' => 0,
+                            'variant_id'  => null,
+                            'qty'         => $qty,
+                            'name'        => $slotLabel !== '' ? $slotLabel : $fbName,
+                            'label'       => $slotLabel !== '' ? $slotLabel : ($fbName . ' a elección'),
+                            'unit_price'  => 0.0,
+                            'line_price'  => 0.0,
+                            'image_url'   => '',
+                            'role'        => $slotRole,
+                            'is_choice'   => true,
+                            'options'     => [],
+                            'used_weekly' => false,
+                            'available'   => false,
+                        ];
+                        continue;
+                    }
+                    $baseName = (string)($resolvedItem['name'] ?? '');
+                    $imgSrc   = rrbbBuildImageSrcset((string)($resolvedItem['image_url'] ?? ''))['src'];
+                    if ($imgSrc !== '' && !in_array($imgSrc, $thumbImages, true) && count($thumbImages) < 2) {
+                        $thumbImages[] = $imgSrc;
+                    }
+                    $itemVars = $variantsByItem[$slotItemId] ?? [];
+                    foreach ($itemVars as $v) {
+                        $vp = round(max(0.0, (float)($v['price'] ?? 0)), 2);
+                        if ($vp <= 0.0) continue;
+                        $pool[] = [
+                            'item_id'    => $slotItemId,
+                            'variant_id' => (int)$v['id'],
+                            'name'       => $baseName . ' — ' . (string)$v['name'],
+                            'price'      => $vp,
+                            'image_url'  => $imgSrc,
+                        ];
+                    }
+                    $displayLabel = $slotLabel !== '' ? $slotLabel : ($baseName . ' a elección');
+                    $componentIds[] = $slotItemId;
+                } else {
+                    // category_choice
+                    $catName = $visibleCatNames[$slotCatId] ?? '';
+                    $allowedIds = is_array($slot['allowed_item_ids'] ?? null) ? array_map('intval', $slot['allowed_item_ids']) : [];
+                    $catItems = $visibleByCat[$slotCatId] ?? [];
+                    foreach ($catItems as $ciId => $ciRow) {
+                        if (!empty($allowedIds) && !in_array((int)$ciId, $allowedIds, true)) {
+                            continue;
+                        }
+                        $cBaseName = (string)($ciRow['name'] ?? '');
+                        $cImgSrc   = rrbbBuildImageSrcset((string)($ciRow['image_url'] ?? ''))['src'];
+                        $ciVars    = $variantsByItem[(int)$ciId] ?? [];
+                        if (!empty($ciVars)) {
+                            $addedVar = false;
+                            foreach ($ciVars as $v) {
+                                $vp = round(max(0.0, (float)($v['price'] ?? 0)), 2);
+                                if ($vp <= 0.0) continue;
+                                $pool[] = [
+                                    'item_id'    => (int)$ciId,
+                                    'variant_id' => (int)$v['id'],
+                                    'name'       => $cBaseName . ' — ' . (string)$v['name'],
+                                    'price'      => $vp,
+                                    'image_url'  => $cImgSrc,
+                                ];
+                                $addedVar = true;
+                            }
+                            if ($addedVar) {
+                                $componentIds[] = (int)$ciId;
+                                if ($cImgSrc !== '' && !in_array($cImgSrc, $thumbImages, true) && count($thumbImages) < 2) {
+                                    $thumbImages[] = $cImgSrc;
+                                }
+                            }
+                        } else {
+                            $cp = round(max(0.0, (float)($ciRow['price'] ?? 0)), 2);
+                            if ($cp <= 0.0) continue;
+                            $pool[] = [
+                                'item_id'    => (int)$ciId,
+                                'variant_id' => null,
+                                'name'       => $cBaseName,
+                                'price'      => $cp,
+                                'image_url'  => $cImgSrc,
+                            ];
+                            $componentIds[] = (int)$ciId;
+                            if ($cImgSrc !== '' && !in_array($cImgSrc, $thumbImages, true) && count($thumbImages) < 2) {
+                                $thumbImages[] = $cImgSrc;
+                            }
+                        }
+                    }
+                    $displayLabel = $slotLabel !== ''
+                        ? $slotLabel
+                        : (($catName !== '' ? $catName : 'Opción') . ' a elección');
+                }
+
+                if (empty($pool)) {
+                    $unavailable[] = "«{$displayLabel}» no tiene opciones disponibles en este horario";
+                    $components[] = [
+                        'slot_index'  => $slotIndex,
+                        'item_id'     => $slotItemId,
+                        'category_id' => $slotCatId,
+                        'variant_id'  => null,
+                        'qty'         => $qty,
+                        'name'        => $displayLabel,
+                        'label'       => $displayLabel,
+                        'unit_price'  => 0.0,
+                        'line_price'  => 0.0,
+                        'image_url'   => '',
+                        'role'        => $slotRole,
+                        'is_choice'   => true,
+                        'options'     => [],
+                        'used_weekly' => false,
+                        'available'   => false,
+                    ];
+                    continue;
+                }
+
+                $poolPrices = array_column($pool, 'price');
+                $minUnit    = round(min($poolPrices), 2);
+                $maxUnit    = round(max($poolPrices), 2);
+                $poolImg    = (string)($pool[0]['image_url'] ?? '');
+
+                if ($hasSelectedMap) {
+                    $poolMap = [];
+                    foreach ($pool as $opt) {
+                        $ok = $opt['item_id'] . ':' . ($opt['variant_id'] ?? 0);
+                        $poolMap[$ok] = $opt;
+                    }
+                    $pickedRows = $choicesBySlot[$slotIndex] ?? [];
+                    $pickedQty  = 0;
+                    $pickedSum  = 0.0;
+                    $pickedLbls = [];
+                    $validSlot  = true;
+                    foreach ($pickedRows as $pr) {
+                        $pk = $pr['item_id'] . ':' . ($pr['variant_id'] ?? 0);
+                        if (!isset($poolMap[$pk])) {
+                            $unavailable[] = "Una opción elegida en «{$displayLabel}» no es válida o ya no está disponible";
+                            $validSlot = false;
+                            break;
+                        }
+                        $optObj = $poolMap[$pk];
+                        $pq     = (int)$pr['qty'];
+                        $pickedQty += $pq;
+                        $pickedSum += round($optObj['price'] * $pq, 2);
+                        $pickedLbls[] = $pq . '× ' . $optObj['name'];
+                    }
+                    if ($validSlot && $pickedQty !== $qty) {
+                        $unavailable[] = "Faltan elecciones en «{$displayLabel}» (elegiste {$pickedQty} de {$qty})";
+                        $validSlot = false;
+                    }
+                    if ($validSlot) {
+                        $minOriginalPrice += round($pickedSum, 2);
+                        $maxOriginalPrice += round($pickedSum, 2);
+                        $summaryParts[]    = implode(' + ', $pickedLbls);
+                    }
+                    $components[] = [
+                        'slot_index'     => $slotIndex,
+                        'item_id'        => $slotItemId,
+                        'category_id'    => $slotCatId,
+                        'variant_id'     => null,
+                        'qty'            => $qty,
+                        'name'           => $validSlot ? implode(' + ', $pickedLbls) : $displayLabel,
+                        'label'          => $displayLabel,
+                        'category_name'  => $visibleCatNames[$slotCatId] ?? '',
+                        'unit_price'     => $qty > 0 ? round($pickedSum / $qty, 2) : $minUnit,
+                        'line_price'     => round($pickedSum, 2),
+                        'min_unit_price' => $minUnit,
+                        'max_unit_price' => $maxUnit,
+                        'image_url'      => $poolImg,
+                        'role'           => $slotRole,
+                        'is_choice'      => true,
+                        'options'        => $pool,
+                        'used_weekly'    => false,
+                        'available'      => $validSlot,
+                    ];
+                } else {
+                    $minLine = round($minUnit * $qty, 2);
+                    $maxLine = round($maxUnit * $qty, 2);
+                    $minOriginalPrice += $minLine;
+                    $maxOriginalPrice += $maxLine;
+                    $summaryParts[]    = $qty . '× ' . $displayLabel;
+
+                    $components[] = [
+                        'slot_index'     => $slotIndex,
+                        'item_id'        => $slotItemId,
+                        'category_id'    => $slotCatId,
+                        'variant_id'     => null,
+                        'qty'            => $qty,
+                        'name'           => $displayLabel,
+                        'label'          => $displayLabel,
+                        'category_name'  => $visibleCatNames[$slotCatId] ?? '',
+                        'unit_price'     => $minUnit,
+                        'line_price'     => $minLine,
+                        'min_unit_price' => $minUnit,
+                        'max_unit_price' => $maxUnit,
+                        'image_url'      => $poolImg,
+                        'role'           => $slotRole,
+                        'is_choice'      => true,
+                        'options'        => $pool,
+                        'used_weekly'    => false,
+                        'available'      => true,
+                    ];
+                }
+                continue;
+            }
 
             $resolvedItem = null;
             $usedWeekly   = false;
@@ -653,7 +964,9 @@ if (!function_exists('rrbbResolveSingleCombo')) {
                     : ('Producto #' . $slotItemId);
                 $unavailable[] = "«{$fbName}» no está visible o está fuera de horario";
                 $components[] = [
+                    'slot_index'  => $slotIndex,
                     'item_id'     => $slotItemId,
+                    'category_id' => 0,
                     'variant_id'  => $slotVarId,
                     'qty'         => $qty,
                     'name'        => $fbName,
@@ -661,6 +974,7 @@ if (!function_exists('rrbbResolveSingleCombo')) {
                     'line_price'  => 0.0,
                     'image_url'   => '',
                     'role'        => $slotRole,
+                    'is_choice'   => false,
                     'used_weekly' => false,
                     'available'   => false,
                 ];
@@ -682,7 +996,9 @@ if (!function_exists('rrbbResolveSingleCombo')) {
                 if ($chosenVar === null) {
                     $unavailable[] = "La variante seleccionada de «{$compName}» ya no existe";
                     $components[] = [
+                        'slot_index'  => $slotIndex,
                         'item_id'     => $slotItemId,
+                        'category_id' => 0,
                         'variant_id'  => $slotVarId,
                         'qty'         => $qty,
                         'name'        => $compName,
@@ -690,6 +1006,7 @@ if (!function_exists('rrbbResolveSingleCombo')) {
                         'line_price'  => 0.0,
                         'image_url'   => '',
                         'role'        => $slotRole,
+                        'is_choice'   => false,
                         'used_weekly' => $usedWeekly,
                         'available'   => false,
                     ];
@@ -709,9 +1026,10 @@ if (!function_exists('rrbbResolveSingleCombo')) {
                 $unavailable[] = "«{$compName}» no tiene precio válido";
             }
 
-            $linePrice      = round($unitPrice * $qty, 2);
-            $originalPrice += $linePrice;
-            $componentIds[] = $slotItemId;
+            $linePrice         = round($unitPrice * $qty, 2);
+            $minOriginalPrice += $linePrice;
+            $maxOriginalPrice += $linePrice;
+            $componentIds[]    = $slotItemId;
 
             $imgMeta = rrbbBuildImageSrcset((string)($resolvedItem['image_url'] ?? ''));
             $imgSrc  = $imgMeta['src'];
@@ -720,7 +1038,9 @@ if (!function_exists('rrbbResolveSingleCombo')) {
             }
 
             $components[] = [
+                'slot_index'    => $slotIndex,
                 'item_id'       => $slotItemId,
+                'category_id'   => (int)($resolvedItem['category_id'] ?? 0),
                 'variant_id'    => $slotVarId,
                 'qty'           => $qty,
                 'name'          => $compName,
@@ -729,18 +1049,20 @@ if (!function_exists('rrbbResolveSingleCombo')) {
                 'line_price'    => $linePrice,
                 'image_url'     => $imgSrc,
                 'role'          => $slotRole,
+                'is_choice'     => false,
                 'used_weekly'   => $usedWeekly,
                 'available'     => ($unitPrice > 0.0),
             ];
             $summaryParts[] = $qty . '× ' . $compName;
         }
 
-        $pricing = rrbbComputeComboPricing(
-            $originalPrice,
-            (float)($row['discount_percent'] ?? 0),
-            (int)($cfg['price_rounding_step'] ?? 100),
-            (float)($cfg['max_discount_percent'] ?? 70.0)
-        );
+        $roundingStep = (int)($cfg['price_rounding_step'] ?? 100);
+        $maxDiscPct   = (float)($cfg['max_discount_percent'] ?? 70.0);
+        $discPctCfg   = (float)($row['discount_percent'] ?? 0);
+
+        $pricing    = rrbbComputeComboPricing($minOriginalPrice, $discPctCfg, $roundingStep, $maxDiscPct);
+        $maxPricing = rrbbComputeComboPricing($maxOriginalPrice, $discPctCfg, $roundingStep, $maxDiscPct);
+        $priceVaries = (!$hasSelectedMap && abs($maxOriginalPrice - $minOriginalPrice) > 0.01);
 
         $available    = empty($unavailable) && count($components) > 0 && $pricing['combo_price'] > 0.0;
         $itemsSummary = implode(' + ', $summaryParts);
@@ -757,6 +1079,8 @@ if (!function_exists('rrbbResolveSingleCombo')) {
             'is_active'                  => !empty($row['is_active']),
             'auto_sync_weekly'           => $autoSyncWeekly,
             'weekly_applied'             => $weeklyApplied,
+            'has_choices'                => $hasChoices,
+            'price_varies'               => $priceVaries,
             'show_in_cart_upsell'        => !empty($row['show_in_cart_upsell']),
             'source'                     => (string)($row['source'] ?? 'manual'),
             'ai_reason'                  => (string)($row['ai_reason'] ?? ''),
@@ -771,7 +1095,9 @@ if (!function_exists('rrbbResolveSingleCombo')) {
             'primary_image_meta'         => $customMeta,
             'thumb_images'               => $thumbImages,
             'original_price'             => $pricing['original_price'],
+            'max_original_price'         => $maxPricing['original_price'],
             'combo_price'                => $pricing['combo_price'],
+            'max_combo_price'            => $maxPricing['combo_price'],
             'savings'                    => $pricing['savings'],
             'discount_percent'           => $pricing['discount_percent'],
             'effective_discount_percent' => $pricing['effective_discount_percent'],
@@ -863,7 +1189,13 @@ if (!function_exists('rrbbResolveComboForCheckout')) {
      *
      * @return array{ok:bool,combo?:array,error?:string}
      */
-    function rrbbResolveComboForCheckout(PDO $pdo, int $comboId, string $currentDayEs, string $currentTime): array {
+    function rrbbResolveComboForCheckout(
+        PDO $pdo,
+        int $comboId,
+        string $currentDayEs,
+        string $currentTime,
+        ?array $selectedChoices = null
+    ): array {
         if ($comboId <= 0) {
             return ['ok' => false, 'error' => 'Combo inválido.'];
         }
@@ -890,10 +1222,22 @@ if (!function_exists('rrbbResolveComboForCheckout')) {
             }
         }
         $weeklyPizza = rrbbDetectCurrentWeeklyPizza($snap['categories'], $snap['items_by_cat']);
-        $resolved    = rrbbResolveSingleCombo($row, $cfg, $visibleItemMap, $visibleCatNames, $snap['variants_by_item'], $weeklyPizza);
+        $rawItems    = rrbbNormalizeComboItemsPayload($row['items_json'] ?? '[]');
+        $needsChoice = false;
+        foreach ($rawItems as $sl) {
+            if (($sl['role'] ?? '') === 'any_variant' || ($sl['role'] ?? '') === 'category_choice') {
+                $needsChoice = true;
+                break;
+            }
+        }
+        $choicesArg = $needsChoice ? (is_array($selectedChoices) ? $selectedChoices : []) : null;
+        $resolved   = rrbbResolveSingleCombo($row, $cfg, $visibleItemMap, $visibleCatNames, $snap['variants_by_item'], $weeklyPizza, [], $choicesArg);
 
         if (!$resolved['available'] || $resolved['combo_price'] <= 0.0) {
-            return ['ok' => false, 'error' => 'El combo «' . $resolved['name'] . '» tiene productos no disponibles en este horario.'];
+            $msg = !empty($resolved['unavailable_reasons'][0])
+                ? (string)$resolved['unavailable_reasons'][0]
+                : ('El combo «' . $resolved['name'] . '» tiene productos no disponibles en este horario.');
+            return ['ok' => false, 'error' => $msg];
         }
 
         return ['ok' => true, 'combo' => $resolved];
@@ -1044,6 +1388,7 @@ if (!function_exists('rrbbBuildComboGenerationContext')) {
 
         $catalog     = [];
         $catalogById = [];
+        $categoriesMeta = [];
         $byRole      = ['pizzas' => [], 'entradas' => [], 'bebidas' => [], 'postres' => [], 'otros' => []];
 
         foreach ($snap['categories'] as $cat) {
@@ -1051,6 +1396,7 @@ if (!function_exists('rrbbBuildComboGenerationContext')) {
             $cname = (string)$cat['name'];
             if (mb_strtolower(trim($cname), 'UTF-8') === 'carta secreta') continue;
             $role  = rrbbClassifyComboCategoryRole($cname);
+            $catCount = 0;
 
             foreach ($snap['items_by_cat'][$cid] ?? [] as $it) {
                 if (!empty($it['is_secret_menu'])) continue;
@@ -1068,6 +1414,7 @@ if (!function_exists('rrbbBuildComboGenerationContext')) {
                     'id'              => $iid,
                     'variant_id'      => $varId,
                     'variant_name'    => $varName,
+                    'variant_count'   => count($vars),
                     'name'            => (string)$it['name'],
                     'description'     => mb_substr(trim((string)($it['description'] ?? '')), 0, 140, 'UTF-8'),
                     'category_id'     => $cid,
@@ -1083,6 +1430,16 @@ if (!function_exists('rrbbBuildComboGenerationContext')) {
                 $catalog[] = $entry;
                 $catalogById[$iid] = $entry;
                 $byRole[$role][] = $entry;
+                $catCount++;
+            }
+
+            if ($catCount > 0) {
+                $categoriesMeta[] = [
+                    'id'    => $cid,
+                    'name'  => $cname,
+                    'role'  => $role,
+                    'count' => $catCount,
+                ];
             }
         }
 
@@ -1090,6 +1447,7 @@ if (!function_exists('rrbbBuildComboGenerationContext')) {
 
         return [
             'config'          => $cfg,
+            'categories'      => $categoriesMeta,
             'catalog'         => $catalog,
             'catalog_by_id'   => $catalogById,
             'by_role'         => $byRole,
@@ -1110,7 +1468,12 @@ if (!function_exists('rrbbBuildComboProposalSignature')) {
     function rrbbBuildComboProposalSignature(array $items): string {
         $parts = [];
         foreach ($items as $it) {
-            $parts[] = ((int)$it['item_id']) . 'x' . ((int)$it['qty']) . ':' . ((string)($it['role'] ?? 'fixed'));
+            $role = (string)($it['role'] ?? 'fixed');
+            if ($role === 'category_choice') {
+                $parts[] = 'cat' . ((int)($it['category_id'] ?? 0)) . 'x' . ((int)$it['qty']);
+            } else {
+                $parts[] = ((int)($it['item_id'] ?? 0)) . 'x' . ((int)$it['qty']) . ':' . $role;
+            }
         }
         sort($parts, SORT_STRING);
         return implode('|', $parts);
@@ -1144,13 +1507,16 @@ if (!function_exists('rrbbHydrateComboProposal')) {
         if (is_array($rawItemsList)) {
             foreach ($rawItemsList as $ri) {
                 if (!is_array($ri)) continue;
-                $iidCand = (int)($ri['item_id'] ?? $ri['id'] ?? $ri['product_id'] ?? 0);
-                if ($iidCand <= 0 || !isset($catalogById[$iidCand])) {
-                    $nmCand = trim((string)($ri['name'] ?? $ri['nombre'] ?? ''));
-                    if ($nmCand !== '') {
-                        $normCand = rrbbFilterNormStr($nmCand);
-                        if ($normCand !== '' && isset($catalogByNormName[$normCand])) {
-                            $ri['item_id'] = $catalogByNormName[$normCand];
+                $roleCand = strtolower(trim((string)($ri['role'] ?? 'fixed')));
+                if ($roleCand !== 'category_choice') {
+                    $iidCand = (int)($ri['item_id'] ?? $ri['id'] ?? $ri['product_id'] ?? 0);
+                    if ($iidCand <= 0 || !isset($catalogById[$iidCand])) {
+                        $nmCand = trim((string)($ri['name'] ?? $ri['nombre'] ?? ''));
+                        if ($nmCand !== '') {
+                            $normCand = rrbbFilterNormStr($nmCand);
+                            if ($normCand !== '' && isset($catalogByNormName[$normCand])) {
+                                $ri['item_id'] = $catalogByNormName[$normCand];
+                            }
                         }
                     }
                 }
@@ -1161,20 +1527,141 @@ if (!function_exists('rrbbHydrateComboProposal')) {
         $normItems = rrbbNormalizeComboItemsPayload($resolvedRawItems);
         if (empty($normItems)) return null;
 
-        $totalUnits     = 0;
-        $originalPrice  = 0.0;
-        $components     = [];
-        $summaryParts   = [];
-        $thumbImages    = [];
-        $hasWeeklySlot  = false;
-        $validatedItems = [];
+        $catsById = [];
+        foreach ($ctx['categories'] ?? [] as $cm) {
+            $catsById[(int)$cm['id']] = $cm;
+        }
+
+        $totalUnits       = 0;
+        $minOriginalPrice = 0.0;
+        $maxOriginalPrice = 0.0;
+        $components       = [];
+        $summaryParts     = [];
+        $thumbImages      = [];
+        $hasWeeklySlot    = false;
+        $hasChoices       = false;
+        $validatedItems   = [];
 
         foreach ($normItems as $slot) {
+            $role = (string)($slot['role'] ?? 'fixed');
+            $qty  = max(1, min(6, (int)$slot['qty']));
+
+            if ($role === 'category_choice') {
+                $catId = (int)($slot['category_id'] ?? 0);
+                if (!isset($catsById[$catId])) {
+                    return null;
+                }
+                $allowedIds = is_array($slot['allowed_item_ids'] ?? null) ? array_map('intval', $slot['allowed_item_ids']) : [];
+                $poolPrices = [];
+                foreach ($ctx['catalog'] ?? [] as $ci) {
+                    if ((int)$ci['category_id'] !== $catId) continue;
+                    if (!empty($allowedIds) && !in_array((int)$ci['id'], $allowedIds, true)) continue;
+                    $ciVars = $ctx['variants_by_item'][(int)$ci['id']] ?? [];
+                    if (!empty($ciVars)) {
+                        foreach ($ciVars as $v) {
+                            $vp = (float)($v['price'] ?? 0);
+                            if ($vp > 0) $poolPrices[] = $vp;
+                        }
+                    } elseif ((float)$ci['price'] > 0) {
+                        $poolPrices[] = (float)$ci['price'];
+                    }
+                    if (!empty($ci['image_url']) && !in_array($ci['image_url'], $thumbImages, true) && count($thumbImages) < 2) {
+                        $thumbImages[] = $ci['image_url'];
+                    }
+                }
+                if (empty($poolPrices)) {
+                    return null;
+                }
+                $minUnit = round(min($poolPrices), 2);
+                $maxUnit = round(max($poolPrices), 2);
+                $label   = trim((string)($slot['label'] ?? ''));
+                if ($label === '') {
+                    $label = $catsById[$catId]['name'] . ' a elección';
+                }
+
+                $hasChoices        = true;
+                $totalUnits       += $qty;
+                $minOriginalPrice += round($minUnit * $qty, 2);
+                $maxOriginalPrice += round($maxUnit * $qty, 2);
+
+                $vi = [
+                    'item_id'     => 0,
+                    'variant_id'  => null,
+                    'category_id' => $catId,
+                    'qty'         => $qty,
+                    'role'        => 'category_choice',
+                    'label'       => $label,
+                ];
+                if (!empty($allowedIds)) $vi['allowed_item_ids'] = $allowedIds;
+                $validatedItems[] = $vi;
+                $components[] = [
+                    'item_id'     => 0,
+                    'category_id' => $catId,
+                    'variant_id'  => null,
+                    'qty'         => $qty,
+                    'name'        => $label,
+                    'unit_price'  => $minUnit,
+                    'role'        => 'category_choice',
+                    'is_choice'   => true,
+                    'image_url'   => '',
+                ];
+                $summaryParts[] = $qty . '× ' . $label;
+                continue;
+            }
+
             $iid = (int)$slot['item_id'];
             if (!isset($catalogById[$iid])) {
                 return null; // Descartar propuestas que referencien productos inexistentes u ocultos
             }
             $catItem = $catalogById[$iid];
+
+            if ($role === 'any_variant') {
+                $vars = $ctx['variants_by_item'][$iid] ?? [];
+                $vPrices = [];
+                foreach ($vars as $v) {
+                    $vp = (float)($v['price'] ?? 0);
+                    if ($vp > 0) $vPrices[] = $vp;
+                }
+                if (count($vPrices) < 2) {
+                    // Si ya no tiene múltiples variantes, degrada limpiamente a ítem fijo
+                    $role = 'fixed';
+                } else {
+                    $minUnit = round(min($vPrices), 2);
+                    $maxUnit = round(max($vPrices), 2);
+                    $label   = trim((string)($slot['label'] ?? ''));
+                    if ($label === '') {
+                        $label = (string)$catItem['name'] . ' a elección';
+                    }
+                    $hasChoices        = true;
+                    $totalUnits       += $qty;
+                    $minOriginalPrice += round($minUnit * $qty, 2);
+                    $maxOriginalPrice += round($maxUnit * $qty, 2);
+
+                    if ($catItem['image_url'] !== '' && !in_array($catItem['image_url'], $thumbImages, true) && count($thumbImages) < 2) {
+                        $thumbImages[] = $catItem['image_url'];
+                    }
+                    $validatedItems[] = [
+                        'item_id'    => $iid,
+                        'variant_id' => null,
+                        'qty'        => $qty,
+                        'role'       => 'any_variant',
+                        'label'      => $label,
+                    ];
+                    $components[] = [
+                        'item_id'    => $iid,
+                        'variant_id' => null,
+                        'qty'        => $qty,
+                        'name'       => $label,
+                        'unit_price' => $minUnit,
+                        'role'       => 'any_variant',
+                        'is_choice'  => true,
+                        'image_url'  => $catItem['image_url'],
+                    ];
+                    $summaryParts[] = $qty . '× ' . $label;
+                    continue;
+                }
+            }
+
             $varId   = $slot['variant_id'];
             $price   = (float)$catItem['price'];
             $cName   = (string)$catItem['name'];
@@ -1200,17 +1687,18 @@ if (!function_exists('rrbbHydrateComboProposal')) {
                 }
             }
 
-            $role = ($slot['role'] === 'weekly_pizza' && !empty($catItem['is_weekly_pizza'])) ? 'weekly_pizza' : $slot['role'];
-            if ($role === 'weekly_pizza' && empty($ctx['weekly_pizza_id'])) {
-                $role = 'fixed';
+            $effRole = ($role === 'weekly_pizza' && !empty($catItem['is_weekly_pizza'])) ? 'weekly_pizza' : $role;
+            if ($effRole === 'weekly_pizza' && empty($ctx['weekly_pizza_id'])) {
+                $effRole = 'fixed';
             }
-            if ($role === 'weekly_pizza') {
+            if ($effRole === 'weekly_pizza') {
                 $hasWeeklySlot = true;
             }
 
-            $qty = max(1, min(6, (int)$slot['qty']));
-            $totalUnits    += $qty;
-            $originalPrice += round($price * $qty, 2);
+            $totalUnits       += $qty;
+            $linePrice         = round($price * $qty, 2);
+            $minOriginalPrice += $linePrice;
+            $maxOriginalPrice += $linePrice;
 
             if ($catItem['image_url'] !== '' && !in_array($catItem['image_url'], $thumbImages, true) && count($thumbImages) < 2) {
                 $thumbImages[] = $catItem['image_url'];
@@ -1220,7 +1708,7 @@ if (!function_exists('rrbbHydrateComboProposal')) {
                 'item_id'    => $iid,
                 'variant_id' => $varId,
                 'qty'        => $qty,
-                'role'       => $role,
+                'role'       => $effRole,
             ];
             $components[] = [
                 'item_id'    => $iid,
@@ -1228,13 +1716,14 @@ if (!function_exists('rrbbHydrateComboProposal')) {
                 'qty'        => $qty,
                 'name'       => $cName,
                 'unit_price' => round($price, 2),
-                'role'       => $role,
+                'role'       => $effRole,
+                'is_choice'  => false,
                 'image_url'  => $catItem['image_url'],
             ];
             $summaryParts[] = $qty . '× ' . $cName;
         }
 
-        if ($totalUnits < 2 || $originalPrice <= 0.0) {
+        if ($totalUnits < 2 || $minOriginalPrice <= 0.0) {
             return null;
         }
 
@@ -1242,7 +1731,8 @@ if (!function_exists('rrbbHydrateComboProposal')) {
         $rawPct    = isset($raw['discount_percent']) && is_numeric($raw['discount_percent'])
             ? (float)$raw['discount_percent']
             : $targetPct;
-        $pricing   = rrbbComputeComboPricing($originalPrice, $rawPct, $step, $maxPct);
+        $pricing   = rrbbComputeComboPricing($minOriginalPrice, $rawPct, $step, $maxPct);
+        $priceVaries = abs($maxOriginalPrice - $minOriginalPrice) > 0.01;
 
         $desc      = mb_substr(trim((string)($raw['description'] ?? '')), 0, 320, 'UTF-8');
         $badgeText = mb_substr(trim((string)($raw['badge_text'] ?? '')), 0, 60, 'UTF-8');
@@ -1257,6 +1747,8 @@ if (!function_exists('rrbbHydrateComboProposal')) {
             'original_price'             => $pricing['original_price'],
             'combo_price'                => $pricing['combo_price'],
             'savings'                    => $pricing['savings'],
+            'has_choices'                => $hasChoices,
+            'price_varies'               => $priceVaries,
             'items'                      => $validatedItems,
             'components'                 => $components,
             'items_summary'              => implode(' + ', $summaryParts),
@@ -1333,17 +1825,39 @@ if (!function_exists('rrbbGenerateHeuristicComboProposals')) {
             }
         }
 
-        // 2. Combo Pareja / Noche de pizza + bebida
+        // 2. Combo Pareja / Noche de pizza + bebida (a elección si hay variedades)
         if ($topPizza !== null && $topDrink !== null) {
+            $drinkSlot = ['item_id' => $topDrink['id'], 'variant_id' => $topDrink['variant_id'], 'qty' => 2, 'role' => 'fixed'];
+            $drinkDesc = '2 bebidas';
+            if ((int)($topDrink['variant_count'] ?? 0) >= 2) {
+                $drinkSlot = [
+                    'item_id' => $topDrink['id'],
+                    'qty'     => 2,
+                    'role'    => 'any_variant',
+                    'label'   => $topDrink['name'] . ' a elección',
+                ];
+                $drinkDesc = '2 ' . $topDrink['name'] . ' a elección';
+            } elseif (count($bebidas) >= 2) {
+                $drinkCatId = (int)($topDrink['category_id'] ?? 0);
+                if ($drinkCatId > 0) {
+                    $drinkSlot = [
+                        'category_id' => $drinkCatId,
+                        'qty'         => 2,
+                        'role'        => 'category_choice',
+                        'label'       => ($topDrink['category_name'] ?? 'Bebida') . ' a elección',
+                    ];
+                    $drinkDesc = '2 bebidas a elección';
+                }
+            }
             $candidates[] = [
                 'name'             => 'Combo Pareja Clásico',
-                'description'      => 'Nuestra pizza más elegida + 2 bebidas para resolver la cena en un toque.',
+                'description'      => 'Nuestra pizza más elegida + ' . $drinkDesc . ' para resolver la cena en un toque.',
                 'badge_text'       => 'Más elegido',
                 'discount_percent' => $pct,
-                'reason'           => 'Impulsa el adjunto de bebidas sobre la pizza de mayor demanda.',
+                'reason'           => 'Impulsa el adjunto de bebidas dando libertad de elección sobre la pizza de mayor demanda.',
                 'items'            => [
                     ['item_id' => $topPizza['id'], 'variant_id' => $topPizza['variant_id'], 'qty' => 1, 'role' => 'fixed'],
-                    ['item_id' => $topDrink['id'], 'variant_id' => $topDrink['variant_id'], 'qty' => 2, 'role' => 'fixed'],
+                    $drinkSlot,
                 ],
             ];
         }
@@ -1546,6 +2060,7 @@ if (!function_exists('rrbbBuildCompactComboPromptCatalog')) {
                 'p'   => $it['price'],
             ];
             if (!empty($it['variant_id']))      $row['v']  = (int)$it['variant_id'];
+            if ((int)($it['variant_count'] ?? 0) >= 2) $row['mv'] = 1;
             if (!empty($it['is_weekly_pizza'])) $row['wk'] = 1;
             if (!empty($it['sold_count']))      $row['s']  = (int)$it['sold_count'];
             $picked[] = $row;
@@ -1640,6 +2155,13 @@ if (!function_exists('rrbbGenerateCombosWithDeepSeek')) {
             ];
             $existingNames = array_column($ctx['existing_combos'], 'name');
 
+            $compactCats = array_map(static fn(array $c): array => [
+                'id'   => (int)$c['id'],
+                'name' => (string)$c['name'],
+                'role' => (string)$c['role'],
+                'cnt'  => (int)$c['count'],
+            ], $ctx['categories'] ?? []);
+
             $prompt = "Proponé exactamente {$count} combos comerciales distintos para la Carta de Pizzería Arrabbiata (Córdoba, Argentina).\n"
                 . "Objetivo principal: {$goalDesc}.\n"
                 . "Descuento objetivo sugerido: {$targetPct}% (nunca superar {$maxPct}%).\n"
@@ -1647,14 +2169,18 @@ if (!function_exists('rrbbGenerateCombosWithDeepSeek')) {
                 . (!empty($existingNames) ? "Combos ya existentes (evitar repetir nombres/combinaciones): " . implode(', ', $existingNames) . "\n" : '')
                 . "\nReglas ESTRICTAS:\n"
                 . "- Respondé ÚNICAMENTE con un objeto JSON válido con la clave \"combos\" (array).\n"
-                . "- Usá EXCLUSIVAMENTE item_id reales del catálogo provisto (campo \"id\"). No inventes productos ni precios.\n"
+                . "- Usá EXCLUSIVAMENTE item_id o category_id reales del catálogo/categorías provistos. No inventes productos ni precios.\n"
                 . "- Cada combo debe sumar al menos 2 unidades totales.\n"
                 . "- Si usás un ítem con \"wk\":1, poné role=\"weekly_pizza\" y auto_sync_weekly=1.\n"
+                . "- Podés ofrecer productos A ELECCIÓN del cliente de dos formas:\n"
+                . "  1) Ítem con \"mv\":1 (varias variedades): {\"item_id\":ID,\"qty\":2,\"role\":\"any_variant\",\"label\":\"Cerveza a elección\"}.\n"
+                . "  2) Categoría entera (ej. Bebidas/Cervezas): {\"category_id\":CAT_ID,\"qty\":2,\"role\":\"category_choice\",\"label\":\"Bebida a elección\"}.\n"
                 . "- En español rioplatense tentador, breve y claro.\n"
                 . "Formato de cada objeto en \"combos\":\n"
                 . "{\"name\":\"...\",\"description\":\"...\",\"badge_text\":\"máx 2 palabras\",\"discount_percent\":{$targetPct},\"auto_sync_weekly\":0,\"reason\":\"por qué impulsa ventas\",\"items\":[{\"item_id\":123,\"variant_id\":null,\"qty\":1,\"role\":\"fixed\"}]}\n\n"
                 . "Métricas recientes (90d): " . json_encode($salesSummary, JSON_UNESCAPED_UNICODE) . "\n"
-                . "Catálogo (id,n=nombre,cat,r=rol,p=precio,v=variant_id,wk=semanal,s=ventas): " . json_encode($compactCatalog, JSON_UNESCAPED_UNICODE);
+                . "Categorías disponibles: " . json_encode($compactCats, JSON_UNESCAPED_UNICODE) . "\n"
+                . "Catálogo (id,n=nombre,cat,r=rol,p=precio,v=variant_id,mv=varias_variantes,wk=semanal,s=ventas): " . json_encode($compactCatalog, JSON_UNESCAPED_UNICODE);
 
             $messages = [
                 ['role' => 'system', 'content' => 'Sos un consultor gastronómico experto en ingeniería de menú y combos rentables para pizzerías artesanales argentinas. Respondés únicamente con JSON válido.'],

@@ -147,7 +147,8 @@ try {
         }
 
         if ($comboId > 0) {
-            $cRes = rrbbResolveComboForCheckout($pdo, $comboId, $current_day_es, $current_time);
+            $selectedChoices = is_array($line['comboChoices'] ?? null) ? $line['comboChoices'] : null;
+            $cRes = rrbbResolveComboForCheckout($pdo, $comboId, $current_day_es, $current_time, $selectedChoices);
             if (empty($cRes['ok']) || empty($cRes['combo'])) {
                 cartaMpFail((string)($cRes['error'] ?? 'Uno de los combos ya no está disponible.'));
             }
@@ -172,7 +173,7 @@ try {
                 'currency_id' => 'ARS',
             ];
 
-            $storedItems[] = [
+            $storedEntry = [
                 'item_id'    => 0,
                 'combo_id'   => $comboId,
                 'variant_id' => null,
@@ -180,6 +181,22 @@ try {
                 'qty'        => $qty,
                 'price'      => $unitPrice,
             ];
+            if (!empty($selectedChoices)) {
+                $sanitizedChoices = [];
+                foreach ($selectedChoices as $sc) {
+                    if (!is_array($sc)) continue;
+                    $sanitizedChoices[] = [
+                        'slot_index' => (int)($sc['slot_index'] ?? 0),
+                        'item_id'    => (int)($sc['item_id'] ?? 0),
+                        'variant_id' => !empty($sc['variant_id']) ? (int)$sc['variant_id'] : null,
+                        'qty'        => (int)($sc['qty'] ?? 0),
+                    ];
+                }
+                if (!empty($sanitizedChoices)) {
+                    $storedEntry['combo_choices'] = $sanitizedChoices;
+                }
+            }
+            $storedItems[] = $storedEntry;
 
             $waItemsLines .= "- 🎁 {$displayName}{$discTag} x{$qty}: $" . fmtArs($lineTotal) . "\n";
             continue;

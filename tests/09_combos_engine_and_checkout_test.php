@@ -280,4 +280,121 @@ rrbb_test_assert_equals(1, count($parsedEs), 'Spanish alias + name-fallback comb
 rrbb_test_assert_equals('Combo Tiramisú y Birra', $parsedEs[0]['name'], 'Spanish nombre alias mismatch');
 rrbb_test_assert_equals(18000.0, $parsedEs[0]['original_price'], 'Name-matched combo original price mismatch');
 
+// 10. Combos "a elección": any_variant (e.g., 2× Birra Artesanal in Pinta/Lata)
+$saveAnyVar = rrbbSaveCombo($pdo, [
+    'name'             => 'Pizza + 2 Birras a elección',
+    'description'      => 'Elegí entre pinta o lata para cada cerveza.',
+    'discount_percent' => 10,
+    'is_active'        => 1,
+    'items'            => [
+        ['item_id' => 1, 'variant_id' => null, 'qty' => 1, 'role' => 'fixed'],
+        ['item_id' => 5, 'variant_id' => null, 'qty' => 2, 'role' => 'any_variant', 'label' => 'Cerveza'],
+    ],
+]);
+rrbb_test_assert(!empty($saveAnyVar['ok']), 'Saving any_variant combo must succeed');
+$anyVarComboId = (int)$saveAnyVar['id'];
+
+$snapAny = rrbbLoadCartaCatalogSnapshot($pdo, 'Viernes', '21:00:00');
+$resolvedAnyList = rrbbResolveActiveCartaCombos($pdo, $snapAny['categories'], $snapAny['items_by_cat'], $snapAny['variants_by_item'], 'Viernes', '21:00:00', false);
+$resolvedAny = null;
+foreach ($resolvedAnyList as $rc) {
+    if ((int)$rc['id'] === $anyVarComboId) { $resolvedAny = $rc; break; }
+}
+rrbb_test_assert($resolvedAny !== null, 'any_variant combo must resolve in public Carta');
+rrbb_test_assert_equals(true, $resolvedAny['has_choices'], 'any_variant combo must set has_choices=true');
+rrbb_test_assert_equals(true, $resolvedAny['price_varies'], 'any_variant combo with different variant prices must set price_varies=true');
+// 12000 + 2*3200 = 18400 (min); 12000 + 2*4000 = 20000 (max)
+rrbb_test_assert_equals(18400.0, $resolvedAny['original_price'], 'any_variant min original_price mismatch');
+rrbb_test_assert_equals(20000.0, $resolvedAny['max_original_price'], 'any_variant max_original_price mismatch');
+
+$chkAnyMissing = rrbbResolveComboForCheckout($pdo, $anyVarComboId, 'Viernes', '21:00:00', null);
+rrbb_test_assert(empty($chkAnyMissing['ok']), 'Checkout must reject any_variant combo without choices');
+
+$chkAnyIncomplete = rrbbResolveComboForCheckout($pdo, $anyVarComboId, 'Viernes', '21:00:00', [
+    ['slot_index' => 1, 'item_id' => 5, 'variant_id' => 10, 'qty' => 1],
+]);
+rrbb_test_assert(empty($chkAnyIncomplete['ok']), 'Checkout must reject incomplete any_variant choice (1/2)');
+
+$chkAnyBadVar = rrbbResolveComboForCheckout($pdo, $anyVarComboId, 'Viernes', '21:00:00', [
+    ['slot_index' => 1, 'item_id' => 5, 'variant_id' => 999, 'qty' => 2],
+]);
+rrbb_test_assert(empty($chkAnyBadVar['ok']), 'Checkout must reject invalid variant_id');
+
+$chkAnyMixed = rrbbResolveComboForCheckout($pdo, $anyVarComboId, 'Viernes', '21:00:00', [
+    ['slot_index' => 1, 'item_id' => 5, 'variant_id' => 10, 'qty' => 1],
+    ['slot_index' => 1, 'item_id' => 5, 'variant_id' => 11, 'qty' => 1],
+]);
+rrbb_test_assert(!empty($chkAnyMixed['ok']), 'Checkout must accept valid mixed any_variant choices (1 Pinta + 1 Lata)');
+// 12000 + 4000 + 3200 = 19200; 10% off = 17280 rounded to 100 => 17300
+rrbb_test_assert_equals(19200.0, $chkAnyMixed['combo']['original_price'], 'Mixed choice original_price must sum selected variant prices');
+rrbb_test_assert_equals(17300.0, $chkAnyMixed['combo']['combo_price'], 'Mixed choice combo_price must apply discount server-side');
+
+// 11. Combos "a elección": category_choice with allowed_item_ids restriction
+$pdo->exec("
+    INSERT INTO menu_items (id, name, price, category_id, image_url, description, is_visible, display_order)
+    VALUES
+      (8, 'Agua con gas', 2000, 2, '/Uploads/agua.webp', '500ml.', 1, 2),
+      (9, 'Gaseosa Cola', 2500, 2, '/Uploads/cola.webp', '500ml.', 1, 3)
+");
+$saveCatChoice = rrbbSaveCombo($pdo, [
+    'name'             => 'Pizza + Bebida seleccionada',
+    'description'      => 'Elegí entre Birra o Gaseosa.',
+    'discount_percent' => 10,
+    'is_active'        => 1,
+    'items'            => [
+        ['item_id' => 1, 'variant_id' => null, 'qty' => 1, 'role' => 'fixed'],
+        ['role' => 'category_choice', 'category_id' => 2, 'qty' => 1, 'label' => 'Bebida', 'allowed_item_ids' => [5, 9]],
+    ],
+]);
+rrbb_test_assert(!empty($saveCatChoice['ok']), 'Saving category_choice combo must succeed');
+$catChoiceComboId = (int)$saveCatChoice['id'];
+
+$chkCatOk = rrbbResolveComboForCheckout($pdo, $catChoiceComboId, 'Viernes', '21:00:00', [
+    ['slot_index' => 1, 'item_id' => 9, 'variant_id' => null, 'qty' => 1],
+]);
+rrbb_test_assert(!empty($chkCatOk['ok']), 'Checkout must accept allowed category_choice item');
+// 12000 + 2500 = 14500; 10% off = 13050 rounded to 100 => 13100
+rrbb_test_assert_equals(14500.0, $chkCatOk['combo']['original_price'], 'category_choice original_price mismatch');
+rrbb_test_assert_equals(13100.0, $chkCatOk['combo']['combo_price'], 'category_choice combo_price mismatch');
+
+$chkCatDisallowed = rrbbResolveComboForCheckout($pdo, $catChoiceComboId, 'Viernes', '21:00:00', [
+    ['slot_index' => 1, 'item_id' => 8, 'variant_id' => null, 'qty' => 1],
+]);
+rrbb_test_assert(empty($chkCatDisallowed['ok']), 'Checkout must reject item excluded by allowed_item_ids');
+
+// 12. AI parser supports any_variant and category_choice, rejects invalid category_id
+$ctxChoice = rrbbBuildComboGenerationContext($pdo);
+$aiChoiceJson = json_encode([
+    'combos' => [
+        [
+            'name' => 'Combo Birras a elección IA',
+            'discount_percent' => 10,
+            'items' => [
+                ['item_id' => 1, 'qty' => 1, 'role' => 'fixed'],
+                ['item_id' => 5, 'qty' => 2, 'role' => 'any_variant', 'label' => 'Cerveza'],
+            ],
+        ],
+        [
+            'name' => 'Combo Categoría Bebidas IA',
+            'discount_percent' => 10,
+            'items' => [
+                ['item_id' => 1, 'qty' => 1, 'role' => 'fixed'],
+                ['role' => 'category_choice', 'category_id' => 2, 'qty' => 1, 'label' => 'Bebida'],
+            ],
+        ],
+        [
+            'name' => 'Combo Categoría Inexistente',
+            'discount_percent' => 10,
+            'items' => [
+                ['item_id' => 1, 'qty' => 1, 'role' => 'fixed'],
+                ['role' => 'category_choice', 'category_id' => 9999, 'qty' => 1, 'label' => 'Fantasma'],
+            ],
+        ],
+    ],
+], JSON_UNESCAPED_UNICODE);
+$parsedChoices = rrbbParseAndValidateAiCombos($aiChoiceJson, $ctxChoice, ['count' => 5, 'discount_percent' => 10]);
+rrbb_test_assert_equals(2, count($parsedChoices), 'AI parser must keep valid any_variant + category_choice and drop invalid category_id');
+rrbb_test_assert_equals(true, !empty($parsedChoices[0]['has_choices']), 'Parsed any_variant proposal must set has_choices=true');
+rrbb_test_assert_equals(true, !empty($parsedChoices[1]['has_choices']), 'Parsed category_choice proposal must set has_choices=true');
+
 echo "09_combos_engine_and_checkout_test: OK\n";

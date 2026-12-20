@@ -24,6 +24,13 @@ $__c_orders  = (int)($__c_sales['order_count'] ?? 0);
 $__c_avg_tkt = (float)($__c_sales['avg_ticket'] ?? 0);
 $__c_weekly  = $__c_ctx['weekly_pizza'] ?? null;
 
+$__c_categories_js = array_values(array_map(static fn(array $c): array => [
+    'id'    => (int)$c['id'],
+    'name'  => (string)$c['name'],
+    'role'  => (string)$c['role'],
+    'count' => (int)$c['count'],
+], $__c_ctx['categories'] ?? []));
+
 $__c_catalog_js = array_map(static function (array $it) use ($__c_ctx): array {
     $iid  = (int)$it['id'];
     $vars = [];
@@ -37,6 +44,7 @@ $__c_catalog_js = array_map(static function (array $it) use ($__c_ctx): array {
     return [
         'id'              => $iid,
         'name'            => (string)$it['name'],
+        'category_id'     => (int)($it['category_id'] ?? 0),
         'category_name'   => (string)$it['category_name'],
         'cat_role'        => (string)$it['cat_role'],
         'price'           => round((float)$it['price'], 2),
@@ -158,6 +166,8 @@ $__fmt_combo_ars = static function ($amount): string {
     background: var(--blanco); margin-bottom: 8px;
 }
 .cb-slot-row select, .cb-slot-row input { width: 100%; padding: 6px 8px; font-size: 13px; }
+.cb-slot-label { grid-column: 1 / 3; border: 1.5px solid #93c5fd !important; background: #f8fbff !important; border-radius: 6px; }
+.cb-slot-filter-btn { grid-column: 3 / -1; justify-self: start; }
 .cb-saved-list { display: flex; flex-direction: column; gap: 10px; }
 .cb-saved-item {
     display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
@@ -293,7 +303,7 @@ $__fmt_combo_ars = static function ($amount): string {
 
         <div class="cb-field">
             <label for="cb-ai-prompt">Indicación opcional para la IA</label>
-            <input type="text" id="cb-ai-prompt" maxlength="280" placeholder="Ej.: priorizar opciones vegetarianas para el finde o armar un combo con cerveza y postre">
+            <input type="text" id="cb-ai-prompt" maxlength="280" placeholder="Ej.: armá combos con pizza + 2 cervezas a elección para compartir">
         </div>
 
         <label class="cb-check" style="margin-bottom:12px;">
@@ -488,6 +498,7 @@ $__fmt_combo_ars = static function ($amount): string {
 (function () {
     const CSRF = <?php echo json_encode($__c_csrf, JSON_UNESCAPED_UNICODE); ?>;
     const CATALOG = <?php echo json_encode($__c_catalog_js, JSON_UNESCAPED_UNICODE); ?> || [];
+    const CATEGORIES = <?php echo json_encode($__c_categories_js, JSON_UNESCAPED_UNICODE); ?> || [];
     const EXISTING = <?php echo json_encode($__c_existing_js, JSON_UNESCAPED_UNICODE); ?> || {};
     const ROUND_STEP = <?php echo (int)$__c_cfg['price_rounding_step']; ?>;
     const MAX_PCT = <?php echo json_encode((float)$__c_cfg['max_discount_percent']); ?>;
@@ -495,6 +506,8 @@ $__fmt_combo_ars = static function ($amount): string {
 
     const catalogById = {};
     CATALOG.forEach(it => { catalogById[String(it.id)] = it; });
+    const catsById = {};
+    CATEGORIES.forEach(c => { catsById[String(c.id)] = c; });
 
     function esc(s) {
         return String(s ?? '')
@@ -534,7 +547,7 @@ $__fmt_combo_ars = static function ($amount): string {
     const prevNew = document.getElementById('cb-prev-new');
     const prevSave = document.getElementById('cb-prev-save');
 
-    function populateVariantSelect(varSel, itemId, selectedVarId) {
+    function populateVariantSelect(varSel, itemId, selectedVarId, isAnyVariant) {
         const item = catalogById[String(itemId)];
         varSel.innerHTML = '';
         if (!item || !Array.isArray(item.variants) || !item.variants.length) {
@@ -546,40 +559,126 @@ $__fmt_combo_ars = static function ($amount): string {
             return;
         }
         varSel.disabled = false;
+        if (item.variants.length >= 2) {
+            const anyOpt = document.createElement('option');
+            anyOpt.value = 'ANY';
+            anyOpt.textContent = '✨ A elección del cliente (cualquier variante)';
+            if (isAnyVariant) anyOpt.selected = true;
+            varSel.appendChild(anyOpt);
+        }
         item.variants.forEach((v, idx) => {
             const opt = document.createElement('option');
             opt.value = String(v.id);
             opt.textContent = v.name + ' ($' + fmtArs(v.price) + ')';
-            if (selectedVarId && String(v.id) === String(selectedVarId)) {
+            if (!isAnyVariant && selectedVarId && String(v.id) === String(selectedVarId)) {
                 opt.selected = true;
-            } else if (!selectedVarId && idx === 0) {
+            } else if (!isAnyVariant && !selectedVarId && idx === 0 && item.variants.length < 2) {
                 opt.selected = true;
             }
             varSel.appendChild(opt);
         });
     }
 
+    function buildAllowedFilterPanel(panelEl, toggleBtn, catId, preAllowedIds) {
+        panelEl.innerHTML = '';
+        const itemsInCat = CATALOG.filter(it => Number(it.category_id) === Number(catId));
+        if (!itemsInCat.length) {
+            toggleBtn.style.display = 'none';
+            return;
+        }
+        toggleBtn.style.display = '';
+        const hasSubset = Array.isArray(preAllowedIds) && preAllowedIds.length > 0;
+        const allowedSet = new Set(hasSubset ? preAllowedIds.map(Number) : []);
+
+        const updateBtnLabel = () => {
+            const checked = panelEl.querySelectorAll('input[type="checkbox"]:checked').length;
+            toggleBtn.textContent = checked === itemsInCat.length
+                ? 'Filtrar (' + checked + '/' + itemsInCat.length + ' todas)'
+                : 'Filtrar (' + checked + '/' + itemsInCat.length + ')';
+        };
+
+        itemsInCat.forEach(it => {
+            const lbl = document.createElement('label');
+            lbl.style.cssText = 'display:inline-flex;align-items:center;gap:5px;font-size:12px;margin:2px 8px 2px 0;cursor:pointer;';
+            const chk = document.createElement('input');
+            chk.type = 'checkbox';
+            chk.value = String(it.id);
+            chk.checked = !hasSubset || allowedSet.has(Number(it.id));
+            chk.addEventListener('change', () => {
+                updateBtnLabel();
+                refreshManualPreview();
+            });
+            lbl.appendChild(chk);
+            lbl.appendChild(document.createTextNode(it.name + ' ($' + fmtArs(it.price) + ')'));
+            panelEl.appendChild(lbl);
+        });
+        updateBtnLabel();
+    }
+
     function addSlotRow(data) {
+        const isCatInit = Boolean(data && data.role === 'category_choice' && Number(data.category_id) > 0);
+        const isAnyInit = Boolean(data && data.role === 'any_variant');
+
         const row = document.createElement('div');
         row.className = 'cb-slot-row';
+        row.style.flexWrap = 'wrap';
 
         const itemSel = document.createElement('select');
-        itemSel.setAttribute('aria-label', 'Producto del combo');
+        itemSel.setAttribute('aria-label', 'Producto o categoría del combo');
         const ph = document.createElement('option');
         ph.value = '';
-        ph.textContent = 'Elegir producto...';
+        ph.textContent = 'Elegir producto o categoría...';
         itemSel.appendChild(ph);
+
+        if (CATEGORIES.length) {
+            const grpCats = document.createElement('optgroup');
+            grpCats.label = '📂 Categoría a elección del cliente';
+            CATEGORIES.forEach(c => {
+                const opt = document.createElement('option');
+                opt.value = 'cat:' + c.id;
+                opt.textContent = c.name + ' a elección (' + c.count + ' opc.)';
+                if (isCatInit && Number(data.category_id) === Number(c.id)) opt.selected = true;
+                grpCats.appendChild(opt);
+            });
+            itemSel.appendChild(grpCats);
+        }
+
+        const grpItems = document.createElement('optgroup');
+        grpItems.label = '🍕 Productos específicos';
         CATALOG.forEach(it => {
             const opt = document.createElement('option');
             opt.value = String(it.id);
-            opt.textContent = (it.is_weekly_pizza ? '★ ' : '') + it.name + ' · ' + it.category_name + ' ($' + fmtArs(it.price) + ')';
-            if (data && String(data.item_id) === String(it.id)) opt.selected = true;
-            itemSel.appendChild(opt);
+            const mvTag = (Array.isArray(it.variants) && it.variants.length >= 2) ? ' · ' + it.variants.length + ' var.' : '';
+            opt.textContent = (it.is_weekly_pizza ? '★ ' : '') + it.name + ' · ' + it.category_name + ' ($' + fmtArs(it.price) + mvTag + ')';
+            if (!isCatInit && data && String(data.item_id) === String(it.id)) opt.selected = true;
+            grpItems.appendChild(opt);
         });
+        itemSel.appendChild(grpItems);
 
         const varSel = document.createElement('select');
         varSel.setAttribute('aria-label', 'Variante');
-        populateVariantSelect(varSel, data ? data.item_id : '', data ? data.variant_id : '');
+        populateVariantSelect(varSel, isCatInit ? '' : (data ? data.item_id : ''), data ? data.variant_id : '', isAnyInit);
+
+        const labelInp = document.createElement('input');
+        labelInp.type = 'text';
+        labelInp.className = 'cb-slot-label';
+        labelInp.maxLength = 80;
+        labelInp.placeholder = 'Etiqueta (ej. Cerveza a elección)';
+        labelInp.value = (data && data.label) ? String(data.label) : '';
+        labelInp.setAttribute('aria-label', 'Etiqueta visible de la elección');
+
+        const filterBtn = document.createElement('button');
+        filterBtn.type = 'button';
+        filterBtn.className = 'cb-btn cb-btn--sm cb-btn--muted cb-slot-filter-btn';
+        filterBtn.textContent = 'Filtrar';
+
+        const filterPanel = document.createElement('div');
+        filterPanel.className = 'cb-slot-filter-panel';
+        filterPanel.style.cssText = 'display:none;grid-column:1 / -1;background:#fffbeb;border:1px solid #fcd34d;border-radius:6px;padding:6px 8px;margin-top:4px;';
+
+        filterBtn.addEventListener('click', () => {
+            filterPanel.style.display = filterPanel.style.display === 'none' ? 'block' : 'none';
+        });
 
         const qtyInp = document.createElement('input');
         qtyInp.type = 'number';
@@ -607,16 +706,59 @@ $__fmt_combo_ars = static function ($amount): string {
             refreshManualPreview();
         });
 
-        itemSel.addEventListener('change', () => {
-            populateVariantSelect(varSel, itemSel.value, '');
-            const it = catalogById[String(itemSel.value)];
-            if (it && it.is_weekly_pizza) {
-                wkChk.checked = true;
-                document.getElementById('cb-f-sync-weekly').checked = true;
+        const syncSlotMode = (keepPreAllowed) => {
+            const val = itemSel.value || '';
+            const isCat = val.startsWith('cat:');
+            if (isCat) {
+                const catId = parseInt(val.slice(4), 10);
+                varSel.style.display = 'none';
+                varSel.disabled = true;
+                wkLbl.style.display = 'none';
+                wkChk.checked = false;
+                labelInp.style.display = '';
+                if (!labelInp.value.trim() && catsById[String(catId)]) {
+                    labelInp.value = catsById[String(catId)].name + ' a elección';
+                }
+                buildAllowedFilterPanel(filterPanel, filterBtn, catId, keepPreAllowed ? (data ? data.allowed_item_ids : null) : null);
+            } else {
+                const isAny = varSel.value === 'ANY';
+                varSel.style.display = '';
+                filterBtn.style.display = 'none';
+                filterPanel.style.display = 'none';
+                filterPanel.innerHTML = '';
+                labelInp.style.display = isAny ? '' : 'none';
+                wkLbl.style.display = isAny ? 'none' : 'inline-flex';
+                if (isAny) {
+                    wkChk.checked = false;
+                    const it = catalogById[String(val)];
+                    if (!labelInp.value.trim() && it) {
+                        labelInp.value = it.name + ' a elección';
+                    }
+                }
             }
+        };
+
+        itemSel.addEventListener('change', () => {
+            const val = itemSel.value || '';
+            if (!val.startsWith('cat:')) {
+                populateVariantSelect(varSel, val, '', false);
+                const it = catalogById[String(val)];
+                if (it && it.is_weekly_pizza) {
+                    wkChk.checked = true;
+                    document.getElementById('cb-f-sync-weekly').checked = true;
+                }
+                labelInp.value = '';
+            } else {
+                const catId = parseInt(val.slice(4), 10);
+                labelInp.value = catsById[String(catId)] ? (catsById[String(catId)].name + ' a elección') : '';
+            }
+            syncSlotMode(false);
             refreshManualPreview();
         });
-        varSel.addEventListener('change', refreshManualPreview);
+        varSel.addEventListener('change', () => {
+            syncSlotMode(false);
+            refreshManualPreview();
+        });
         qtyInp.addEventListener('input', refreshManualPreview);
         wkChk.addEventListener('change', () => {
             if (wkChk.checked) document.getElementById('cb-f-sync-weekly').checked = true;
@@ -628,6 +770,10 @@ $__fmt_combo_ars = static function ($amount): string {
         row.appendChild(qtyInp);
         row.appendChild(wkLbl);
         row.appendChild(delBtn);
+        row.appendChild(labelInp);
+        row.appendChild(filterBtn);
+        row.appendChild(filterPanel);
+        syncSlotMode(true);
         slotsWrap.appendChild(row);
         refreshManualPreview();
     }
@@ -636,34 +782,96 @@ $__fmt_combo_ars = static function ($amount): string {
         const out = [];
         slotsWrap.querySelectorAll('.cb-slot-row').forEach(row => {
             const sels = row.querySelectorAll('select');
-            const itemId = parseInt(sels[0]?.value || '0', 10);
-            const varId = sels[1] && !sels[1].disabled && sels[1].value ? parseInt(sels[1].value, 10) : null;
+            const originVal = sels[0]?.value || '';
             const qty = Math.max(1, Math.min(6, parseInt(row.querySelector('input[type="number"]')?.value || '1', 10)));
-            const isWk = Boolean(row.querySelector('.cb-slot-weekly')?.checked);
-            if (itemId > 0) {
-                out.push({ item_id: itemId, variant_id: varId, qty: qty, role: isWk ? 'weekly_pizza' : 'fixed' });
+            const label = (row.querySelector('.cb-slot-label')?.value || '').trim();
+
+            if (originVal.startsWith('cat:')) {
+                const catId = parseInt(originVal.slice(4), 10);
+                if (catId <= 0) return;
+                const allChecks = row.querySelectorAll('.cb-slot-filter-panel input[type="checkbox"]');
+                const checkedIds = [];
+                allChecks.forEach(chk => {
+                    if (chk.checked) checkedIds.push(parseInt(chk.value, 10));
+                });
+                const slotObj = {
+                    category_id: catId,
+                    qty: qty,
+                    role: 'category_choice'
+                };
+                if (label) slotObj.label = label;
+                if (allChecks.length > 0 && checkedIds.length > 0 && checkedIds.length < allChecks.length) {
+                    slotObj.allowed_item_ids = checkedIds;
+                }
+                out.push(slotObj);
+                return;
             }
+
+            const itemId = parseInt(originVal || '0', 10);
+            if (itemId <= 0) return;
+            const varSel = sels[1];
+            if (varSel && !varSel.disabled && varSel.value === 'ANY') {
+                const slotObj = { item_id: itemId, variant_id: null, qty: qty, role: 'any_variant' };
+                if (label) slotObj.label = label;
+                out.push(slotObj);
+                return;
+            }
+
+            const varId = varSel && !varSel.disabled && varSel.value ? parseInt(varSel.value, 10) : null;
+            const isWk = Boolean(row.querySelector('.cb-slot-weekly')?.checked);
+            out.push({ item_id: itemId, variant_id: varId, qty: qty, role: isWk ? 'weekly_pizza' : 'fixed' });
         });
         return out;
     }
 
     function refreshManualPreview() {
         const slots = collectSlots();
-        let orig = 0;
+        let minOrig = 0;
+        let maxOrig = 0;
         slots.forEach(s => {
+            if (s.role === 'category_choice') {
+                const allowedSet = Array.isArray(s.allowed_item_ids) && s.allowed_item_ids.length
+                    ? new Set(s.allowed_item_ids.map(Number))
+                    : null;
+                const prices = [];
+                CATALOG.forEach(it => {
+                    if (Number(it.category_id) !== Number(s.category_id)) return;
+                    if (allowedSet && !allowedSet.has(Number(it.id))) return;
+                    if (Array.isArray(it.variants) && it.variants.length) {
+                        it.variants.forEach(v => { if (Number(v.price) > 0) prices.push(Number(v.price)); });
+                    } else if (Number(it.price) > 0) {
+                        prices.push(Number(it.price));
+                    }
+                });
+                if (prices.length) {
+                    minOrig += Math.min(...prices) * s.qty;
+                    maxOrig += Math.max(...prices) * s.qty;
+                }
+                return;
+            }
             const it = catalogById[String(s.item_id)];
             if (!it) return;
+            if (s.role === 'any_variant' && Array.isArray(it.variants) && it.variants.length) {
+                const vp = it.variants.map(v => Number(v.price)).filter(n => n > 0);
+                if (vp.length) {
+                    minOrig += Math.min(...vp) * s.qty;
+                    maxOrig += Math.max(...vp) * s.qty;
+                    return;
+                }
+            }
             let p = Number(it.price) || 0;
             if (s.variant_id && Array.isArray(it.variants)) {
                 const vf = it.variants.find(v => Number(v.id) === Number(s.variant_id));
                 if (vf) p = Number(vf.price) || p;
             }
-            orig += p * s.qty;
+            minOrig += p * s.qty;
+            maxOrig += p * s.qty;
         });
-        const pr = calcPricing(orig, pctInput ? pctInput.value : DEF_PCT);
-        if (prevOld) prevOld.textContent = '$' + fmtArs(pr.orig);
-        if (prevNew) prevNew.textContent = '$' + fmtArs(pr.final);
-        if (prevSave) prevSave.textContent = 'Ahorro: $' + fmtArs(pr.savings) + ' (' + pr.effPct + '% OFF)';
+        const pr = calcPricing(minOrig, pctInput ? pctInput.value : DEF_PCT);
+        const varies = Math.abs(maxOrig - minOrig) > 0.01;
+        if (prevOld) prevOld.textContent = (varies ? 'Desde ' : '') + '$' + fmtArs(pr.orig);
+        if (prevNew) prevNew.textContent = (varies ? 'Desde ' : '') + '$' + fmtArs(pr.final);
+        if (prevSave) prevSave.textContent = 'Ahorro: ' + (varies ? 'desde ' : '') + '$' + fmtArs(pr.savings) + ' (' + pr.effPct + '% OFF)';
     }
 
     function resetManualForm() {
