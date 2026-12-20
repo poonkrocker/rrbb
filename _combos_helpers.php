@@ -279,7 +279,7 @@ if (!function_exists('rrbbNormalizeComboItemsPayload')) {
         $merged = [];
         foreach ($rawItems as $row) {
             if (!is_array($row)) continue;
-            $itemId = (int)($row['item_id'] ?? $row['id'] ?? 0);
+            $itemId = (int)($row['item_id'] ?? $row['id'] ?? $row['product_id'] ?? 0);
             if ($itemId <= 0) continue;
 
             $varRaw    = $row['variant_id'] ?? null;
@@ -289,7 +289,7 @@ if (!function_exists('rrbbNormalizeComboItemsPayload')) {
                 if ($vClean > 0) $variantId = $vClean;
             }
 
-            $qty = max(1, min(6, (int)($row['qty'] ?? $row['quantity'] ?? 1)));
+            $qty = max(1, min(6, (int)($row['qty'] ?? $row['quantity'] ?? $row['cantidad'] ?? 1)));
 
             $roleRaw = strtolower(trim((string)($row['role'] ?? 'fixed')));
             $role    = ($roleRaw === 'weekly_pizza') ? 'weekly_pizza' : 'fixed';
@@ -1124,11 +1124,41 @@ if (!function_exists('rrbbHydrateComboProposal')) {
         $maxPct      = (float)($cfg['max_discount_percent'] ?? 35.0);
         $step        = (int)($cfg['price_rounding_step'] ?? 100);
 
-        $name = trim(preg_replace('/\s+/u', ' ', (string)($raw['name'] ?? '')) ?? '');
+        $name = trim(preg_replace('/\s+/u', ' ', (string)($raw['name'] ?? $raw['nombre'] ?? '')) ?? '');
         $name = mb_substr($name, 0, 160, 'UTF-8');
         if (mb_strlen($name, 'UTF-8') < 2) return null;
 
-        $normItems = rrbbNormalizeComboItemsPayload($raw['items'] ?? []);
+        $rawItemsList = $raw['items'] ?? $raw['productos'] ?? $raw['products'] ?? $raw['componentes'] ?? [];
+        if (is_string($rawItemsList)) {
+            $decItems     = json_decode($rawItemsList, true);
+            $rawItemsList = is_array($decItems) ? $decItems : [];
+        }
+        $catalogByNormName = [];
+        foreach ($catalogById as $cid => $cEntry) {
+            $normLbl = rrbbFilterNormStr((string)($cEntry['name'] ?? ''));
+            if ($normLbl !== '' && !isset($catalogByNormName[$normLbl])) {
+                $catalogByNormName[$normLbl] = (int)$cid;
+            }
+        }
+        $resolvedRawItems = [];
+        if (is_array($rawItemsList)) {
+            foreach ($rawItemsList as $ri) {
+                if (!is_array($ri)) continue;
+                $iidCand = (int)($ri['item_id'] ?? $ri['id'] ?? $ri['product_id'] ?? 0);
+                if ($iidCand <= 0 || !isset($catalogById[$iidCand])) {
+                    $nmCand = trim((string)($ri['name'] ?? $ri['nombre'] ?? ''));
+                    if ($nmCand !== '') {
+                        $normCand = rrbbFilterNormStr($nmCand);
+                        if ($normCand !== '' && isset($catalogByNormName[$normCand])) {
+                            $ri['item_id'] = $catalogByNormName[$normCand];
+                        }
+                    }
+                }
+                $resolvedRawItems[] = $ri;
+            }
+        }
+
+        $normItems = rrbbNormalizeComboItemsPayload($resolvedRawItems);
         if (empty($normItems)) return null;
 
         $totalUnits     = 0;
@@ -1422,15 +1452,61 @@ if (!function_exists('rrbbGenerateHeuristicComboProposals')) {
     }
 }
 
+if (!function_exists('rrbbExtractJsonFromLlmText')) {
+    /**
+     * Extrae y decodifica JSON devuelto por un LLM aunque incluya BOM, fences ```json o texto alrededor.
+     */
+    function rrbbExtractJsonFromLlmText(string $raw): ?array {
+        $s = trim($raw);
+        if ($s === '') return null;
+        // Quitar posible BOM UTF-8
+        $s = preg_replace('/^\xEF\xBB\xBF/', '', $s) ?? $s;
+        // Quitar fences markdown ```json ... ```
+        $s = preg_replace('/^\s*```(?:json)?\s*|\s*```\s*$/i', '', trim($s)) ?? trim($s);
+
+        $decoded = json_decode($s, true);
+        if (is_array($decoded)) {
+            return $decoded;
+        }
+
+        // Buscar bloque {...} más externo
+        $firstObj = strpos($s, '{');
+        $lastObj  = strrpos($s, '}');
+        if ($firstObj !== false && $lastObj !== false && $lastObj > $firstObj) {
+            $slice   = substr($s, $firstObj, $lastObj - $firstObj + 1);
+            $decoded = json_decode($slice, true);
+            if (is_array($decoded)) {
+                return $decoded;
+            }
+        }
+
+        // Buscar bloque [...] más externo
+        $firstArr = strpos($s, '[');
+        $lastArr  = strrpos($s, ']');
+        if ($firstArr !== false && $lastArr !== false && $lastArr > $firstArr) {
+            $slice   = substr($s, $firstArr, $lastArr - $firstArr + 1);
+            $decoded = json_decode($slice, true);
+            if (is_array($decoded)) {
+                return $decoded;
+            }
+        }
+
+        return null;
+    }
+}
+
 if (!function_exists('rrbbParseAndValidateAiCombos')) {
     function rrbbParseAndValidateAiCombos(string $rawContent, array $ctx, array $opts = []): array {
-        $clean = preg_replace('/^\s*```(?:json)?\s*|\s*```\s*$/i', '', trim($rawContent)) ?? trim($rawContent);
-        $decoded = json_decode($clean, true);
+        $decoded = rrbbExtractJsonFromLlmText($rawContent);
         if (!is_array($decoded)) {
             return [];
         }
 
-        $list = $decoded['combos'] ?? (isset($decoded[0]) ? $decoded : []);
+        $list = $decoded['combos']
+            ?? $decoded['propuestas']
+            ?? $decoded['proposals']
+            ?? $decoded['data']
+            ?? (isset($decoded[0]) ? $decoded : []);
         if (!is_array($list)) {
             return [];
         }
@@ -1454,11 +1530,56 @@ if (!function_exists('rrbbParseAndValidateAiCombos')) {
     }
 }
 
+if (!function_exists('rrbbBuildCompactComboPromptCatalog')) {
+    function rrbbBuildCompactComboPromptCatalog(array $ctx, int $limit = 60): array {
+        $picked = [];
+        $seen   = [];
+        $addItem = static function (array $it) use (&$picked, &$seen, $limit): void {
+            $iid = (int)($it['id'] ?? 0);
+            if ($iid <= 0 || isset($seen[$iid]) || count($picked) >= $limit) return;
+            $seen[$iid] = true;
+            $row = [
+                'id'  => $iid,
+                'n'   => (string)$it['name'],
+                'cat' => (string)$it['category_name'],
+                'r'   => (string)$it['cat_role'],
+                'p'   => $it['price'],
+            ];
+            if (!empty($it['variant_id']))      $row['v']  = (int)$it['variant_id'];
+            if (!empty($it['is_weekly_pizza'])) $row['wk'] = 1;
+            if (!empty($it['sold_count']))      $row['s']  = (int)$it['sold_count'];
+            $picked[] = $row;
+        };
+
+        // Priorizar Pizza de la Semana, luego categorías complementarias y pizzas ordenadas por ventas
+        if (!empty($ctx['weekly_pizza']) && is_array($ctx['weekly_pizza'])) {
+            $addItem($ctx['weekly_pizza']);
+        }
+        $byRole = $ctx['by_role'] ?? [];
+        foreach (['bebidas', 'entradas', 'postres'] as $roleKey) {
+            foreach (array_slice($byRole[$roleKey] ?? [], 0, 12) as $it) {
+                $addItem($it);
+            }
+        }
+        $pizzas = $byRole['pizzas'] ?? [];
+        usort($pizzas, static fn(array $a, array $b): int => ($b['sold_count'] <=> $a['sold_count']) ?: ($a['price'] <=> $b['price']));
+        foreach ($pizzas as $it) {
+            $addItem($it);
+        }
+        foreach ($ctx['catalog'] ?? [] as $it) {
+            $addItem($it);
+        }
+
+        return $picked;
+    }
+}
+
 if (!function_exists('rrbbGenerateCombosWithDeepSeek')) {
     function rrbbGenerateCombosWithDeepSeek(PDO $pdo, ?array $config = null, array $opts = []): array {
-        $ctx   = rrbbBuildComboGenerationContext($pdo);
-        $cfg   = $ctx['config'];
-        $dsCfg = rrbbGetDeepSeekConfig($config);
+        $startedAt = microtime(true);
+        $ctx       = rrbbBuildComboGenerationContext($pdo);
+        $cfg       = $ctx['config'];
+        $dsCfg     = rrbbGetDeepSeekConfig($config);
 
         $count        = max(1, min(6, (int)($opts['count'] ?? 4)));
         $maxPct       = (float)($cfg['max_discount_percent'] ?? 35.0);
@@ -1480,9 +1601,14 @@ if (!function_exists('rrbbGenerateCombosWithDeepSeek')) {
             'catalog_count'   => count($ctx['catalog'] ?? []),
             'has_weekly'      => !empty($ctx['weekly_pizza_id']),
             'deepseek_ready'  => !empty($dsCfg['is_ready']),
+            'model'           => (string)($dsCfg['model'] ?? 'deepseek-flash'),
+            'migrated_from'   => (string)($dsCfg['migrated_from'] ?? ''),
+            'attempts'        => 0,
+            'elapsed_ms'      => 0,
         ];
 
         if (empty($ctx['catalog'])) {
+            $meta['elapsed_ms'] = (int)round((microtime(true) - $startedAt) * 1000);
             return [
                 'ok'        => false,
                 'source'    => 'heuristico',
@@ -1492,20 +1618,10 @@ if (!function_exists('rrbbGenerateCombosWithDeepSeek')) {
             ];
         }
 
-        $warning = '';
+        $warning   = '';
+        $lastError = '';
         if ($useAi && !empty($dsCfg['is_ready'])) {
-            $compactCatalog = array_map(static function (array $it): array {
-                return [
-                    'id'              => $it['id'],
-                    'variant_id'      => $it['variant_id'],
-                    'name'            => $it['name'],
-                    'category'        => $it['category_name'],
-                    'role'            => $it['cat_role'],
-                    'price'           => $it['price'],
-                    'is_weekly_pizza' => $it['is_weekly_pizza'],
-                    'sold_90d'        => $it['sold_count'],
-                ];
-            }, array_slice($ctx['catalog'], 0, 80));
+            $compactCatalog = rrbbBuildCompactComboPromptCatalog($ctx, 60);
 
             $goalLabels = [
                 'mixto'         => 'equilibrio entre subir ticket promedio, rotación y combos para compartir',
@@ -1531,46 +1647,81 @@ if (!function_exists('rrbbGenerateCombosWithDeepSeek')) {
                 . (!empty($existingNames) ? "Combos ya existentes (evitar repetir nombres/combinaciones): " . implode(', ', $existingNames) . "\n" : '')
                 . "\nReglas ESTRICTAS:\n"
                 . "- Respondé ÚNICAMENTE con un objeto JSON válido con la clave \"combos\" (array).\n"
-                . "- Usá EXCLUSIVAMENTE item_id reales del catálogo provisto. No inventes productos ni precios.\n"
+                . "- Usá EXCLUSIVAMENTE item_id reales del catálogo provisto (campo \"id\"). No inventes productos ni precios.\n"
                 . "- Cada combo debe sumar al menos 2 unidades totales.\n"
-                . "- Si usás una pizza con is_weekly_pizza=true, poné role=\"weekly_pizza\" y auto_sync_weekly=1.\n"
+                . "- Si usás un ítem con \"wk\":1, poné role=\"weekly_pizza\" y auto_sync_weekly=1.\n"
                 . "- En español rioplatense tentador, breve y claro.\n"
                 . "Formato de cada objeto en \"combos\":\n"
                 . "{\"name\":\"...\",\"description\":\"...\",\"badge_text\":\"máx 2 palabras\",\"discount_percent\":{$targetPct},\"auto_sync_weekly\":0,\"reason\":\"por qué impulsa ventas\",\"items\":[{\"item_id\":123,\"variant_id\":null,\"qty\":1,\"role\":\"fixed\"}]}\n\n"
-                . "Métricas recientes (últimos 90 días): " . json_encode($salesSummary, JSON_UNESCAPED_UNICODE) . "\n"
-                . "Catálogo disponible: " . json_encode($compactCatalog, JSON_UNESCAPED_UNICODE);
+                . "Métricas recientes (90d): " . json_encode($salesSummary, JSON_UNESCAPED_UNICODE) . "\n"
+                . "Catálogo (id,n=nombre,cat,r=rol,p=precio,v=variant_id,wk=semanal,s=ventas): " . json_encode($compactCatalog, JSON_UNESCAPED_UNICODE);
 
-            $res = rrbbDeepSeekChatPost($dsCfg, [
-                'model'           => $dsCfg['model'],
-                'temperature'     => 0.4,
-                'max_tokens'      => 1600,
-                'response_format' => ['type' => 'json_object'],
-                'messages'        => [
-                    ['role' => 'system', 'content' => 'Sos un consultor gastronómico experto en ingeniería de menú y combos rentables para pizzerías artesanales argentinas. Respondés únicamente con JSON válido.'],
-                    ['role' => 'user',   'content' => $prompt],
-                ],
-            ], 22);
+            $messages = [
+                ['role' => 'system', 'content' => 'Sos un consultor gastronómico experto en ingeniería de menú y combos rentables para pizzerías artesanales argentinas. Respondés únicamente con JSON válido.'],
+                ['role' => 'user',   'content' => $prompt],
+            ];
 
-            if ($res['ok']) {
-                $aiProposals = rrbbParseAndValidateAiCombos($res['content'], $ctx, $effOpts);
-                if (!empty($aiProposals)) {
-                    return [
-                        'ok'        => true,
-                        'source'    => 'deepseek',
-                        'proposals' => $aiProposals,
-                        'meta'      => $meta,
-                        'warning'   => '',
-                    ];
+            $useJsonFormat = true;
+            for ($attempt = 1; $attempt <= 2; $attempt++) {
+                $elapsed = microtime(true) - $startedAt;
+                if ($attempt === 2 && $elapsed >= 12.0) {
+                    break;
                 }
-                $warning = 'DeepSeek no devolvió combos válidos para el catálogo actual; se usó el generador automático local.';
+                $meta['attempts'] = $attempt;
+
+                $payload = [
+                    'model'       => $dsCfg['model'],
+                    'thinking'    => ['type' => 'disabled'],
+                    'temperature' => 0.35,
+                    'max_tokens'  => 1800,
+                    'messages'    => $messages,
+                ];
+                if ($useJsonFormat) {
+                    $payload['response_format'] = ['type' => 'json_object'];
+                }
+
+                $timeout = ($attempt === 1) ? 16 : 12;
+                $res = rrbbDeepSeekChatPost($dsCfg, $payload, $timeout);
+
+                if ($res['ok']) {
+                    $aiProposals = rrbbParseAndValidateAiCombos($res['content'], $ctx, $effOpts);
+                    if (!empty($aiProposals)) {
+                        $meta['elapsed_ms'] = (int)round((microtime(true) - $startedAt) * 1000);
+                        return [
+                            'ok'        => true,
+                            'source'    => 'deepseek',
+                            'proposals' => $aiProposals,
+                            'meta'      => $meta,
+                            'warning'   => '',
+                        ];
+                    }
+                    $lastError = 'invalid_or_unmatched_combos_json';
+                    $useJsonFormat = false;
+                } else {
+                    $lastError = (string)$res['error'];
+                    $errCode   = (int)($res['code'] ?? 0);
+                    // Si el intento 1 falló por auth (401/403), no reintentar
+                    if ($errCode === 401 || $errCode === 403) {
+                        break;
+                    }
+                    if ($errCode === 400 || stripos($lastError, 'empty_response') !== false) {
+                        $useJsonFormat = false;
+                    }
+                }
+            }
+
+            error_log('Combos DeepSeek fallback (model=' . $dsCfg['model'] . ', attempts=' . $meta['attempts'] . '): ' . $lastError);
+            if ($lastError === 'invalid_or_unmatched_combos_json') {
+                $warning = 'DeepSeek no devolvió combos válidos para el catálogo actual (' . $meta['attempts'] . ' intento/s); se usó el generador automático local.';
             } else {
-                $warning = 'No se pudo conectar con DeepSeek (' . (string)$res['error'] . '); se usó el generador automático local.';
+                $warning = 'No se pudo completar la consulta a DeepSeek (' . $lastError . ', ' . $meta['attempts'] . ' intento/s); se usó el generador automático local.';
             }
         } elseif ($useAi && empty($dsCfg['is_ready'])) {
             $warning = 'API key de DeepSeek no configurada en config.php; se generó la propuesta con reglas inteligentes locales.';
         }
 
         $proposals = rrbbGenerateHeuristicComboProposals($ctx, $effOpts);
+        $meta['elapsed_ms'] = (int)round((microtime(true) - $startedAt) * 1000);
         return [
             'ok'        => true,
             'source'    => 'heuristico',

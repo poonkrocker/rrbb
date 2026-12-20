@@ -17,7 +17,8 @@ $__c_cfg     = is_array($combos_cfg ?? null) ? $combos_cfg : rrbbCombosDefaultCo
 $__c_ctx     = is_array($combos_gen_ctx ?? null) ? $combos_gen_ctx : ['catalog' => [], 'variants_by_item' => [], 'sales_insights' => ['order_count' => 0, 'avg_ticket' => 0, 'top_pairs' => []], 'weekly_pizza' => null];
 $__c_list    = is_array($combos_admin_resolved ?? null) ? $combos_admin_resolved : [];
 $__c_ds_ok   = !empty($deepseek_cfg['is_ready']);
-$__c_ds_mdl  = (string)($deepseek_cfg['model'] ?? 'deepseek-chat');
+$__c_ds_mdl  = (string)($deepseek_cfg['model'] ?? 'deepseek-flash');
+$__c_ds_mig  = (string)($deepseek_cfg['migrated_from'] ?? '');
 $__c_sales   = $__c_ctx['sales_insights'] ?? [];
 $__c_orders  = (int)($__c_sales['order_count'] ?? 0);
 $__c_avg_tkt = (float)($__c_sales['avg_ticket'] ?? 0);
@@ -248,7 +249,7 @@ $__fmt_combo_ars = static function ($amount): string {
         <h3 id="cb-ai-heading">2. Creador automático (Datos de ventas + DeepSeek IA)</h3>
         <div class="cb-status-strip">
             <?php if ($__c_ds_ok): ?>
-                <span class="cb-pill cb-pill--ok">✓ DeepSeek conectado (<?php echo htmlspecialchars($__c_ds_mdl, ENT_QUOTES, 'UTF-8'); ?>)</span>
+                <span class="cb-pill cb-pill--ok">✓ DeepSeek conectado (<?php echo htmlspecialchars($__c_ds_mdl, ENT_QUOTES, 'UTF-8'); ?><?php echo $__c_ds_mig !== '' ? ' · migrado de ' . htmlspecialchars($__c_ds_mig, ENT_QUOTES, 'UTF-8') : ''; ?>)</span>
             <?php else: ?>
                 <span class="cb-pill cb-pill--warn">⚠ DeepSeek sin API key en config.php (usará generador local inteligente) · <a href="editor.php?tab=ajustes" style="color:inherit;text-decoration:underline;">Configurar</a></span>
             <?php endif; ?>
@@ -858,12 +859,17 @@ $__fmt_combo_ars = static function ($amount): string {
                     throw new Error((data && data.error) || 'No se pudieron generar propuestas.');
                 }
                 const list = Array.isArray(data.proposals) ? data.proposals : [];
+                const meta = data.meta || {};
+                const secs = meta.elapsed_ms ? ((Number(meta.elapsed_ms) / 1000).toFixed(1).replace('.', ',') + 's') : '';
                 renderProposals(list, data.source || 'heuristico');
                 if (data.warning) {
-                    aiStatus.textContent = list.length + ' propuestas listas · ' + data.warning;
+                    aiStatus.textContent = list.length + ' propuestas listas · ' + data.warning + (secs ? ' (' + secs + ')' : '');
                     aiStatus.style.color = '#92400e';
                 } else {
-                    aiStatus.textContent = '✓ ' + list.length + ' propuestas generadas (' + (data.source === 'deepseek' ? 'DeepSeek IA' : 'generador local') + ').';
+                    const srcLabel = data.source === 'deepseek'
+                        ? ('DeepSeek ' + (meta.model || 'deepseek-flash') + (meta.attempts > 1 ? ', ' + meta.attempts + ' intentos' : ''))
+                        : 'generador local';
+                    aiStatus.textContent = '✓ ' + list.length + ' propuestas generadas (' + srcLabel + (secs ? ' · ' + secs : '') + ').';
                     aiStatus.style.color = '#166534';
                 }
             } catch (err) {

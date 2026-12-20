@@ -246,4 +246,38 @@ rrbb_test_assert_equals(35.0, $parsedAi[0]['discount_percent'], 'AI combo discou
 rrbb_test_assert_equals(11700.0, $parsedAi[0]['combo_price'], 'AI combo final price must be calculated server-side');
 rrbb_test_assert_equals('deepseek', $parsedAi[0]['source'], 'AI combo source must be deepseek');
 
+// 8. DeepSeek model default & legacy alias migration
+$dsDef = rrbbGetDeepSeekConfig([]);
+rrbb_test_assert_equals('deepseek-flash', $dsDef['model'], 'Default DeepSeek model must be deepseek-flash');
+rrbb_test_assert_equals('', $dsDef['migrated_from'], 'Default DeepSeek config must not set migrated_from');
+
+$dsLeg = rrbbGetDeepSeekConfig(['deepseek_api_key' => 'sk-test', 'deepseek_model' => 'deepseek-chat']);
+rrbb_test_assert_equals('deepseek-flash', $dsLeg['model'], 'Legacy deepseek-chat must auto-migrate to deepseek-flash');
+rrbb_test_assert_equals('deepseek-chat', $dsLeg['migrated_from'], 'migrated_from must retain legacy alias name');
+
+$dsPro = rrbbGetDeepSeekConfig(['deepseek_api_key' => 'sk-test', 'deepseek_model' => 'deepseek-v4-pro']);
+rrbb_test_assert_equals('deepseek-v4-pro', $dsPro['model'], 'Explicit deepseek-v4-pro must be preserved');
+rrbb_test_assert_equals('', $dsPro['migrated_from'], 'Explicit deepseek-v4-pro must not set migrated_from');
+
+// 9. Tolerant JSON extractor with surrounding prose + Spanish keys + name fallback matching
+$proseWrappedJson = "Acá tenés las propuestas ideales para tu pizzería:\n"
+    . json_encode([
+        'propuestas' => [[
+            'nombre' => 'Combo Tiramisú y Birra',
+            'discount_percent' => 10,
+            'productos' => [
+                ['nombre' => 'Margherita', 'cantidad' => 1],
+                ['nombre' => 'Tiramisú', 'cantidad' => 1],
+            ],
+        ]],
+    ], JSON_UNESCAPED_UNICODE)
+    . "\n¡Espero que te sirvan!";
+$extracted = rrbbExtractJsonFromLlmText($proseWrappedJson);
+rrbb_test_assert(is_array($extracted) && isset($extracted['propuestas']), 'rrbbExtractJsonFromLlmText must extract JSON from prose');
+
+$parsedEs = rrbbParseAndValidateAiCombos($proseWrappedJson, $ctx, ['count' => 4, 'discount_percent' => 10]);
+rrbb_test_assert_equals(1, count($parsedEs), 'Spanish alias + name-fallback combo must validate cleanly');
+rrbb_test_assert_equals('Combo Tiramisú y Birra', $parsedEs[0]['name'], 'Spanish nombre alias mismatch');
+rrbb_test_assert_equals(18000.0, $parsedEs[0]['original_price'], 'Name-matched combo original price mismatch');
+
 echo "09_combos_engine_and_checkout_test: OK\n";

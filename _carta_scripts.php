@@ -191,10 +191,54 @@
         }
     }
 
+    // ── Carrusel horizontal de Combos (botones ‹ / › en desktop según overflow) ──
+    function initCombosCarousel() {
+        const wrap = document.querySelector('[data-combos-carousel]');
+        if (!wrap) return;
+        const track = wrap.querySelector('.combos-list');
+        const prevBtn = wrap.querySelector('.combos-nav-btn--prev');
+        const nextBtn = wrap.querySelector('.combos-nav-btn--next');
+        if (!track || (!prevBtn && !nextBtn)) return;
+
+        const updateArrows = () => {
+            const maxScroll = Math.max(0, track.scrollWidth - track.clientWidth);
+            const hasOverflow = maxScroll > 4;
+            if (prevBtn) {
+                prevBtn.classList.toggle('is-visible', hasOverflow && track.scrollLeft > 4);
+            }
+            if (nextBtn) {
+                nextBtn.classList.toggle('is-visible', hasOverflow && track.scrollLeft < maxScroll - 4);
+            }
+        };
+
+        const getStep = () => {
+            const card = track.querySelector('.combo-card');
+            if (!card) return 320;
+            const styles = window.getComputedStyle(track);
+            const gap = parseFloat(styles.columnGap || styles.gap || '12') || 12;
+            return Math.max(240, card.getBoundingClientRect().width + gap);
+        };
+
+        [prevBtn, nextBtn].forEach(btn => {
+            if (!btn) return;
+            btn.addEventListener('click', (ev) => {
+                ev.preventDefault();
+                ev.stopPropagation();
+                const dir = Number(btn.dataset.combosDir || 1);
+                track.scrollBy({ left: dir * getStep(), behavior: 'smooth' });
+            });
+        });
+
+        track.addEventListener('scroll', updateArrows, { passive: true });
+        window.addEventListener('resize', updateArrows);
+        setTimeout(updateArrows, 60);
+    }
+
     document.addEventListener('DOMContentLoaded', function() {
         restoreSavedCustomerData();
         updateCartUI();
         initCategoryScrollSpy();
+        initCombosCarousel();
 
         const paymentMethodSelect = document.getElementById('paymentMethod');
         if (paymentMethodSelect) {

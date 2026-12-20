@@ -1980,6 +1980,134 @@ body.secret-mode .secret-peek-dock {
   color: var(--marron-suave);
 }
 
+.combos-swipe-hint {
+  font-weight: 600;
+  color: var(--rojo-d);
+}
+
+.combos-carousel-wrap {
+  position: relative;
+}
+
+.combos-section .pizza-list.combos-list {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 12px;
+  overflow-x: auto;
+  overflow-y: visible;
+  scroll-snap-type: x mandatory;
+  scroll-padding-inline: 2px;
+  -webkit-overflow-scrolling: touch;
+  padding: 2px 2px 10px;
+  scrollbar-width: thin;
+  scrollbar-color: #D8B98A transparent;
+}
+.combos-section .pizza-list.combos-list::-webkit-scrollbar {
+  height: 6px;
+}
+.combos-section .pizza-list.combos-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+.combos-section .pizza-list.combos-list::-webkit-scrollbar-thumb {
+  background: #D8B98A;
+  border-radius: 999px;
+}
+
+.combos-section .pizza-list.combos-list > .combo-card {
+  flex: 0 0 min(86vw, 330px);
+  scroll-snap-align: start;
+  padding: 10px;
+  gap: 8px;
+}
+
+.combos-section .combo-card .img-wrapper {
+  flex: 0 0 92px;
+  width: 92px;
+  height: 92px;
+}
+
+.combos-section .combo-card .item-desc {
+  -webkit-line-clamp: 2;
+}
+
+.combos-section .combo-card .combo-items-list {
+  padding: 5px 7px;
+  font-size: .74rem;
+}
+
+.combos-nav-btn {
+  display: none;
+}
+
+@media (min-width: 640px) {
+  .combos-swipe-hint {
+    display: none;
+  }
+
+  .combos-section .pizza-list.combos-list {
+    gap: 16px;
+    padding: 4px 2px 12px;
+  }
+
+  .combos-section .pizza-list.combos-list > .combo-card {
+    flex: 0 0 300px;
+    padding: 0;
+    gap: 0;
+  }
+
+  .combos-section .combo-card .img-wrapper {
+    flex: none;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 9;
+    border-radius: 0;
+  }
+
+  .combos-nav-btn {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-56%);
+    z-index: 12;
+    width: 40px;
+    height: 40px;
+    border-radius: 999px;
+    border: 2px solid var(--crema-borde);
+    background: rgba(255, 255, 255, .96);
+    color: var(--rojo-d);
+    font-size: 1.7rem;
+    font-weight: 700;
+    line-height: 1;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    box-shadow: 0 6px 18px rgba(43, 26, 10, .18);
+    transition: background .15s ease, color .15s ease, border-color .15s ease, transform .15s ease;
+  }
+  .combos-nav-btn.is-visible {
+    display: inline-flex;
+  }
+  .combos-nav-btn:hover {
+    background: var(--rojo);
+    border-color: var(--rojo);
+    color: #fff;
+  }
+  .combos-nav-btn:focus-visible {
+    outline: 3px solid var(--azul-elec);
+    outline-offset: 2px;
+  }
+  .combos-nav-btn--prev { left: -14px; }
+  .combos-nav-btn--next { right: -14px; }
+}
+
+@media (min-width: 960px) {
+  .combos-section .pizza-list.combos-list > .combo-card {
+    flex: 0 0 310px;
+  }
+}
+
 .combo-card {
   border: 1.5px solid #E9B97E;
   background: linear-gradient(180deg, #FFFDF8 0%, #FFFFFF 100%);

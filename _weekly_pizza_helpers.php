@@ -31,10 +31,23 @@ if (!function_exists('rrbbGetDeepSeekConfig')) {
             getenv('DEEPSEEK_API_KEY') ?: null,
         ], '');
 
-        $model = $pickFirst([
+        $rawModel = $pickFirst([
             $ds['model'] ?? null,
             $cfg['deepseek_model'] ?? null,
-        ], 'deepseek-chat');
+        ], 'deepseek-flash');
+
+        $legacyAliases = [
+            'deepseek-chat',
+            'deepseek-reasoner',
+            'deepseek-v4-flash',
+            'deepseek-v4-flash-vision-exp',
+        ];
+        $migratedFrom = '';
+        $model        = $rawModel;
+        if (in_array(strtolower($rawModel), $legacyAliases, true)) {
+            $migratedFrom = $rawModel;
+            $model        = 'deepseek-flash';
+        }
 
         $apiUrl = $pickFirst([
             $ds['api_url'] ?? null,
@@ -42,11 +55,12 @@ if (!function_exists('rrbbGetDeepSeekConfig')) {
         ], 'https://api.deepseek.com/chat/completions');
 
         return [
-            'api_key'  => $apiKey,
-            'model'    => $model,
-            'api_url'  => $apiUrl,
-            'is_ready' => ($apiKey !== ''),
-            'preview'  => $apiKey !== '' ? (substr($apiKey, 0, 7) . '••••••••') : '',
+            'api_key'       => $apiKey,
+            'model'         => $model,
+            'migrated_from' => $migratedFrom,
+            'api_url'       => $apiUrl,
+            'is_ready'      => ($apiKey !== ''),
+            'preview'       => $apiKey !== '' ? (substr($apiKey, 0, 7) . '••••••••') : '',
         ];
     }
 }
@@ -342,9 +356,13 @@ if (!function_exists('rrbbNormalizeIngredientList')) {
     }
 
     function rrbbDeepSeekChatPost(array $dsCfg, array $payload, int $timeout = 18): array {
+        if (!array_key_exists('thinking', $payload) && !array_key_exists('reasoning_effort', $payload)) {
+            $payload['thinking'] = ['type' => 'disabled'];
+        }
+
         $body = json_encode($payload, JSON_UNESCAPED_UNICODE);
         if ($body === false) {
-            return ['ok' => false, 'code' => 0, 'error' => 'json_encode_error', 'content' => ''];
+            return ['ok' => false, 'code' => 0, 'error' => 'json_encode_error', 'content' => '', 'finish_reason' => ''];
         }
 
         $raw     = false;
@@ -362,7 +380,7 @@ if (!function_exists('rrbbNormalizeIngredientList')) {
                 ],
                 CURLOPT_POSTFIELDS     => $body,
                 CURLOPT_TIMEOUT        => $timeout,
-                CURLOPT_CONNECTTIMEOUT => 5,
+                CURLOPT_CONNECTTIMEOUT => 8,
             ]);
             $raw     = curl_exec($ch);
             $code    = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -388,24 +406,34 @@ if (!function_exists('rrbbNormalizeIngredientList')) {
         }
 
         if ($raw === false) {
-            return ['ok' => false, 'code' => $code, 'error' => ($curlErr !== '' ? $curlErr : 'network_error'), 'content' => ''];
+            return ['ok' => false, 'code' => $code, 'error' => ($curlErr !== '' ? $curlErr : 'network_error'), 'content' => '', 'finish_reason' => ''];
         }
         if ($code < 200 || $code >= 300) {
             $errMsg = 'HTTP ' . $code;
             $jErr   = json_decode((string)$raw, true);
             if (is_array($jErr) && !empty($jErr['error']['message'])) {
-                $errMsg .= ': ' . substr((string)$jErr['error']['message'], 0, 120);
+                $errMsg .= ': ' . substr((string)$jErr['error']['message'], 0, 140);
             }
-            return ['ok' => false, 'code' => $code, 'error' => $errMsg, 'content' => ''];
+            return ['ok' => false, 'code' => $code, 'error' => $errMsg, 'content' => '', 'finish_reason' => ''];
         }
 
-        $json    = json_decode((string)$raw, true);
-        $content = trim((string)($json['choices'][0]['message']['content'] ?? ''));
+        $json         = json_decode((string)$raw, true);
+        $choice       = is_array($json['choices'][0] ?? null) ? $json['choices'][0] : [];
+        $finishReason = trim((string)($choice['finish_reason'] ?? ''));
+        $message      = is_array($choice['message'] ?? null) ? $choice['message'] : [];
+        $content      = trim((string)($message['content'] ?? ''));
+        $reasoning    = trim((string)($message['reasoning_content'] ?? ''));
+
         if ($content === '') {
-            return ['ok' => false, 'code' => $code, 'error' => 'empty_response', 'content' => ''];
+            $detail = 'empty_response';
+            $notes  = [];
+            if ($finishReason !== '') $notes[] = 'finish_reason=' . $finishReason;
+            if ($reasoning !== '')    $notes[] = 'reasoning_only';
+            if (!empty($notes))       $detail .= ' (' . implode(', ', $notes) . ')';
+            return ['ok' => false, 'code' => $code, 'error' => $detail, 'content' => '', 'finish_reason' => $finishReason];
         }
 
-        return ['ok' => true, 'code' => $code, 'error' => '', 'content' => $content];
+        return ['ok' => true, 'code' => $code, 'error' => '', 'content' => $content, 'finish_reason' => $finishReason];
     }
 }
 

@@ -640,12 +640,13 @@ $__pl_linked = is_array($pizzalog_map ?? null) ? count($pizzalog_map) : 0;
             </div>
 
             <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px;">
-                <div style="font-weight:700;margin-bottom:6px;">🤖 DeepSeek IA (Ingredientes CSV &amp; Sync)</div>
+                <div style="font-weight:700;margin-bottom:6px;">🤖 DeepSeek IA (Combos IA, Ingredientes CSV &amp; Sync)</div>
                 <?php if ($__ds_ready): ?>
+                    <?php $__ds_mig = (string)($deepseek_cfg['migrated_from'] ?? ''); ?>
                     <div class="ae-badge ae-badge--ok" style="margin-bottom:8px;">✓ API Key detectada (<code><?php echo htmlspecialchars((string)$deepseek_cfg['preview'], ENT_QUOTES, 'UTF-8'); ?></code>)</div>
                     <p class="ae-note" style="margin:0;">
-                        Modelo: <code><?php echo htmlspecialchars((string)$deepseek_cfg['model'], ENT_QUOTES, 'UTF-8'); ?></code>.<br>
-                        Se usa para extraer ingredientes limpios al exportar el CSV de Pizzas de la semana (desde <strong>🍕 Carta → 📦 Archivo de productos</strong>) y al crear productos en Pizzalog. Descripciones cacheadas: <strong><?php echo (int)($ing_cache_cnt ?? 0); ?></strong>.
+                        Modelo efectivo: <code><?php echo htmlspecialchars((string)$deepseek_cfg['model'], ENT_QUOTES, 'UTF-8'); ?></code><?php if ($__ds_mig !== ''): ?> (actualizado automáticamente desde alias legado <code><?php echo htmlspecialchars($__ds_mig, ENT_QUOTES, 'UTF-8'); ?></code>)<?php endif; ?>.<br>
+                        Se usa para sugerir combos automáticos (<strong>🎁 Combos</strong>), extraer ingredientes al exportar el CSV de Pizzas de la semana y al crear productos en Pizzalog. Descripciones cacheadas: <strong><?php echo (int)($ing_cache_cnt ?? 0); ?></strong>.
                     </p>
                 <?php else: ?>
                     <div class="ae-badge ae-badge--warn" style="margin-bottom:8px;">⚠ API Key no detectada en config.php</div>

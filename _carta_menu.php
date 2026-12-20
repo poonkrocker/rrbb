@@ -173,12 +173,21 @@ $__hours_html = isset($carta_hours_html) && $carta_hours_html !== ''
                  data-cat-anchor="cat-combos">
             <div class="menu-category-head">
                 <<?php echo $__cat_heading_tag; ?> class="menu-category"><?php echo htmlspecialchars($__cb_title, ENT_QUOTES, 'UTF-8'); ?></<?php echo $__cat_heading_tag; ?>>
-                <span class="menu-category-count"><?php echo $__cb_cnt; ?> <?php echo $__cb_cnt === 1 ? 'combo' : 'combos'; ?></span>
+                <span class="menu-category-count">
+                    <?php echo $__cb_cnt; ?> <?php echo $__cb_cnt === 1 ? 'combo' : 'combos'; ?>
+                    <?php if ($__cb_cnt > 1): ?>
+                        <span class="combos-swipe-hint" aria-hidden="true"> · Deslizá ↔</span>
+                    <?php endif; ?>
+                </span>
             </div>
             <?php if ($__cb_sub !== ''): ?>
                 <p class="combos-section-sub"><?php echo htmlspecialchars($__cb_sub, ENT_QUOTES, 'UTF-8'); ?></p>
             <?php endif; ?>
-            <div class="pizza-list combos-list">
+            <div class="combos-carousel-wrap" data-combos-carousel>
+                <?php if ($__cb_cnt > 1): ?>
+                    <button type="button" class="combos-nav-btn combos-nav-btn--prev" aria-label="Ver combos anteriores" data-combos-dir="-1">‹</button>
+                <?php endif; ?>
+                <div class="pizza-list combos-list" role="region" aria-label="<?php echo htmlspecialchars($__cb_title, ENT_QUOTES, 'UTF-8'); ?>">
                 <?php foreach ($carta_combos as $__cb):
                     $__cbId    = (int)$__cb['id'];
                     $__cbItemK = 'combo_' . $__cbId;
@@ -256,6 +265,10 @@ $__hours_html = isset($carta_hours_html) && $carta_hours_html !== ''
                         </div>
                     </article>
                 <?php endforeach; ?>
+                </div>
+                <?php if ($__cb_cnt > 1): ?>
+                    <button type="button" class="combos-nav-btn combos-nav-btn--next" aria-label="Ver más combos" data-combos-dir="1">›</button>
+                <?php endif; ?>
             </div>
         </section>
     <?php endif; ?>
