@@ -10,6 +10,7 @@
 require_once __DIR__ . '/_visibility.php';
 require_once __DIR__ . '/_variants_data.php';
 require_once __DIR__ . '/_shipping_helpers.php';
+require_once __DIR__ . '/_combos_helpers.php';
 
 $carta_dynamic_shipping = rrbbIsDynamicShippingEnabled($pdo, isset($config) && is_array($config) ? $config : null, 'carta');
 
@@ -435,4 +436,24 @@ try {
     }
 } catch (Throwable $e) {
     // Valores por defecto
+}
+
+// ── 6. Combos promocionales activos (con auto-rotación semanal y auto-ocultado) ──
+$carta_combos_cfg = rrbbCombosDefaultConfig();
+$carta_combos     = [];
+try {
+    $carta_combos_cfg = rrbbGetCombosConfig($pdo);
+    if (!empty($carta_combos_cfg['enabled'])) {
+        $carta_combos = rrbbResolveActiveCartaCombos(
+            $pdo,
+            $categories,
+            $items_by_category,
+            $variants_by_item ?? [],
+            $current_day_es,
+            $current_time,
+            false
+        );
+    }
+} catch (Throwable $e) {
+    $carta_combos = [];
 }

@@ -19,6 +19,7 @@ require_once __DIR__ . '/_carta_data.php';
 require_once __DIR__ . '/_mp_store_helpers.php';
 require_once __DIR__ . '/_mp_carta_helpers.php';
 require_once __DIR__ . '/_shipping_helpers.php';
+require_once __DIR__ . '/_combos_helpers.php';
 date_default_timezone_set('America/Argentina/Cordoba');
 
 header('Content-Type: application/json; charset=utf-8');
@@ -134,9 +135,58 @@ try {
     ");
 
     foreach ($items as $line) {
-        $id  = (int)($line['id'] ?? 0);
         $qty = (int)($line['quantity'] ?? 0);
-        if ($id <= 0 || $qty <= 0 || $qty > 99) continue;
+        if ($qty <= 0 || $qty > 99) continue;
+
+        $comboId = 0;
+        $rawId   = (string)($line['id'] ?? '');
+        if (!empty($line['comboId'])) {
+            $comboId = (int)$line['comboId'];
+        } elseif (preg_match('/^combo_(\d+)$/', $rawId, $mCombo)) {
+            $comboId = (int)$mCombo[1];
+        }
+
+        if ($comboId > 0) {
+            $cRes = rrbbResolveComboForCheckout($pdo, $comboId, $current_day_es, $current_time);
+            if (empty($cRes['ok']) || empty($cRes['combo'])) {
+                cartaMpFail((string)($cRes['error'] ?? 'Uno de los combos ya no está disponible.'));
+            }
+            $combo       = $cRes['combo'];
+            $unitPrice   = round((float)$combo['combo_price'], 2);
+            $displayName = (string)($combo['cart_display_name'] ?? $combo['name']);
+            $discTag     = ((int)($combo['effective_discount_percent'] ?? 0) > 0)
+                ? (' [-' . (int)$combo['effective_discount_percent'] . '%]')
+                : '';
+            if ($unitPrice <= 0) {
+                cartaMpFail('Precio inválido en combo: ' . $displayName);
+            }
+
+            $lineTotal = round($unitPrice * $qty, 2);
+            $subtotal += $lineTotal;
+
+            $validatedMpItems[] = [
+                'id'          => 'combo_' . $comboId,
+                'title'       => substr('Combo ' . $displayName, 0, 200),
+                'quantity'    => $qty,
+                'unit_price'  => $unitPrice,
+                'currency_id' => 'ARS',
+            ];
+
+            $storedItems[] = [
+                'item_id'    => 0,
+                'combo_id'   => $comboId,
+                'variant_id' => null,
+                'name'       => 'Combo ' . $displayName . $discTag,
+                'qty'        => $qty,
+                'price'      => $unitPrice,
+            ];
+
+            $waItemsLines .= "- 🎁 {$displayName}{$discTag} x{$qty}: $" . fmtArs($lineTotal) . "\n";
+            continue;
+        }
+
+        $id  = (int)$rawId;
+        if ($id <= 0) continue;
 
         $itemStmt->execute([$id]);
         $row = $itemStmt->fetch(PDO::FETCH_ASSOC);

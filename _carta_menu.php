@@ -113,7 +113,18 @@ $__hours_html = isset($carta_hours_html) && $carta_hours_html !== ''
     <div class="carta-nav-sticky">
         <nav class="category-submenu" aria-label="Categorías de la carta">
             <ul>
-                <?php $__first_cat = true; ?>
+                <?php $__has_combos_sec = !empty($carta_combos) && is_array($carta_combos); ?>
+                <?php $__first_cat = !$__has_combos_sec; ?>
+                <?php if ($__has_combos_sec): ?>
+                    <li class="combos-nav-item">
+                        <a href="#cat-combos"
+                           class="is-active"
+                           data-cat-target="cat-combos"
+                           data-cat-name="Combos"
+                           onclick="scrollToCategory('cat-combos', event, this)"
+                           aria-label="Navegar a la sección Combos">🎁 Combos</a>
+                    </li>
+                <?php endif; ?>
                 <?php foreach ($categories as $category): ?>
                     <?php
                     $cid        = (int)$category['id'];
@@ -151,6 +162,103 @@ $__hours_html = isset($carta_hours_html) && $carta_hours_html !== ''
             </div>
         <?php endif; ?>
     </div>
+
+    <?php if (!empty($carta_combos) && is_array($carta_combos)):
+        $__cb_title = trim((string)($carta_combos_cfg['section_title'] ?? 'Combos Arrabbiata')) ?: 'Combos Arrabbiata';
+        $__cb_sub   = trim((string)($carta_combos_cfg['section_subtitle'] ?? ''));
+        $__cb_cnt   = count($carta_combos);
+    ?>
+        <section id="cat-combos"
+                 class="category-section combos-section"
+                 data-cat-anchor="cat-combos">
+            <div class="menu-category-head">
+                <<?php echo $__cat_heading_tag; ?> class="menu-category"><?php echo htmlspecialchars($__cb_title, ENT_QUOTES, 'UTF-8'); ?></<?php echo $__cat_heading_tag; ?>>
+                <span class="menu-category-count"><?php echo $__cb_cnt; ?> <?php echo $__cb_cnt === 1 ? 'combo' : 'combos'; ?></span>
+            </div>
+            <?php if ($__cb_sub !== ''): ?>
+                <p class="combos-section-sub"><?php echo htmlspecialchars($__cb_sub, ENT_QUOTES, 'UTF-8'); ?></p>
+            <?php endif; ?>
+            <div class="pizza-list combos-list">
+                <?php foreach ($carta_combos as $__cb):
+                    $__cbId    = (int)$__cb['id'];
+                    $__cbItemK = 'combo_' . $__cbId;
+                    $__cbPct   = (int)($__cb['effective_discount_percent'] ?? 0);
+                    $__cbSave  = (float)($__cb['savings'] ?? 0);
+                    $__cbThumbs = is_array($__cb['thumb_images'] ?? null) ? $__cb['thumb_images'] : [];
+                    $__cbMainImg = (string)($__cb['primary_image'] ?? '');
+                    $__cbUseCollage = (empty($__cb['image_url']) && count($__cbThumbs) >= 2);
+                ?>
+                    <article id="combo-<?php echo $__cbId; ?>"
+                             class="pizza-item combo-card"
+                             data-combo-id="<?php echo $__cbId; ?>"
+                             data-item-id="<?php echo htmlspecialchars($__cbItemK, ENT_QUOTES, 'UTF-8'); ?>"
+                             data-is-featured="true"
+                             data-has-vegan="false"
+                             onclick="addComboToCart(<?php echo $__cbId; ?>)">
+                        <div class="added-toast" aria-live="polite">✓ Combo agregado</div>
+
+                        <div class="card-main-row">
+                            <div class="img-wrapper<?php echo $__cbUseCollage ? ' combo-collage' : ''; ?>">
+                                <?php if ($__cbPct > 0): ?>
+                                    <span class="combo-discount-badge">-<?php echo $__cbPct; ?>% OFF</span>
+                                <?php endif; ?>
+                                <?php if ($__cbUseCollage): ?>
+                                    <img src="<?php echo htmlspecialchars($__cbThumbs[0], ENT_QUOTES, 'UTF-8'); ?>" alt="" width="200" height="200" loading="eager" decoding="async">
+                                    <img src="<?php echo htmlspecialchars($__cbThumbs[1], ENT_QUOTES, 'UTF-8'); ?>" alt="" width="200" height="200" loading="eager" decoding="async">
+                                <?php elseif ($__cbMainImg !== ''): ?>
+                                    <img src="<?php echo htmlspecialchars($__cbMainImg, ENT_QUOTES, 'UTF-8'); ?>" alt="<?php echo htmlspecialchars((string)$__cb['name'], ENT_QUOTES, 'UTF-8'); ?>" width="400" height="400" loading="eager" decoding="async">
+                                <?php else: ?>
+                                    <div class="combo-img-placeholder" aria-hidden="true">🎁</div>
+                                <?php endif; ?>
+                                <span class="card-qty-pill" aria-hidden="true"></span>
+                            </div>
+
+                            <div class="card-info-col">
+                                <?php if (trim((string)($__cb['badge_text'] ?? '')) !== ''): ?>
+                                    <span class="combo-custom-badge"><?php echo htmlspecialchars((string)$__cb['badge_text'], ENT_QUOTES, 'UTF-8'); ?></span>
+                                <?php endif; ?>
+                                <div class="item-title-row">
+                                    <<?php echo $item_heading_tag; ?>><?php echo htmlspecialchars((string)$__cb['name'], ENT_QUOTES, 'UTF-8'); ?></<?php echo $item_heading_tag; ?>>
+                                </div>
+                                <?php if (trim((string)($__cb['description'] ?? '')) !== ''): ?>
+                                    <p class="item-desc"><?php echo htmlspecialchars((string)$__cb['description'], ENT_QUOTES, 'UTF-8'); ?></p>
+                                <?php endif; ?>
+                                <?php if (!empty($__cb['components'])): ?>
+                                    <ul class="combo-items-list" aria-label="Productos incluidos">
+                                        <?php foreach ($__cb['components'] as $__comp): ?>
+                                            <li><strong><?php echo (int)$__comp['qty']; ?>×</strong> <?php echo htmlspecialchars((string)$__comp['name'], ENT_QUOTES, 'UTF-8'); ?></li>
+                                        <?php endforeach; ?>
+                                    </ul>
+                                <?php endif; ?>
+                            </div>
+                        </div>
+
+                        <div class="price-container" onclick="event.stopPropagation()">
+                            <div class="price-block combo-price-block">
+                                <div class="combo-price-row">
+                                    <?php if ($__cbSave > 0): ?>
+                                        <del class="combo-price-old">$<?php echo fmtArs($__cb['original_price']); ?></del>
+                                    <?php endif; ?>
+                                    <p class="price-main combo-price-final">$<?php echo fmtArs($__cb['combo_price']); ?></p>
+                                </div>
+                                <?php if ($__cbSave > 0): ?>
+                                    <span class="combo-savings-pill">Ahorrás $<?php echo fmtArs($__cbSave); ?></span>
+                                <?php endif; ?>
+                            </div>
+                            <div class="card-cta-group">
+                                <div class="card-stepper" data-stepper-for="<?php echo htmlspecialchars($__cbItemK, ENT_QUOTES, 'UTF-8'); ?>">
+                                    <button type="button" class="card-step-btn" onclick="event.stopPropagation(); decrementComboCard(<?php echo $__cbId; ?>)" aria-label="Quitar un combo">−</button>
+                                    <span class="card-step-qty">0</span>
+                                    <button type="button" class="card-step-btn" onclick="event.stopPropagation(); addComboToCart(<?php echo $__cbId; ?>)" aria-label="Agregar otro combo">+</button>
+                                </div>
+                                <button type="button" class="card-add-btn combo-add-btn" onclick="event.stopPropagation(); addComboToCart(<?php echo $__cbId; ?>)">+ Agregar combo</button>
+                            </div>
+                        </div>
+                    </article>
+                <?php endforeach; ?>
+            </div>
+        </section>
+    <?php endif; ?>
 
     <?php $__carta_card_idx = 0; ?>
     <?php foreach ($categories as $category): ?>

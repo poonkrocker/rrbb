@@ -53,7 +53,13 @@ $__holder_val      = (string)($transfer_holder ?? 'Ezequiel Urquidi');
             <div class="cart-items" id="cartItems"></div>
         </div>
 
-        <!-- 2. Upsell dinámico de bebidas y postres -->
+        <!-- 2. Sugerencia inteligente de combos (upgrade 1-tap o combos recomendados) -->
+        <div class="cart-combo-upsell" id="cartComboUpsell" style="display:none">
+            <div class="cart-upsell-title" id="cartComboUpsellTitle">🎁 Ahorrá armando un combo</div>
+            <div class="cart-combo-upsell-list" id="cartComboUpsellList"></div>
+        </div>
+
+        <!-- 3. Upsell dinámico de bebidas y postres -->
         <?php if (!empty($__upsell_list)): ?>
             <div class="cart-upsell" id="cartUpsell">
                 <div class="cart-upsell-title">🥤 ¿Sumás algo para tomar o un postre?</div>
@@ -208,9 +214,46 @@ $__holder_val      = (string)($transfer_holder ?? 'Ezequiel Urquidi');
     </div>
 </div>
 
+<?php
+$__combos_js = [];
+if (!empty($carta_combos) && is_array($carta_combos)) {
+    foreach ($carta_combos as $__cj) {
+        $__compsJs = [];
+        foreach ($__cj['components'] ?? [] as $__cc) {
+            $__compsJs[] = [
+                'item_id'    => (int)$__cc['item_id'],
+                'variant_id' => !empty($__cc['variant_id']) ? (int)$__cc['variant_id'] : null,
+                'qty'        => (int)$__cc['qty'],
+                'name'       => (string)$__cc['name'],
+            ];
+        }
+        $__combos_js[] = [
+            'id'                         => (int)$__cj['id'],
+            'name'                       => (string)$__cj['name'],
+            'cart_display_name'          => (string)$__cj['cart_display_name'],
+            'description'                => (string)$__cj['description'],
+            'badge_text'                 => (string)$__cj['badge_text'],
+            'discount_percent'           => (float)$__cj['discount_percent'],
+            'effective_discount_percent' => (int)$__cj['effective_discount_percent'],
+            'original_price'             => (float)$__cj['original_price'],
+            'combo_price'                => (float)$__cj['combo_price'],
+            'savings'                    => (float)$__cj['savings'],
+            'items_summary'              => (string)$__cj['items_summary'],
+            'image_url'                  => (string)$__cj['primary_image'],
+            'show_in_cart_upsell'        => !empty($__cj['show_in_cart_upsell']),
+            'components'                 => $__compsJs,
+        ];
+    }
+}
+$__combos_show_upsell = !isset($carta_combos_cfg) || !is_array($carta_combos_cfg)
+    ? true
+    : !empty($carta_combos_cfg['show_cart_suggestions']);
+?>
 <script>
-window.__cartaUpsellCatalog = <?php echo json_encode($__upsell_list, JSON_UNESCAPED_UNICODE); ?> || [];
-window.__cartaMpAllowed     = <?php echo json_encode($__carta_mp_open); ?>;
+window.__cartaUpsellCatalog       = <?php echo json_encode($__upsell_list, JSON_UNESCAPED_UNICODE); ?> || [];
+window.__cartaCombosCatalog       = <?php echo json_encode($__combos_js, JSON_UNESCAPED_UNICODE); ?> || [];
+window.__cartaCombosShowCartUpsell = <?php echo json_encode($__combos_show_upsell); ?>;
+window.__cartaMpAllowed           = <?php echo json_encode($__carta_mp_open); ?>;
 (function () {
     var ENVIO_ALLOWED = window.__cartaMpAllowed
         ? ['Transferencia', 'Efectivo', 'Mercado Pago']

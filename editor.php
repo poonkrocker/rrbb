@@ -17,6 +17,7 @@ require_once __DIR__ . '/_weekly_pizza_helpers.php';
 require_once __DIR__ . '/_archivo_data.php';
 require_once __DIR__ . '/_editor_maintenance.php';
 require_once __DIR__ . '/_deploy_helpers.php';
+require_once __DIR__ . '/_combos_helpers.php';
 
 define('UPLOAD_DIR', $_SERVER['DOCUMENT_ROOT'] . '/Uploads/');
 define('UPLOAD_URL', '/Uploads/');
@@ -1211,6 +1212,127 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             header('Content-Type: application/json; charset=utf-8');
             echo json_encode($res, JSON_UNESCAPED_UNICODE);
             exit;
+
+        } elseif ($action === 'combos_save_settings') {
+            rrbbSaveCombosConfig($pdo, [
+                'enabled'                  => !empty($_POST['enabled']),
+                'section_title'            => (string)($_POST['section_title'] ?? 'Combos Arrabbiata'),
+                'section_subtitle'         => (string)($_POST['section_subtitle'] ?? ''),
+                'default_discount_percent' => (float)($_POST['default_discount_percent'] ?? 10),
+                'max_discount_percent'     => (float)($_POST['max_discount_percent'] ?? 35),
+                'auto_hide_unavailable'    => !empty($_POST['auto_hide_unavailable']),
+                'auto_rotate_weekly'       => !empty($_POST['auto_rotate_weekly']),
+                'show_cart_suggestions'    => !empty($_POST['show_cart_suggestions']),
+                'price_rounding_step'      => (int)($_POST['price_rounding_step'] ?? 100),
+            ]);
+            $success[] = 'Configuración de combos guardada correctamente.';
+
+        } elseif ($action === 'combos_generate_ai') {
+            $opts = [
+                'goal'             => (string)($_POST['goal'] ?? 'mixto'),
+                'count'            => (int)($_POST['count'] ?? 4),
+                'discount_percent' => (float)($_POST['discount_percent'] ?? 10),
+                'use_ai'           => !empty($_POST['use_ai']),
+                'custom_prompt'    => (string)($_POST['custom_prompt'] ?? ''),
+            ];
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                session_write_close();
+            }
+            $genRes = rrbbGenerateCombosWithDeepSeek($pdo, $config ?? null, $opts);
+            http_response_code(200);
+            header('Content-Type: application/json; charset=utf-8');
+            echo json_encode($genRes, JSON_UNESCAPED_UNICODE);
+            exit;
+
+        } elseif ($action === 'combos_save') {
+            $isAjax = !empty($_POST['ajax']);
+            $rawItems = $_POST['items_json'] ?? '[]';
+            $saveRes = rrbbSaveCombo($pdo, [
+                'id'                  => (int)($_POST['id'] ?? 0),
+                'name'                => (string)($_POST['name'] ?? ''),
+                'description'         => (string)($_POST['description'] ?? ''),
+                'badge_text'          => (string)($_POST['badge_text'] ?? ''),
+                'discount_percent'    => (float)($_POST['discount_percent'] ?? 10),
+                'items_json'          => $rawItems,
+                'image_url'           => (string)($_POST['image_url'] ?? ''),
+                'is_active'           => !empty($_POST['is_active']) ? 1 : 0,
+                'auto_sync_weekly'    => !empty($_POST['auto_sync_weekly']) ? 1 : 0,
+                'show_in_cart_upsell' => array_key_exists('show_in_cart_upsell', $_POST)
+                    ? (!empty($_POST['show_in_cart_upsell']) ? 1 : 0)
+                    : 0,
+                'source'              => (string)($_POST['source'] ?? 'manual'),
+                'ai_reason'           => (string)($_POST['ai_reason'] ?? ''),
+            ]);
+            if ($isAjax) {
+                $payload = $saveRes;
+                if (!empty($saveRes['ok']) && !empty($saveRes['id'])) {
+                    $tzCba = new DateTimeZone('America/Argentina/Cordoba');
+                    $nowCba = new DateTimeImmutable('now', $tzCba);
+                    $dayMap = [
+                        'Monday' => 'Lunes', 'Tuesday' => 'Martes', 'Wednesday' => 'Miércoles',
+                        'Thursday' => 'Jueves', 'Friday' => 'Viernes', 'Saturday' => 'Sábado', 'Sunday' => 'Domingo',
+                    ];
+                    $snapC = rrbbLoadCartaCatalogSnapshot($pdo, $dayMap[$nowCba->format('l')] ?? 'Lunes', $nowCba->format('H:i:s'));
+                    $allResolved = rrbbResolveActiveCartaCombos(
+                        $pdo,
+                        $snapC['categories'],
+                        $snapC['items_by_cat'],
+                        $snapC['variants_by_item'],
+                        $dayMap[$nowCba->format('l')] ?? 'Lunes',
+                        $nowCba->format('H:i:s'),
+                        true
+                    );
+                    foreach ($allResolved as $rc) {
+                        if ((int)$rc['id'] === (int)$saveRes['id']) {
+                            $payload['resolved'] = $rc;
+                            break;
+                        }
+                    }
+                }
+                http_response_code(!empty($saveRes['ok']) ? 200 : 400);
+                header('Content-Type: application/json; charset=utf-8');
+                echo json_encode($payload, JSON_UNESCAPED_UNICODE);
+                exit;
+            }
+            if (!empty($saveRes['ok'])) {
+                $success[] = !empty($_POST['is_active'])
+                    ? 'Combo guardado y publicado en la Carta.'
+                    : 'Combo guardado como borrador.';
+            } else {
+                $errors[] = (string)($saveRes['error'] ?? 'No se pudo guardar el combo.');
+            }
+
+        } elseif ($action === 'combos_toggle') {
+            $isAjax = !empty($_POST['ajax']);
+            $cid    = (int)($_POST['id'] ?? 0);
+            $active = !empty($_POST['is_active']);
+            $ok     = rrbbToggleComboActive($pdo, $cid, $active);
+            if ($isAjax) {
+                http_response_code($ok ? 200 : 404);
+                header('Content-Type: application/json; charset=utf-8');
+                echo json_encode(['ok' => $ok, 'id' => $cid, 'is_active' => $active ? 1 : 0], JSON_UNESCAPED_UNICODE);
+                exit;
+            }
+            if ($ok) {
+                $success[] = $active ? 'Combo publicado en la Carta.' : 'Combo pausado.';
+            } else {
+                $errors[] = 'No se pudo cambiar el estado del combo.';
+            }
+
+        } elseif ($action === 'combos_delete') {
+            $cid = (int)($_POST['id'] ?? 0);
+            if (rrbbDeleteCombo($pdo, $cid)) {
+                $success[] = 'Combo eliminado.';
+            } else {
+                $errors[] = 'No se encontró el combo a eliminar.';
+            }
+
+        } elseif ($action === 'combos_reorder') {
+            $cid = (int)($_POST['id'] ?? 0);
+            $dir = ((string)($_POST['dir'] ?? '') === 'up') ? 'up' : 'down';
+            if (rrbbReorderCombo($pdo, $cid, $dir)) {
+                $success[] = 'Orden de combos actualizado.';
+            }
 
         } elseif ($action === 'weekly_board_save_vegetarian') {
             $y      = (int)($_POST['year'] ?? 0);
@@ -2562,7 +2684,32 @@ $days_of_week = [
 ];
 
 $__raw_tab = (string)($_GET['tab'] ?? $_POST['active_tab'] ?? 'carta');
-$active_editor_tab = in_array($__raw_tab, ['carta', 'ajustes', 'home', 'semanales'], true) ? $__raw_tab : 'carta';
+$active_editor_tab = in_array($__raw_tab, ['carta', 'combos', 'ajustes', 'home', 'semanales'], true) ? $__raw_tab : 'carta';
+$combos_cfg            = null;
+$combos_admin_resolved = [];
+$combos_gen_ctx        = null;
+if ($active_editor_tab === 'combos') {
+    $tzCbaCombo  = new DateTimeZone('America/Argentina/Cordoba');
+    $nowCbaCombo = new DateTimeImmutable('now', $tzCbaCombo);
+    $dayMapCombo = [
+        'Monday' => 'Lunes', 'Tuesday' => 'Martes', 'Wednesday' => 'Miércoles',
+        'Thursday' => 'Jueves', 'Friday' => 'Viernes', 'Saturday' => 'Sábado', 'Sunday' => 'Domingo',
+    ];
+    $comboDayEs  = $dayMapCombo[$nowCbaCombo->format('l')] ?? 'Lunes';
+    $comboTime   = $nowCbaCombo->format('H:i:s');
+    $combos_cfg  = rrbbGetCombosConfig($pdo);
+    $combos_gen_ctx = rrbbBuildComboGenerationContext($pdo);
+    $snapCombo   = rrbbLoadCartaCatalogSnapshot($pdo, $comboDayEs, $comboTime);
+    $combos_admin_resolved = rrbbResolveActiveCartaCombos(
+        $pdo,
+        $snapCombo['categories'],
+        $snapCombo['items_by_cat'],
+        $snapCombo['variants_by_item'],
+        $comboDayEs,
+        $comboTime,
+        true
+    );
+}
 $home_cfg          = rrbbGetHomeConfig($pdo);
 $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary() : ['images' => [], 'videos' => []];
 $home_weekly_catalog = ($active_editor_tab === 'home') ? rrbbArchivoLoadCatalog($pdo) : ['pizzas' => [], 'years' => []];
@@ -3079,6 +3226,7 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
         <div class="editor-container">
             <div class="editor-tabs" role="tablist" aria-label="Secciones del editor">
                 <a href="editor.php?tab=carta" role="tab" aria-selected="<?php echo $active_editor_tab === 'carta' ? 'true' : 'false'; ?>" class="editor-tab<?php echo $active_editor_tab === 'carta' ? ' is-active' : ''; ?>">🍕 Carta</a>
+                <a href="editor.php?tab=combos" role="tab" aria-selected="<?php echo $active_editor_tab === 'combos' ? 'true' : 'false'; ?>" class="editor-tab<?php echo $active_editor_tab === 'combos' ? ' is-active' : ''; ?>">🎁 Combos</a>
                 <a href="editor.php?tab=ajustes" role="tab" aria-selected="<?php echo $active_editor_tab === 'ajustes' ? 'true' : 'false'; ?>" class="editor-tab<?php echo $active_editor_tab === 'ajustes' ? ' is-active' : ''; ?>">⚙️ Ajustes y Datos</a>
                 <a href="editor.php?tab=home" role="tab" aria-selected="<?php echo $active_editor_tab === 'home' ? 'true' : 'false'; ?>" class="editor-tab<?php echo $active_editor_tab === 'home' ? ' is-active' : ''; ?>">🏠 Home</a>
                 <a href="editor.php?tab=semanales" role="tab" aria-selected="<?php echo $active_editor_tab === 'semanales' ? 'true' : 'false'; ?>" class="editor-tab<?php echo $active_editor_tab === 'semanales' ? ' is-active' : ''; ?>">📅 Pizzas semana</a>
@@ -3093,6 +3241,8 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
 
             <?php if ($active_editor_tab === 'semanales'): ?>
                 <?php include __DIR__ . '/_editor_semanales_tab.php'; ?>
+            <?php elseif ($active_editor_tab === 'combos'): ?>
+                <?php include __DIR__ . '/_editor_combos_tab.php'; ?>
             <?php elseif ($active_editor_tab === 'home'): ?>
                 <?php include __DIR__ . '/_editor_home_tab.php'; ?>
             <?php elseif ($active_editor_tab === 'ajustes'): ?>
