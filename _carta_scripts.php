@@ -375,13 +375,57 @@
     }
 
     // ── Variantes inline (1 a 3) y Extras ──
+    function syncCardDiscountUI(card, basePrice, baseCompare, extrasTotal) {
+        if (!card) return;
+        const saleBase = Math.max(0, Number(basePrice) || 0);
+        const cmpBase  = Number(baseCompare) || 0;
+        const extraSum = Math.max(0, Number(extrasTotal) || 0);
+        const finalPrice = saleBase + extraSum;
+
+        const priceEl = card.querySelector('.variant-current-price') || card.querySelector('.item-price');
+        if (priceEl) {
+            priceEl.dataset.price = finalPrice;
+            priceEl.textContent = fmtArs(finalPrice);
+        }
+
+        const hasDisc = cmpBase > saleBase && saleBase > 0;
+        const cmpWrap = card.querySelector('.price-compare');
+        const cmpVal  = card.querySelector('.item-compare-price');
+        const priceMain = card.querySelector('.price-main');
+        const ribbon  = card.querySelector('.item-discount-ribbon');
+
+        if (cmpWrap) {
+            if (hasDisc) {
+                if (cmpVal) cmpVal.textContent = fmtArs(cmpBase + extraSum);
+                cmpWrap.hidden = false;
+            } else {
+                if (cmpVal) cmpVal.textContent = '';
+                cmpWrap.hidden = true;
+            }
+        }
+        if (priceMain) {
+            priceMain.classList.toggle('is-sale-price', hasDisc);
+        }
+        if (ribbon) {
+            const pct = hasDisc ? Math.round(((cmpBase - saleBase) / cmpBase) * 100) : 0;
+            if (hasDisc && pct > 0) {
+                ribbon.textContent = '-' + pct + '% OFF';
+                ribbon.hidden = false;
+            } else {
+                ribbon.textContent = '';
+                ribbon.hidden = true;
+            }
+        }
+    }
+
     function selectVariant(pill) {
         const picker = pill.closest('.variant-picker');
         if (!picker) return;
         picker.querySelectorAll('.variant-pill').forEach(p => p.classList.remove('active'));
         pill.classList.add('active');
 
-        const variantPrice = parseFloat(pill.dataset.variantPrice) || 0;
+        const variantPrice   = parseFloat(pill.dataset.variantPrice) || 0;
+        const variantCompare = parseFloat(pill.dataset.variantComparePrice) || 0;
         const desc = pill.dataset.variantDesc || '';
 
         const descEl = picker.querySelector('.variant-desc');
@@ -395,12 +439,7 @@
             });
         }
 
-        const finalPrice = variantPrice + extrasTotal;
-        const priceEl = card ? (card.querySelector('.variant-current-price') || card.querySelector('.item-price')) : null;
-        if (priceEl) {
-            priceEl.dataset.price = finalPrice;
-            priceEl.textContent = fmtArs(finalPrice);
-        }
+        syncCardDiscountUI(card, variantPrice, variantCompare, extrasTotal);
     }
 
     function toggleItemExtra(btn, ev) {
@@ -426,17 +465,16 @@
         const basePrice = activeVariant
             ? (parseFloat(activeVariant.dataset.variantPrice) || 0)
             : (parseFloat(card.dataset.itemPrice) || 0);
+        const baseCompare = activeVariant
+            ? (parseFloat(activeVariant.dataset.variantComparePrice) || 0)
+            : (parseFloat(card.dataset.itemComparePrice) || 0);
 
         let extrasTotal = 0;
         card.querySelectorAll('.extra-pill.active').forEach(pill => {
             extrasTotal += parseFloat(pill.dataset.extraPrice) || 0;
         });
 
-        const finalPrice = basePrice + extrasTotal;
-        const priceSpan = card.querySelector('.variant-current-price') || card.querySelector('.item-price');
-        if (priceSpan) {
-            priceSpan.textContent = fmtArs(finalPrice);
-        }
+        syncCardDiscountUI(card, basePrice, baseCompare, extrasTotal);
     }
 
     function addCardItemToCart(card, isVegan = false) {
@@ -446,16 +484,19 @@
 
         const activeVariant = card.querySelector('.variant-pill.active') || card.querySelector('.variant-pill');
         let basePrice = 0;
+        let baseCompare = 0;
         let itemDisplayName = baseName;
         let variantId = null;
 
         if (activeVariant) {
             basePrice = parseFloat(activeVariant.dataset.variantPrice) || 0;
+            baseCompare = parseFloat(activeVariant.dataset.variantComparePrice) || 0;
             const vName = activeVariant.dataset.variantName || '';
             variantId = activeVariant.dataset.variantId ? ('v' + activeVariant.dataset.variantId) : null;
             itemDisplayName = `${baseName} — ${vName}`;
         } else {
             basePrice = parseFloat(card.dataset.itemPrice) || 0;
+            baseCompare = parseFloat(card.dataset.itemComparePrice) || 0;
         }
 
         const activePills = card.querySelectorAll('.extra-pill.active');
@@ -495,10 +536,7 @@
                 const plusSpan = pill.querySelector('.extra-plus');
                 if (plusSpan) plusSpan.textContent = '+';
             });
-            const priceSpan = card.querySelector('.variant-current-price') || card.querySelector('.item-price');
-            if (priceSpan) {
-                priceSpan.textContent = fmtArs(basePrice);
-            }
+            syncCardDiscountUI(card, basePrice, baseCompare, 0);
         }
     }
 

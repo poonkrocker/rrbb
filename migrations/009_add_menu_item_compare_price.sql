@@ -1,0 +1,4 @@
+-- 009_add_menu_item_compare_price.sql
+-- Agrega de forma condicional e idempotente las columnas compare_at_price (DECIMAL(10,2) NULL)
+-- en menu_items y menu_item_variants mediante migrations/migrate.php para mostrar precio
+-- anterior tachado y ribbon automático de descuento (-X% OFF) sin tocar secondary_price.

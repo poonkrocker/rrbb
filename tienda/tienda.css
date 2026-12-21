@@ -1148,6 +1148,83 @@ textarea:focus-visible {
   .pizza-list { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
+/* ============================================================
+   PRECIO TACHADO Y RIBBON AUTOMÁTICO DE DESCUENTO (TIENDA)
+   ============================================================ */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+.item-discount-ribbon[hidden],
+.price-compare[hidden] {
+  display: none !important;
+}
+
+.item-discount-ribbon {
+  position: absolute;
+  top: 7px;
+  right: 0;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 7px 3px 11px;
+  background: linear-gradient(135deg, var(--rojo-d, #A50E0E) 0%, var(--rojo, #CC1414) 100%);
+  color: #fff;
+  font-family: var(--font-body);
+  font-size: .62rem;
+  font-weight: 800;
+  letter-spacing: .03em;
+  text-transform: uppercase;
+  line-height: 1.15;
+  white-space: nowrap;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 5px 50%);
+  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, .28));
+  pointer-events: none;
+}
+
+.price-block {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.price-row-promo {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+}
+
+.price-compare {
+  color: #6B5847;
+  font-size: .8rem;
+  font-weight: 600;
+  text-decoration: line-through;
+  line-height: 1.15;
+}
+
+.price-main.is-sale-price {
+  color: var(--rojo-d, #A50E0E);
+}
+
+@media (min-width: 640px) {
+  .item-discount-ribbon {
+    top: 10px;
+    padding: 4px 10px 4px 14px;
+    font-size: .72rem;
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 6px 50%);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; }

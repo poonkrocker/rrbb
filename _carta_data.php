@@ -9,6 +9,7 @@
 
 require_once __DIR__ . '/_visibility.php';
 require_once __DIR__ . '/_variants_data.php';
+require_once __DIR__ . '/_pricing_helpers.php';
 require_once __DIR__ . '/_shipping_helpers.php';
 require_once __DIR__ . '/_combos_helpers.php';
 

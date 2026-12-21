@@ -21,6 +21,12 @@ Las migraciones se ejecutan en estricto orden lexicográfico por nombre de archi
    - Agrega de forma condicional e idempotente `menu_items.no_delivery TINYINT(1) NOT NULL DEFAULT 0` para habilitar productos de Tienda que no requieren retiro ni envío (`sin_entrega`).
 6. `006_migrate_pizza_identities.sql`
    - Remapea de forma idempotente claves legadas (`YYYY-MM-DD_slug`) a identificadores históricos inmutables (`pz_YYYY_<10hex>`) en `weekly_pizza_votes`, `weekly_pizza_creatives`, `home_config.semanales.pizza_keys`, `weekly_pizza_meta` y `archivo_slug_redirects`. (Para respaldar `data/pizzas_semana_*.json` manualmente, usar `php migrations/migrate_pizza_identities.php --apply-json`.)
+7. `007_create_carta_combos.sql`
+   - Crea `carta_combos` para los combos promocionales automatizados de la Carta.
+8. `008_add_menu_item_visible_dates.sql`
+   - Agrega de forma condicional e idempotente `menu_items.visible_from` y `menu_items.visible_until` (`DATE NULL`) para rangos de visibilidad por fechas.
+9. `009_add_menu_item_compare_price.sql`
+   - Agrega de forma condicional e idempotente `menu_items.compare_at_price` y `menu_item_variants.compare_at_price` (`DECIMAL(10,2) NULL`) para precios tachados y ribbons automáticos de descuento (`-X% OFF`), sin alterar `menu_items.secondary_price`.
 
 ## Comandos de ejecución
 

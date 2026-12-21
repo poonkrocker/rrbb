@@ -2540,6 +2540,113 @@ body.secret-mode .secret-peek-dock {
   }
 }
 
+/* ============================================================
+   PRECIO TACHADO Y RIBBON AUTOMÁTICO DE DESCUENTO (PRODUCTOS)
+   ============================================================ */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+.item-discount-ribbon[hidden],
+.price-compare[hidden] {
+  display: none !important;
+}
+
+.item-discount-ribbon {
+  position: absolute;
+  top: 7px;
+  right: 0;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 7px 3px 11px;
+  background: linear-gradient(135deg, var(--rojo-d, #A50E0E) 0%, var(--rojo, #CC1414) 100%);
+  color: #fff;
+  font-family: var(--font-body);
+  font-size: .62rem;
+  font-weight: 800;
+  letter-spacing: .03em;
+  text-transform: uppercase;
+  line-height: 1.15;
+  white-space: nowrap;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 5px 50%);
+  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, .28));
+  pointer-events: none;
+}
+
+.price-row-promo {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+}
+
+.price-compare {
+  color: #6B5847;
+  font-size: .8rem;
+  font-weight: 600;
+  text-decoration: line-through;
+  line-height: 1.15;
+}
+
+.price-main.is-sale-price,
+.variant-from.is-sale-price,
+.variant-option-price.is-sale-price {
+  color: var(--rojo-d, #A50E0E);
+}
+
+.variant-option-price-wrap {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  flex-shrink: 0;
+}
+
+.variant-option-old {
+  color: #6B5847;
+  font-size: .78rem;
+  font-weight: 600;
+  text-decoration: line-through;
+  white-space: nowrap;
+}
+
+.variant-option-pct {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--rojo, #CC1414);
+  color: #fff;
+  font-size: .66rem;
+  font-weight: 800;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+@container pizza-card (max-width: 295px) {
+  .price-container:has(.card-vegan-btn) .price-compare {
+    font-size: .72rem;
+  }
+}
+
+@media (min-width: 640px) {
+  .item-discount-ribbon {
+    top: 10px;
+    padding: 4px 10px 4px 14px;
+    font-size: .72rem;
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 6px 50%);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after {

@@ -19,6 +19,7 @@ require_once __DIR__ . '/_editor_maintenance.php';
 require_once __DIR__ . '/_deploy_helpers.php';
 require_once __DIR__ . '/_combos_helpers.php';
 require_once __DIR__ . '/_visibility.php';
+require_once __DIR__ . '/_pricing_helpers.php';
 
 define('UPLOAD_DIR', $_SERVER['DOCUMENT_ROOT'] . '/Uploads/');
 define('UPLOAD_URL', '/Uploads/');
@@ -239,6 +240,7 @@ rrbbCheckSiteSettingsTable($pdo);
 $has_image_alt_col      = rrbbHasMenuImageAltColumn($pdo);
 $has_no_delivery_col    = rrbbHasMenuNoDeliveryColumn($pdo);
 $has_visible_dates_cols = rrbbEnsureMenuVisibleDatesColumns($pdo);
+$has_compare_price_cols = rrbbEnsureCompareAtPriceColumns($pdo);
 $editor_today_ymd       = rrbbCurrentDateYmdCordoba();
 
 // Nota: la detección y limpieza de registros huérfanos en menu_item_variants y
@@ -904,6 +906,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 throw new Exception("Nombre, precio y categoría son obligatorios y deben ser válidos.");
             }
 
+            $raw_compare_at     = $_POST['compare_at_price'] ?? '';
+            $cmp_parsed         = rrbbParseOptionalComparePrice($raw_compare_at);
+            if (!$cmp_parsed['valid']) {
+                throw new Exception("El precio anterior (tachado) ingresado no es válido.");
+            }
+            $compare_at_price   = $cmp_parsed['value'];
+            if ($compare_at_price !== null && $compare_at_price <= $price) {
+                throw new Exception("El precio anterior (tachado) debe ser mayor al precio de venta.");
+            }
+
             $image_url = '';
             if (!empty($_POST['cropped_image_data'])) {
                 $image_url = uploadImageFromBase64((string)$_POST['cropped_image_data'], "Uploads/", $name);
@@ -920,6 +932,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $insCols         = ['name', 'price', 'secondary_price', 'category_id', 'image_url'];
             $insPlaceholders = ['?', '?', 'NULL', '?', '?'];
             $insVals         = [$name, $price, $category_id, $image_url];
+            if ($has_compare_price_cols) {
+                $insCols[]         = 'compare_at_price';
+                $insPlaceholders[] = '?';
+                $insVals[]         = $compare_at_price;
+            }
             if ($has_image_alt_col) {
                 $insCols[]         = 'image_alt';
                 $insPlaceholders[] = '?';
@@ -964,13 +981,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $item_id = (int)$pdo->lastInsertId();
 
             if (!empty($_POST['variant_names']) && is_array($_POST['variant_names'])) {
-                $vstmt = $pdo->prepare("INSERT INTO menu_item_variants (item_id, name, description, price, display_order) VALUES (?, ?, ?, ?, ?)");
+                $vSql = $has_compare_price_cols
+                    ? "INSERT INTO menu_item_variants (item_id, name, description, price, compare_at_price, display_order) VALUES (?, ?, ?, ?, ?, ?)"
+                    : "INSERT INTO menu_item_variants (item_id, name, description, price, display_order) VALUES (?, ?, ?, ?, ?)";
+                $vstmt = $pdo->prepare($vSql);
                 foreach ($_POST['variant_names'] as $vi => $vname) {
                     $vname  = trim((string)$vname);
                     $vprice = isset($_POST['variant_prices'][$vi]) ? (float)$_POST['variant_prices'][$vi] : 0;
                     $vdesc  = trim((string)($_POST['variant_descriptions'][$vi] ?? ''));
                     if ($vname === '' || $vprice <= 0) continue;
-                    $vstmt->execute([$item_id, $vname, ($vdesc !== '' ? $vdesc : null), $vprice, (int)$vi]);
+                    $vCmpParsed = rrbbParseOptionalComparePrice($_POST['variant_compare_prices'][$vi] ?? '');
+                    if (!$vCmpParsed['valid']) {
+                        throw new Exception("El precio tachado de la variante «{$vname}» no es válido.");
+                    }
+                    $vCmp = $vCmpParsed['value'];
+                    if ($vCmp !== null && $vCmp <= $vprice) {
+                        throw new Exception("El precio tachado de la variante «{$vname}» debe ser mayor al precio de venta.");
+                    }
+                    if ($has_compare_price_cols) {
+                        $vstmt->execute([$item_id, $vname, ($vdesc !== '' ? $vdesc : null), $vprice, $vCmp, (int)$vi]);
+                    } else {
+                        $vstmt->execute([$item_id, $vname, ($vdesc !== '' ? $vdesc : null), $vprice, (int)$vi]);
+                    }
                 }
             }
 
@@ -1952,6 +1984,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 throw new Exception("Nombre, precio y categoría son obligatorios y deben ser válidos.");
             }
 
+            $raw_compare_at     = $_POST['compare_at_price'] ?? '';
+            $cmp_parsed         = rrbbParseOptionalComparePrice($raw_compare_at);
+            if (!$cmp_parsed['valid']) {
+                throw new Exception("El precio anterior (tachado) ingresado no es válido.");
+            }
+            $compare_at_price   = $cmp_parsed['value'];
+            if ($compare_at_price !== null && $compare_at_price <= $price) {
+                throw new Exception("El precio anterior (tachado) debe ser mayor al precio de venta.");
+            }
+
             $image_url = (string)($_POST['existing_image'] ?? '');
             if (!empty($_POST['cropped_image_data'])) {
                 $image_url = uploadImageFromBase64((string)$_POST['cropped_image_data'], "Uploads/", $name);
@@ -1967,6 +2009,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 
             $updSets = ['name = ?', 'price = ?', 'category_id = ?', 'image_url = ?'];
             $updVals = [$name, $price, $category_id, $image_url];
+            if ($has_compare_price_cols) {
+                $updSets[] = 'compare_at_price = ?';
+                $updVals[] = $compare_at_price;
+            }
             if ($has_image_alt_col) {
                 $updSets[] = 'image_alt = ?';
                 $updVals[] = $image_alt;
@@ -2015,13 +2061,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $pdo->prepare("DELETE FROM menu_item_subproducts WHERE parent_item_id = ?")->execute([$id]);
             $pdo->prepare("DELETE FROM menu_item_variants WHERE item_id = ?")->execute([$id]);
             if (!empty($_POST['variant_names']) && is_array($_POST['variant_names'])) {
-                $vstmt = $pdo->prepare("INSERT INTO menu_item_variants (item_id, name, description, price, display_order) VALUES (?, ?, ?, ?, ?)");
+                $vSql = $has_compare_price_cols
+                    ? "INSERT INTO menu_item_variants (item_id, name, description, price, compare_at_price, display_order) VALUES (?, ?, ?, ?, ?, ?)"
+                    : "INSERT INTO menu_item_variants (item_id, name, description, price, display_order) VALUES (?, ?, ?, ?, ?)";
+                $vstmt = $pdo->prepare($vSql);
                 foreach ($_POST['variant_names'] as $vi => $vname) {
                     $vname  = trim((string)$vname);
                     $vprice = isset($_POST['variant_prices'][$vi]) ? (float)$_POST['variant_prices'][$vi] : 0;
                     $vdesc  = trim((string)($_POST['variant_descriptions'][$vi] ?? ''));
                     if ($vname === '' || $vprice <= 0) continue;
-                    $vstmt->execute([$id, $vname, ($vdesc !== '' ? $vdesc : null), $vprice, (int)$vi]);
+                    $vCmpParsed = rrbbParseOptionalComparePrice($_POST['variant_compare_prices'][$vi] ?? '');
+                    if (!$vCmpParsed['valid']) {
+                        throw new Exception("El precio tachado de la variante «{$vname}» no es válido.");
+                    }
+                    $vCmp = $vCmpParsed['value'];
+                    if ($vCmp !== null && $vCmp <= $vprice) {
+                        throw new Exception("El precio tachado de la variante «{$vname}» debe ser mayor al precio de venta.");
+                    }
+                    if ($has_compare_price_cols) {
+                        $vstmt->execute([$id, $vname, ($vdesc !== '' ? $vdesc : null), $vprice, $vCmp, (int)$vi]);
+                    } else {
+                        $vstmt->execute([$id, $vname, ($vdesc !== '' ? $vdesc : null), $vprice, (int)$vi]);
+                    }
                 }
             }
 
@@ -2226,16 +2287,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                         $success[] = "{$deletedCount} producto(s) eliminado(s) junto con sus variantes.";
                     }
                 }
-                $stmt    = $pdo->prepare("UPDATE menu_items SET price = ? WHERE id = ?");
-                $updated = 0;
+                $stmt      = $pdo->prepare("UPDATE menu_items SET price = ? WHERE id = ?");
+                $stmtPromo = $has_compare_price_cols
+                    ? $pdo->prepare("UPDATE menu_items SET price = ?, compare_at_price = ? WHERE id = ?")
+                    : null;
+                $cmpMap        = (isset($_POST['compare_prices']) && is_array($_POST['compare_prices'])) ? $_POST['compare_prices'] : [];
+                $updated       = 0;
+                $clearedOffers = 0;
                 foreach ($_POST['prices'] as $item_id => $price_val) {
                     $item_id   = (int)$item_id;
                     $price_val = (float)$price_val;
                     if ($item_id <= 0 || $price_val <= 0) continue;
-                    $stmt->execute([$price_val, $item_id]);
+                    if ($stmtPromo !== null && array_key_exists($item_id, $cmpMap)) {
+                        $parsedCmp = rrbbParseOptionalComparePrice($cmpMap[$item_id]);
+                        $cmpVal    = $parsedCmp['valid'] ? $parsedCmp['value'] : null;
+                        if ($cmpVal !== null && $cmpVal <= $price_val) {
+                            $cmpVal = null;
+                            $clearedOffers++;
+                        }
+                        $stmtPromo->execute([$price_val, $cmpVal, $item_id]);
+                    } else {
+                        $stmt->execute([$price_val, $item_id]);
+                    }
                     $updated++;
                 }
-                $success[] = "Precios actualizados correctamente ({$updated} productos).";
+                $msg = "Precios actualizados correctamente ({$updated} productos).";
+                if ($clearedOffers > 0) {
+                    $msg .= " Se quitaron {$clearedOffers} oferta(s) porque el precio de venta igualó o superó al precio tachado.";
+                }
+                $success[] = $msg;
             } else {
                 $errors[] = "No se recibieron precios para actualizar.";
             }
@@ -2630,7 +2710,7 @@ if (!empty($menu_items)) {
     $ids = array_column($menu_items, 'id');
     $placeholders = implode(',', array_fill(0, count($ids), '?'));
     $stmt = $pdo->prepare("
-        SELECT id, item_id, name, description, price
+        SELECT *
         FROM menu_item_variants
         WHERE item_id IN ($placeholders)
         ORDER BY item_id, display_order, id
@@ -3089,6 +3169,100 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
         .mini-badge.cal-active { background: #dcfce7; color: #166534; border: 1px solid #86efac; }
         .mini-badge.cal-sched  { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
         .mini-badge.cal-exp    { background: #f3f4f6; color: #6b7280; border: 1px solid #d1d5db; }
+        .mini-badge.promo      { background: #fef2f2; color: #991b1b; border: 1px solid #fca5a5; }
+
+        /* Precio y descuento (precio tachado + ribbon automático) */
+        .price-promo-box {
+            margin: 10px 0 12px;
+            padding: 12px 14px;
+            border: 1.5px dashed #cc1414;
+            border-radius: 10px;
+            background: #fff8f8;
+            min-width: 0;
+        }
+        .price-promo-box > legend {
+            font-weight: 700;
+            font-size: 0.9rem;
+            color: #991b1b;
+            padding: 0 6px;
+        }
+        .price-promo-row {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+            gap: 10px;
+            align-items: end;
+        }
+        .price-promo-field {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            min-width: 0;
+        }
+        .price-promo-field label {
+            margin: 0 !important;
+            font-size: 0.82rem !important;
+            font-weight: 700;
+            color: #374151;
+        }
+        .price-promo-field input {
+            max-width: none !important;
+            margin: 0 !important;
+        }
+        .price-promo-field input[aria-invalid="true"] {
+            border-color: #b91c1c !important;
+            box-shadow: 0 0 0 2px rgba(185, 28, 28, 0.16);
+        }
+        .discount-preview-bar {
+            margin-top: 9px;
+            padding: 7px 10px;
+            border-radius: 8px;
+            font-size: 0.82rem;
+            font-weight: 600;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 8px;
+            background: #f3f4f6;
+            color: #4b5563;
+            border: 1px solid #e5e7eb;
+        }
+        .discount-preview-bar.is-active {
+            background: #dcfce7;
+            color: #166534;
+            border-color: #86efac;
+        }
+        .discount-preview-bar.is-error {
+            background: #fee2e2;
+            color: #991b1b;
+            border-color: #fca5a5;
+        }
+        .discount-preview-ribbon {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 4px;
+            background: #cc1414;
+            color: #fff;
+            font-size: 0.72rem;
+            font-weight: 800;
+            letter-spacing: 0.03em;
+            margin-left: 4px;
+        }
+        .btn-clear-promo {
+            background: #fff !important;
+            color: #991b1b !important;
+            border: 1px solid #fca5a5 !important;
+            border-radius: 999px !important;
+            box-shadow: none !important;
+            padding: 3px 10px !important;
+            min-height: 28px !important;
+            font-size: 0.74rem !important;
+            font-weight: 700 !important;
+            cursor: pointer;
+            margin: 0 !important;
+        }
+        .btn-clear-promo:hover { background: #fee2e2 !important; }
+        .btn-clear-promo:focus-visible { outline: 3px solid var(--azul-elec); outline-offset: 2px; }
 
         /* Calendario visual de visibilidad por producto */
         .date-calendar-box {
@@ -3628,12 +3802,13 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
                                 </span>
                             </div>
                             <?php if ($hasCatItems): ?>
-                            <table class="hours-table" style="width:100%;min-width:470px;margin-bottom:8px;">
+                            <table class="hours-table" style="width:100%;min-width:595px;margin-bottom:8px;">
                                 <thead>
                                     <tr>
                                         <th style="width:28px;"></th>
                                         <th style="text-align:left;">Producto</th>
                                         <th style="width:130px;">Precio ($)</th>
+                                        <th style="width:125px;">Tachado ($)</th>
                                         <th style="width:40px;text-align:center;">👁</th>
                                         <th style="width:40px;text-align:center;" title="Archivar sin borrar">📦</th>
                                         <th style="width:40px;text-align:center;">✕</th>
@@ -3641,13 +3816,19 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
                                 </thead>
                                 <tbody class="bulk-sortable" data-category="<?php echo $cid; ?>">
                                     <?php foreach ($catItems as $item):
-                                        $__bulkCal = rrbbGetItemDateWindowStatus($item, $editor_today_ymd);
-                                        $__bulkDim = (!$item['is_visible'] || $__bulkCal['state'] === 'expired' || $__bulkCal['state'] === 'invalid');
+                                        $__bulkCal   = rrbbGetItemDateWindowStatus($item, $editor_today_ymd);
+                                        $__bulkDim   = (!$item['is_visible'] || $__bulkCal['state'] === 'expired' || $__bulkCal['state'] === 'invalid');
+                                        $__bulkVars  = $variants[$item['id']] ?? [];
+                                        $__bulkPromo = rrbbGetItemDiscountSummary($item, $__bulkVars);
+                                        $__bulkCmpVal = (isset($item['compare_at_price']) && $item['compare_at_price'] !== null && $item['compare_at_price'] !== '' && (float)$item['compare_at_price'] > 0)
+                                            ? (string)$item['compare_at_price']
+                                            : '';
                                     ?>
                                     <tr data-id="<?php echo (int)$item['id']; ?>" style="<?php echo $__bulkDim ? 'opacity:0.55;' : ''; ?>">
                                         <td style="cursor:grab;color:#aaa;font-size:1.1rem;text-align:center;user-select:none;" class="bulk-drag-handle" title="Arrastrá para reordenar">⠿</td>
                                         <td>
                                             <?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?>
+                                            <?php if (!empty($__bulkPromo['ribbon_text'])): ?><span class="mini-badge promo">🏷️ <?php echo htmlspecialchars($__bulkPromo['ribbon_text'], ENT_QUOTES, 'UTF-8'); ?></span><?php endif; ?>
                                             <?php if (!empty($item['is_weekly_special'])): ?><span class="mini-badge dest">⭐ Destacado</span><?php endif; ?>
                                             <?php if (!empty($item['is_secret_menu'])): ?><span class="mini-badge sec">🕵️ Secreta</span><?php endif; ?>
                                             <?php if (!empty($item['no_delivery'])): ?><span class="mini-badge nodel">🎟️ Sin entrega</span><?php endif; ?>
@@ -3661,6 +3842,13 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
                                                 name="prices[<?php echo (int)$item['id']; ?>]"
                                                 value="<?php echo htmlspecialchars((string)$item['price'], ENT_QUOTES, 'UTF-8'); ?>"
                                                 style="width:115px;max-width:115px;padding:6px;border:1px solid #ccc;border-radius:5px;text-align:right;">
+                                        </td>
+                                        <td>
+                                            <input type="number" step="0.01" min="0.01"
+                                                name="compare_prices[<?php echo (int)$item['id']; ?>]"
+                                                value="<?php echo htmlspecialchars($__bulkCmpVal, ENT_QUOTES, 'UTF-8'); ?>"
+                                                placeholder="Sin oferta"
+                                                style="width:110px;max-width:110px;padding:6px;border:1px solid #ccc;border-radius:5px;text-align:right;">
                                         </td>
                                         <td style="text-align:center;">
                                             <button type="button"
@@ -3713,8 +3901,20 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
                         <input type="hidden" name="action" value="add_item">
                         <label>Nombre del producto:</label>
                         <input type="text" name="name" placeholder="Ej: Pizza Margherita / L'Arrabbiata" required>
-                        <label>Precio base ($):</label>
-                        <input type="number" step="0.01" name="price" placeholder="Precio" min="0.01" required>
+                        <fieldset class="price-promo-box" id="price-promo-add">
+                            <legend>💰 Precio y descuento (opcional)</legend>
+                            <div class="price-promo-row">
+                                <div class="price-promo-field">
+                                    <label for="add-price">Precio de venta ($):</label>
+                                    <input type="number" id="add-price" step="0.01" name="price" placeholder="Precio" min="0.01" required>
+                                </div>
+                                <div class="price-promo-field">
+                                    <label for="add-compare-price">Precio anterior / tachado ($) <small>(opcional)</small>:</label>
+                                    <input type="number" id="add-compare-price" step="0.01" name="compare_at_price" placeholder="Ej: 15000" min="0.01" aria-describedby="add-discount-preview">
+                                </div>
+                            </div>
+                            <div class="discount-preview-bar" id="add-discount-preview" aria-live="polite">Sin descuento configurado: se muestra solo el precio de venta.</div>
+                        </fieldset>
                         <label>Categoría:</label>
                         <select name="category_id" id="add-item-cat-select" required>
                             <?php foreach ($categories as $category): ?>
@@ -3912,6 +4112,7 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
                                     $__isVegCard = $evalCardVeg($item, (string)$__ec['name'], false);
                                     $__cardCal   = rrbbGetItemDateWindowStatus($item, $editor_today_ymd);
                                     $__cardDim   = (!$item['is_visible'] || $__cardCal['state'] === 'expired' || $__cardCal['state'] === 'invalid');
+                                    $__cardPromo = rrbbGetItemDiscountSummary($item, $variants[$item['id']] ?? []);
                                 ?>
                                     <div class="item-card <?php echo $__cardDim ? 'is-hidden-item' : ''; ?>"
                                          data-id="<?php echo (int)$item['id']; ?>"
@@ -3924,6 +4125,7 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
                                         <h3><?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?></h3>
                                         <div class="item-card-badges">
                                             <?php if (!$item['is_visible']): ?><span class="mini-badge hid">🚫 Oculto</span><?php endif; ?>
+                                            <?php if (!empty($__cardPromo['ribbon_text'])): ?><span class="mini-badge promo">🏷️ <?php echo htmlspecialchars($__cardPromo['ribbon_text'], ENT_QUOTES, 'UTF-8'); ?></span><?php endif; ?>
                                             <?php if (!empty($item['is_weekly_special'])): ?><span class="mini-badge dest">⭐ <?php echo htmlspecialchars((string)($item['weekly_special_text'] ?: 'Destacado'), ENT_QUOTES, 'UTF-8'); ?></span><?php endif; ?>
                                             <?php if ($__cardCal['state'] === 'active'): ?><span class="mini-badge cal-active">📅 <?php echo htmlspecialchars($__cardCal['badge_text'], ENT_QUOTES, 'UTF-8'); ?></span>
                                             <?php elseif ($__cardCal['state'] === 'scheduled'): ?><span class="mini-badge cal-sched">⏳ <?php echo htmlspecialchars($__cardCal['badge_text'], ENT_QUOTES, 'UTF-8'); ?></span>
@@ -4015,6 +4217,7 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
                                     $__wkLbl    = $__wkThu !== '' ? rrbbFormatWeekFromThursday($__wkThu) : 'Sin semana';
                                     $__wkIsManual = !empty($weekly_pizza_meta[(string)$__aid]['week_start']);
                                     $__isArchVegCard = $evalCardVeg($ait, (string)$__ac['name'], true);
+                                    $__archPromo     = rrbbGetItemDiscountSummary($ait, $variants[$__aid] ?? []);
                                 ?>
                                     <div class="item-card is-hidden-item archived-card"
                                          data-id="<?php echo $__aid; ?>"
@@ -4025,6 +4228,7 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
                                         <h3><?php echo htmlspecialchars((string)$ait['name'], ENT_QUOTES, 'UTF-8'); ?></h3>
                                         <div class="item-card-badges">
                                             <span class="mini-badge cat">$<?php echo number_format((float)$ait['price'], 0, ',', '.'); ?></span>
+                                            <?php if (!empty($__archPromo['ribbon_text'])): ?><span class="mini-badge promo">🏷️ <?php echo htmlspecialchars($__archPromo['ribbon_text'], ENT_QUOTES, 'UTF-8'); ?></span><?php endif; ?>
                                             <span class="mini-badge hid">📦 Archivado</span>
                                             <?php if (!empty($ait['no_delivery'])): ?><span class="mini-badge nodel">🎟️ Sin entrega</span><?php endif; ?>
                                             <?php if ($__isArchVegCard): ?><span class="mini-badge veg-sin-carne" title="Sin carnes">🥬 Vegetariana</span><?php endif; ?>
@@ -4445,12 +4649,13 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
         document.querySelectorAll('input[name="image_url"]').forEach(setupImageUrlPreview);
 
         // ── Variantes con precio propio ──
-        function variantRowHtml(name = '', price = '', desc = '') {
+        function variantRowHtml(name = '', price = '', desc = '', comparePrice = '') {
             return `
                 <div class="variant-row" style="display:flex;gap:6px;margin-bottom:6px;flex-wrap:wrap;align-items:center;">
-                    <input type="text"   name="variant_names[]"        placeholder="Nombre (ej. Queso Azul)" value="${escAttr(name)}"  style="flex:1;min-width:130px;max-width:none;">
-                    <input type="number" name="variant_prices[]"       step="0.01" min="0.01" placeholder="Precio" value="${escAttr(price)}" style="width:110px;max-width:110px;">
-                    <input type="text"   name="variant_descriptions[]" placeholder="Descripción (opcional)" value="${escAttr(desc)}" style="flex:2;min-width:150px;max-width:none;">
+                    <input type="text"   name="variant_names[]"          placeholder="Nombre (ej. Queso Azul)" value="${escAttr(name)}" style="flex:1;min-width:130px;max-width:none;">
+                    <input type="number" name="variant_prices[]"         step="0.01" min="0.01" placeholder="Precio" value="${escAttr(price)}" style="width:105px;max-width:105px;">
+                    <input type="number" name="variant_compare_prices[]" step="0.01" min="0.01" placeholder="Tachado (opc.)" value="${escAttr(comparePrice)}" style="width:118px;max-width:118px;">
+                    <input type="text"   name="variant_descriptions[]"   placeholder="Descripción (opcional)" value="${escAttr(desc)}" style="flex:2;min-width:140px;max-width:none;">
                     <button type="button" onclick="this.parentElement.remove()" style="padding:7px 12px;font-size:13px;background:#6b7280;border-color:#4b5563;box-shadow:none;">✕</button>
                 </div>`;
         }
@@ -4460,6 +4665,87 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
             const div = document.createElement('div');
             div.innerHTML = variantRowHtml();
             container.appendChild(div.firstElementChild);
+        }
+
+        // ── Vista previa y validación en vivo de precio tachado / descuento ──
+        function initPricePromoBox(form) {
+            if (!form) return;
+            const priceEl   = form.querySelector('input[name="price"]');
+            const compareEl = form.querySelector('input[name="compare_at_price"]');
+            const previewEl = form.querySelector('.discount-preview-bar');
+            if (!priceEl || !compareEl || !previewEl) return;
+
+            const fmtMoney = function(val) {
+                const n = Math.round((Number(val) || 0) * 100) / 100;
+                const d = Number.isInteger(n) ? 0 : 2;
+                return '$' + n.toLocaleString('es-AR', { minimumFractionDigits: d, maximumFractionDigits: d });
+            };
+
+            const render = function(showErrorState) {
+                const saleVal = parseFloat(priceEl.value);
+                const rawCmp  = (compareEl.value || '').trim();
+                previewEl.classList.remove('is-active', 'is-error');
+
+                if (rawCmp === '') {
+                    compareEl.setCustomValidity('');
+                    compareEl.removeAttribute('aria-invalid');
+                    previewEl.innerHTML = '<span>Sin descuento configurado: se muestra solo el precio de venta.</span>';
+                    return;
+                }
+
+                const cmpVal = parseFloat(rawCmp);
+                if (isNaN(cmpVal) || cmpVal <= 0) {
+                    if (showErrorState) {
+                        compareEl.setAttribute('aria-invalid', 'true');
+                        previewEl.classList.add('is-error');
+                        previewEl.innerHTML = '<span>⚠️ Ingresá un precio anterior válido mayor a $0.</span>';
+                    }
+                    return;
+                }
+
+                if (!isNaN(saleVal) && saleVal > 0 && cmpVal <= saleVal) {
+                    if (showErrorState) {
+                        compareEl.setAttribute('aria-invalid', 'true');
+                        previewEl.classList.add('is-error');
+                        previewEl.innerHTML = '<span>⚠️ El precio anterior (' + fmtMoney(cmpVal) + ') debe ser mayor al precio de venta (' + fmtMoney(saleVal) + ').</span><button type="button" class="btn-clear-promo">✕ Quitar oferta</button>';
+                        const clr = previewEl.querySelector('.btn-clear-promo');
+                        if (clr) clr.addEventListener('click', function() { compareEl.value = ''; render(false); compareEl.focus(); });
+                    }
+                    return;
+                }
+
+                compareEl.setCustomValidity('');
+                compareEl.removeAttribute('aria-invalid');
+
+                if (!isNaN(saleVal) && saleVal > 0 && cmpVal > saleVal) {
+                    const save = Math.round((cmpVal - saleVal) * 100) / 100;
+                    const pct  = Math.round((save / cmpVal) * 100);
+                    previewEl.classList.add('is-active');
+                    previewEl.innerHTML =
+                        '<span>Vista previa: <del style="color:#6b5847;">' + fmtMoney(cmpVal) + '</del> <strong>' + fmtMoney(saleVal) + '</strong>' +
+                        (pct > 0 ? ' <span class="discount-preview-ribbon">-' + pct + '% OFF</span>' : '') +
+                        ' · Ahorro ' + fmtMoney(save) + '</span>' +
+                        '<button type="button" class="btn-clear-promo">✕ Quitar oferta</button>';
+                    const clr = previewEl.querySelector('.btn-clear-promo');
+                    if (clr) clr.addEventListener('click', function() { compareEl.value = ''; render(false); compareEl.focus(); });
+                } else {
+                    previewEl.innerHTML = '<span>Completá el precio de venta para calcular el descuento automático.</span>';
+                }
+            };
+
+            priceEl.addEventListener('input', function() {
+                compareEl.setCustomValidity('');
+                compareEl.removeAttribute('aria-invalid');
+                render(false);
+            });
+            compareEl.addEventListener('input', function() {
+                compareEl.setCustomValidity('');
+                compareEl.removeAttribute('aria-invalid');
+                render(false);
+            });
+            priceEl.addEventListener('blur', function() { render(true); });
+            compareEl.addEventListener('blur', function() { render(true); });
+            render(true);
         }
 
         // ── Validaciones ──
@@ -4479,6 +4765,48 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
             if (imageUrl && !/^https?:\/\//i.test(imageUrl)) {
                 alert('La URL externa de la imagen debe comenzar con http:// o https://');
                 return false;
+            }
+            const compareEl = form.querySelector('input[name="compare_at_price"]');
+            if (compareEl) {
+                compareEl.setCustomValidity('');
+                compareEl.removeAttribute('aria-invalid');
+                const rawCmp = (compareEl.value || '').trim();
+                if (rawCmp !== '') {
+                    const cmpVal = parseFloat(rawCmp);
+                    if (isNaN(cmpVal) || cmpVal <= 0 || cmpVal <= price) {
+                        const msg = 'El precio anterior (tachado) debe ser mayor al precio de venta.';
+                        compareEl.setCustomValidity(msg);
+                        compareEl.setAttribute('aria-invalid', 'true');
+                        if (typeof compareEl.reportValidity === 'function') compareEl.reportValidity();
+                        else alert(msg);
+                        compareEl.focus();
+                        return false;
+                    }
+                }
+            }
+            const varRows = form.querySelectorAll('.variant-row');
+            for (let i = 0; i < varRows.length; i++) {
+                const vNameEl  = varRows[i].querySelector('input[name="variant_names[]"]');
+                const vPriceEl = varRows[i].querySelector('input[name="variant_prices[]"]');
+                const vCmpEl   = varRows[i].querySelector('input[name="variant_compare_prices[]"]');
+                if (!vCmpEl || !vPriceEl) continue;
+                vCmpEl.setCustomValidity('');
+                vCmpEl.removeAttribute('aria-invalid');
+                const rawVCmp = (vCmpEl.value || '').trim();
+                if (rawVCmp === '') continue;
+                const vName  = vNameEl ? vNameEl.value.trim() : '';
+                const vPrice = parseFloat(vPriceEl.value);
+                if (!vName || isNaN(vPrice) || vPrice <= 0) continue;
+                const vCmp = parseFloat(rawVCmp);
+                if (isNaN(vCmp) || vCmp <= 0 || vCmp <= vPrice) {
+                    const msg = 'El precio tachado de la variante "' + vName + '" debe ser mayor a su precio de venta.';
+                    vCmpEl.setCustomValidity(msg);
+                    vCmpEl.setAttribute('aria-invalid', 'true');
+                    if (typeof vCmpEl.reportValidity === 'function') vCmpEl.reportValidity();
+                    else alert(msg);
+                    vCmpEl.focus();
+                    return false;
+                }
             }
             const fromEl  = form.querySelector('input[name="visible_from"]');
             const untilEl = form.querySelector('input[name="visible_until"]');
@@ -4939,8 +5267,20 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
                     <label>Nombre:</label>
                     <input type="text" name="name" value="${escAttr(item.name)}" required>
 
-                    <label>Precio ($):</label>
-                    <input type="number" step="0.01" name="price" value="${escAttr(item.price)}" min="0.01" required>
+                    <fieldset class="price-promo-box" id="price-promo-edit-${Number(item.id)}">
+                        <legend>💰 Precio y descuento (opcional)</legend>
+                        <div class="price-promo-row">
+                            <div class="price-promo-field">
+                                <label for="edit-price-${Number(item.id)}">Precio de venta ($):</label>
+                                <input type="number" id="edit-price-${Number(item.id)}" step="0.01" name="price" value="${escAttr(item.price)}" min="0.01" required>
+                            </div>
+                            <div class="price-promo-field">
+                                <label for="edit-compare-price-${Number(item.id)}">Precio anterior / tachado ($) <small>(opcional)</small>:</label>
+                                <input type="number" id="edit-compare-price-${Number(item.id)}" step="0.01" name="compare_at_price" value="${escAttr(item.compare_at_price !== null && item.compare_at_price !== undefined && Number(item.compare_at_price) > 0 ? item.compare_at_price : '')}" placeholder="Ej: 15000" min="0.01" aria-describedby="edit-discount-preview-${Number(item.id)}">
+                            </div>
+                        </div>
+                        <div class="discount-preview-bar" id="edit-discount-preview-${Number(item.id)}" aria-live="polite"></div>
+                    </fieldset>
 
                     <label>Categoría:</label>
                     <select name="category_id" required>${catOptionsHtml}</select>
@@ -5030,7 +5370,7 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
                     <div class="variants-inputs" style="margin:12px 0;padding:12px;border:1px dashed #aaa;border-radius:8px;background:#fff;">
                         <label style="margin-top:0;">Variantes con precio propio (opcional):</label>
                         <div id="variants-${Number(item.id)}">
-                            ${itemVariants.map(v => variantRowHtml(v.name, v.price, v.description || '')).join('')}
+                            ${itemVariants.map(v => variantRowHtml(v.name, v.price, v.description || '', (v.compare_at_price !== null && v.compare_at_price !== undefined && Number(v.compare_at_price) > 0) ? v.compare_at_price : '')).join('')}
                         </div>
                         <button type="button" class="btn-add-schedule" onclick="addVariantRow('variants-${Number(item.id)}')">+ Agregar variante</button>
                     </div>
@@ -5055,6 +5395,9 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
             modal.style.display = 'flex';
 
             const form = modalContent.querySelector('form');
+            if (typeof initPricePromoBox === 'function') {
+                initPricePromoBox(form);
+            }
             const editCalBox = form.querySelector('.date-calendar-box');
             if (editCalBox && typeof initDateCalendarBox === 'function') {
                 initDateCalendarBox(
@@ -5722,6 +6065,12 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
         }
 
         initDateCalendarBox(document.getElementById('date-cal-add'), '', '');
+        (function() {
+            var addPromoBox = document.getElementById('price-promo-add');
+            if (addPromoBox && addPromoBox.closest('form') && typeof initPricePromoBox === 'function') {
+                initPricePromoBox(addPromoBox.closest('form'));
+            }
+        })();
     </script>
 
     <script>

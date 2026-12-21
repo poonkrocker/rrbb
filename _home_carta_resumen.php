@@ -19,6 +19,7 @@ if (!defined('HOME_FEATURED_IDS')) {
 }
 
 require_once __DIR__ . '/_seo_helpers.php';
+require_once __DIR__ . '/_pricing_helpers.php';
 
 $__carta_url   = defined('CARTA_URL') ? CARTA_URL : 'https://carta.arrabbiata.com.ar/';
 $__categories  = isset($categories) && is_array($categories) ? $categories : [];
@@ -172,6 +173,9 @@ $__render_home_card = static function (array $entry) use ($__carta_url, $__varia
     $hasVars  = !empty($itemVars);
     $minPrice = $hasVars ? min(array_column($itemVars, 'price')) : (float)$it['price'];
     $priceTxt = ($hasVars ? 'Desde $' : '$') . fmtArs($minPrice);
+    $disc     = rrbbGetItemDiscountSummary($it, $itemVars);
+    $hasDisc  = !empty($disc['has_discount']) && $disc['compare_at_price'] !== null && (float)$disc['compare_at_price'] > $minPrice;
+    $ribbon   = (string)($disc['ribbon_text'] ?? '');
     $desc     = trim((string)($it['description'] ?? ''));
     $ctaAttr  = 'pedir-' . (string)($entry['group_key'] ?? 'resumen');
     ?>
@@ -179,6 +183,9 @@ $__render_home_card = static function (array $entry) use ($__carta_url, $__varia
        href="<?php echo htmlspecialchars($href, ENT_QUOTES, 'UTF-8'); ?>"
        data-cta="<?php echo htmlspecialchars($ctaAttr, ENT_QUOTES, 'UTF-8'); ?>">
         <div class="home-card-media">
+            <?php if ($ribbon !== ''): ?>
+                <span class="home-card-discount-ribbon"><?php echo htmlspecialchars($ribbon, ENT_QUOTES, 'UTF-8'); ?></span>
+            <?php endif; ?>
             <?php if ($badge !== ''): ?>
                 <span class="home-card-badge"><?php echo htmlspecialchars($badge, ENT_QUOTES, 'UTF-8'); ?></span>
             <?php endif; ?>
@@ -202,7 +209,12 @@ $__render_home_card = static function (array $entry) use ($__carta_url, $__varia
                 <p class="home-card-desc"><?php echo htmlspecialchars($desc, ENT_QUOTES, 'UTF-8'); ?></p>
             <?php endif; ?>
             <div class="home-card-foot">
-                <span class="home-card-price"><?php echo htmlspecialchars($priceTxt, ENT_QUOTES, 'UTF-8'); ?></span>
+                <div class="home-card-price-wrap">
+                    <?php if ($hasDisc): ?>
+                        <del class="home-card-price-old"><span class="visually-hidden">Antes </span>$<?php echo fmtArs($disc['compare_at_price']); ?></del>
+                    <?php endif; ?>
+                    <span class="home-card-price<?php echo $hasDisc ? ' is-sale' : ''; ?>"><?php echo htmlspecialchars($priceTxt, ENT_QUOTES, 'UTF-8'); ?></span>
+                </div>
                 <?php if (!empty($it['has_vegan_option'])): ?>
                     <span class="home-card-vegan">🌿 Vegana</span>
                 <?php endif; ?>

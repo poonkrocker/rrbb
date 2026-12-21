@@ -186,6 +186,29 @@ if (!function_exists('rrbbApplyPostMigrationChecks')) {
                         }
                     }
                 }
+            } elseif ($version === '009_add_menu_item_compare_price') {
+                $tblItems = $pdo->query("SELECT name FROM sqlite_master WHERE type='table' AND name='menu_items'")->fetchColumn();
+                if ($tblItems) {
+                    $cols = array_column($pdo->query("PRAGMA table_info(menu_items)")->fetchAll(PDO::FETCH_ASSOC), 'name');
+                    if (!in_array('compare_at_price', $cols, true)) {
+                        $sql = 'ALTER TABLE menu_items ADD COLUMN compare_at_price REAL NULL DEFAULT NULL';
+                        $actions[] = $sql;
+                        if (!$dryRun) {
+                            $pdo->exec($sql);
+                        }
+                    }
+                }
+                $tblVars = $pdo->query("SELECT name FROM sqlite_master WHERE type='table' AND name='menu_item_variants'")->fetchColumn();
+                if ($tblVars) {
+                    $cols = array_column($pdo->query("PRAGMA table_info(menu_item_variants)")->fetchAll(PDO::FETCH_ASSOC), 'name');
+                    if (!in_array('compare_at_price', $cols, true)) {
+                        $sql = 'ALTER TABLE menu_item_variants ADD COLUMN compare_at_price REAL NULL DEFAULT NULL';
+                        $actions[] = $sql;
+                        if (!$dryRun) {
+                            $pdo->exec($sql);
+                        }
+                    }
+                }
             }
             return $actions;
         }
@@ -283,6 +306,21 @@ if (!function_exists('rrbbApplyPostMigrationChecks')) {
                     if (!$dryRun) {
                         $pdo->exec($sql);
                     }
+                }
+            }
+        } elseif ($version === '009_add_menu_item_compare_price') {
+            if (rrbbMysqlTableExists($pdo, 'menu_items') && !rrbbMysqlColumnExists($pdo, 'menu_items', 'compare_at_price')) {
+                $sql = 'ALTER TABLE menu_items ADD COLUMN compare_at_price DECIMAL(10,2) NULL DEFAULT NULL AFTER price';
+                $actions[] = $sql;
+                if (!$dryRun) {
+                    $pdo->exec($sql);
+                }
+            }
+            if (rrbbMysqlTableExists($pdo, 'menu_item_variants') && !rrbbMysqlColumnExists($pdo, 'menu_item_variants', 'compare_at_price')) {
+                $sql = 'ALTER TABLE menu_item_variants ADD COLUMN compare_at_price DECIMAL(10,2) NULL DEFAULT NULL AFTER price';
+                $actions[] = $sql;
+                if (!$dryRun) {
+                    $pdo->exec($sql);
                 }
             }
         }

@@ -53,6 +53,11 @@ $__badge_norm = mb_strtolower($badge_text, 'UTF-8');
 $is_pizza_semana_ribbon = ($badge_text !== '' && strpos($__badge_norm, 'pizza de la semana') !== false);
 
 require_once __DIR__ . '/_seo_helpers.php';
+require_once __DIR__ . '/_pricing_helpers.php';
+
+$item_discount      = rrbbGetItemDiscountSummary($item, $item_variants);
+$item_base_cmp_meta = rrbbComputeDiscountMeta((float)($item['price'] ?? 0), $item['compare_at_price'] ?? null);
+$item_base_compare  = $item_base_cmp_meta['has_discount'] ? $item_base_cmp_meta['compare_at_price'] : null;
 
 $__item_htag = (isset($item_heading_tag) && in_array($item_heading_tag, ['h2', 'h3', 'h4'], true))
     ? $item_heading_tag
@@ -65,12 +70,14 @@ $itemAnchor = 'plato-' . rrbbSlugify((string)($item['name'] ?? ''), 'item') . '-
 $__is_eager = (isset($__carta_card_idx) && $__carta_card_idx < 2 && empty($item['is_secret_menu']));
 $__has_vegan = !empty($item['has_vegan_option']);
 $__is_featured = !empty($item['is_weekly_special']);
+$__ribbon_txt = (string)($item_discount['ribbon_text'] ?? '');
 ?>
 <article id="<?php echo htmlspecialchars($itemAnchor, ENT_QUOTES, 'UTF-8'); ?>"
          class="pizza-item <?php echo !empty($item['is_secret_menu']) ? 'secret-item' : ''; ?> <?php echo $has_variants ? 'has-variants' : ''; ?> <?php echo $is_pizza_semana_ribbon ? 'is-pizza-semana' : ''; ?> <?php echo $__has_vegan ? 'has-vegan' : ''; ?>"
          data-item-id="<?php echo (int)$item['id']; ?>"
          data-item-name="<?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?>"
          data-item-price="<?php echo (float)$item['price']; ?>"
+         data-item-compare-price="<?php echo $item_base_compare !== null ? (float)$item_base_compare : ''; ?>"
          data-has-vegan="<?php echo $__has_vegan ? 'true' : 'false'; ?>"
          data-is-featured="<?php echo $__is_featured ? 'true' : 'false'; ?>"
          data-has-variants="<?php echo $has_variants ? 'true' : 'false'; ?>"
@@ -87,6 +94,9 @@ $__is_featured = !empty($item['is_weekly_special']);
         <div class="img-wrapper">
             <?php if ($badge_text !== '' && !$is_pizza_semana_ribbon): ?>
                 <span class="weekly-special-label"><?php echo htmlspecialchars($badge_text, ENT_QUOTES, 'UTF-8'); ?></span>
+            <?php endif; ?>
+            <?php if ($__ribbon_txt !== '' || ($has_variants && !$variants_use_modal)): ?>
+                <span class="item-discount-ribbon"<?php echo $__ribbon_txt === '' ? ' hidden' : ''; ?>><?php echo htmlspecialchars($__ribbon_txt, ENT_QUOTES, 'UTF-8'); ?></span>
             <?php endif; ?>
             <img src="<?php echo htmlspecialchars($imgUrl, ENT_QUOTES, 'UTF-8'); ?>"
                  <?php if ($__img_meta['srcset'] !== ''): ?>
@@ -120,17 +130,22 @@ $__is_featured = !empty($item['is_weekly_special']);
 
     <?php if ($has_variants && !$variants_use_modal): ?>
         <?php
-            $__default = $item_variants[0];
+            $__default     = $item_variants[0];
+            $__defaultCmp  = rrbbResolveVariantComparePrice($__default, $item, $item_variants);
+            $__defaultMeta = rrbbComputeDiscountMeta((float)$__default['price'], $__defaultCmp);
             $__variants_json = htmlspecialchars((string)json_encode($item_variants, JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8');
         ?>
         <div class="card-body-extras variant-picker" data-variants="<?php echo $__variants_json; ?>" onclick="event.stopPropagation()">
             <div class="variant-pills">
-                <?php foreach ($item_variants as $vi => $v): ?>
+                <?php foreach ($item_variants as $vi => $v):
+                    $__vCmp = rrbbResolveVariantComparePrice($v, $item, $item_variants);
+                ?>
                     <button type="button"
                             class="variant-pill <?php echo $vi === 0 ? 'active' : ''; ?>"
                             data-variant-id="<?php echo (int)$v['id']; ?>"
                             data-variant-name="<?php echo htmlspecialchars((string)$v['name'], ENT_QUOTES, 'UTF-8'); ?>"
                             data-variant-price="<?php echo (float)$v['price']; ?>"
+                            data-variant-compare-price="<?php echo $__vCmp !== null ? (float)$__vCmp : ''; ?>"
                             data-variant-desc="<?php echo htmlspecialchars((string)($v['description'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>"
                             onclick="event.stopPropagation(); selectVariant(this);">
                         <?php echo htmlspecialchars((string)$v['name'], ENT_QUOTES, 'UTF-8'); ?>
@@ -159,7 +174,10 @@ $__is_featured = !empty($item['is_weekly_special']);
         </div>
         <div class="price-container" onclick="event.stopPropagation()">
             <div class="price-block">
-                <p class="price-main">$<span class="item-price variant-current-price" data-price="<?php echo (float)$__default['price']; ?>"><?php echo fmtArs($__default['price']); ?></span></p>
+                <div class="price-row-promo">
+                    <del class="price-compare"<?php echo !$__defaultMeta['has_discount'] ? ' hidden' : ''; ?>><span class="visually-hidden">Antes </span>$<span class="item-compare-price"><?php echo $__defaultMeta['has_discount'] ? fmtArs($__defaultMeta['compare_at_price']) : ''; ?></span></del>
+                    <p class="price-main<?php echo $__defaultMeta['has_discount'] ? ' is-sale-price' : ''; ?>">$<span class="item-price variant-current-price" data-price="<?php echo (float)$__default['price']; ?>"><?php echo fmtArs($__default['price']); ?></span></p>
+                </div>
             </div>
             <div class="card-cta-group">
                 <button type="button" class="card-add-btn" onclick="event.stopPropagation(); addCardItemToCart(this.closest('.pizza-item'), false)">+ Agregar</button>
@@ -169,10 +187,17 @@ $__is_featured = !empty($item['is_weekly_special']);
             </div>
         </div>
 
-    <?php elseif ($has_variants && $variants_use_modal): ?>
+    <?php elseif ($has_variants && $variants_use_modal):
+        $__modalHasCmp = ($item_discount['compare_at_price'] !== null && $item_discount['compare_at_price'] > $variant_min);
+    ?>
         <div class="price-container variant-price-container" onclick="event.stopPropagation()">
             <div class="price-block">
-                <p class="variant-from">Desde $<span class="item-price" data-price="<?php echo (float)$variant_min; ?>"><?php echo fmtArs($variant_min); ?></span></p>
+                <div class="price-row-promo">
+                    <?php if ($__modalHasCmp): ?>
+                        <del class="price-compare"><span class="visually-hidden">Antes </span>$<span class="item-compare-price"><?php echo fmtArs($item_discount['compare_at_price']); ?></span></del>
+                    <?php endif; ?>
+                    <p class="variant-from<?php echo $__modalHasCmp ? ' is-sale-price' : ''; ?>">Desde $<span class="item-price" data-price="<?php echo (float)$variant_min; ?>"><?php echo fmtArs($variant_min); ?></span></p>
+                </div>
                 <span class="variant-hint"><?php echo (int)$variant_count; ?> opciones disponibles</span>
             </div>
             <div class="card-cta-group">
@@ -206,7 +231,10 @@ $__is_featured = !empty($item['is_weekly_special']);
         <?php endif; ?>
         <div class="price-container" onclick="event.stopPropagation()">
             <div class="price-block">
-                <p class="price-main">$<span class="item-price" data-price="<?php echo (float)$item['price']; ?>"><?php echo fmtArs($item['price']); ?></span></p>
+                <div class="price-row-promo">
+                    <del class="price-compare"<?php echo !$item_discount['has_discount'] ? ' hidden' : ''; ?>><span class="visually-hidden">Antes </span>$<span class="item-compare-price"><?php echo $item_discount['has_discount'] ? fmtArs($item_discount['compare_at_price']) : ''; ?></span></del>
+                    <p class="price-main<?php echo $item_discount['has_discount'] ? ' is-sale-price' : ''; ?>">$<span class="item-price" data-price="<?php echo (float)$item['price']; ?>"><?php echo fmtArs($item['price']); ?></span></p>
+                </div>
             </div>
             <div class="card-cta-group">
                 <div class="card-stepper" data-stepper-for="<?php echo (int)$item['id']; ?>">

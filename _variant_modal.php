@@ -43,11 +43,42 @@ $variants_by_item = $variants_by_item ?? [];
             veganCheck.checked = Boolean(hasVegan && forceVegan);
         }
 
+        const baseItemPrice   = card ? (parseFloat(card.dataset.itemPrice) || 0) : 0;
+        const baseItemCompare = card ? (parseFloat(card.dataset.itemComparePrice) || 0) : 0;
+        const anyVarHasCmp    = variants.some(function(vv) {
+            return vv && vv.compare_at_price !== null && vv.compare_at_price !== undefined && vv.compare_at_price !== '' && (parseFloat(vv.compare_at_price) || 0) > 0;
+        });
+
         const opts = document.getElementById('variantModalOptions');
         opts.innerHTML = '';
         variants.forEach(function(v) {
             const price = Math.round((Number(v.price) || 0) * 100) / 100;
             const digits = Number.isInteger(price) ? 0 : 2;
+            let effCmp = 0;
+            if (v.compare_at_price !== null && v.compare_at_price !== undefined && v.compare_at_price !== '') {
+                const vc = Math.round((Number(v.compare_at_price) || 0) * 100) / 100;
+                if (vc > price) effCmp = vc;
+            } else if (!anyVarHasCmp && baseItemCompare > price && Math.abs(price - baseItemPrice) < 0.01) {
+                effCmp = Math.round(baseItemCompare * 100) / 100;
+            }
+            const hasDisc = effCmp > price && price > 0;
+            const pct = hasDisc ? Math.round(((effCmp - price) / effCmp) * 100) : 0;
+            const cmpDigits = Number.isInteger(effCmp) ? 0 : 2;
+
+            const priceHtml = hasDisc
+                ? '<span class="variant-option-price-wrap">' +
+                    (pct > 0 ? '<span class="variant-option-pct">-' + pct + '%</span>' : '') +
+                    '<del class="variant-option-old"><span class="visually-hidden">Antes </span>$' +
+                        effCmp.toLocaleString('es-AR', { minimumFractionDigits: cmpDigits, maximumFractionDigits: cmpDigits }) +
+                    '</del>' +
+                    '<span class="variant-option-price is-sale-price">$' +
+                        price.toLocaleString('es-AR', { minimumFractionDigits: digits, maximumFractionDigits: digits }) +
+                    '</span>' +
+                  '</span>'
+                : '<span class="variant-option-price">$' +
+                    price.toLocaleString('es-AR', { minimumFractionDigits: digits, maximumFractionDigits: digits }) +
+                  '</span>';
+
             const row = document.createElement('button');
             row.type = 'button';
             row.className = 'variant-option';
@@ -56,9 +87,7 @@ $variants_by_item = $variants_by_item ?? [];
                     '<span class="variant-option-name"></span>' +
                     (v.description ? '<span class="variant-option-desc"></span>' : '') +
                 '</span>' +
-                '<span class="variant-option-price">$' +
-                    price.toLocaleString('es-AR', { minimumFractionDigits: digits, maximumFractionDigits: digits }) +
-                '</span>';
+                priceHtml;
             row.querySelector('.variant-option-name').textContent = v.name;
             if (v.description) row.querySelector('.variant-option-desc').textContent = v.description;
 

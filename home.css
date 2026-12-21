@@ -575,6 +575,40 @@ body.home-page {
   box-shadow: 0 2px 6px rgba(0, 0, 0, .28);
 }
 
+.home-card-discount-ribbon {
+  position: absolute;
+  top: 8px;
+  left: 0;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px 3px 7px;
+  background: linear-gradient(135deg, var(--rojo-d, #A50E0E) 0%, var(--rojo, #CC1414) 100%);
+  color: #fff;
+  font-family: var(--font-body);
+  font-size: .64rem;
+  font-weight: 800;
+  letter-spacing: .03em;
+  text-transform: uppercase;
+  line-height: 1.15;
+  white-space: nowrap;
+  clip-path: polygon(0 0, 100% 0, calc(100% - 5px) 50%, 100% 100%, 0 100%);
+  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, .28));
+  pointer-events: none;
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
 .home-card-body {
   display: flex;
   flex-direction: column;
@@ -615,11 +649,32 @@ body.home-page {
   flex-wrap: wrap;
 }
 
+.home-card-price-wrap {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  min-width: 0;
+}
+
+.home-card-price-old {
+  font-family: var(--font-body);
+  font-size: .78rem;
+  font-weight: 600;
+  color: #6B5847;
+  text-decoration: line-through;
+  line-height: 1.15;
+}
+
 .home-card-price {
   font-family: var(--font-display);
   font-size: 1.12rem;
   color: var(--rojo);
   line-height: 1;
+}
+
+.home-card-price.is-sale {
+  color: var(--rojo-d, #A50E0E);
 }
 
 .home-card-vegan {
