@@ -16,7 +16,19 @@ session_start();
 require_once __DIR__ . '/db_connect.php';
 require_once __DIR__ . '/_mp_store_helpers.php';
 require_once __DIR__ . '/_shipping_helpers.php';
+require_once __DIR__ . '/_visibility.php';
 date_default_timezone_set('America/Argentina/Cordoba');
+$current_time = date('H:i:s');
+$__day_map = [
+    'Monday'    => 'Lunes',
+    'Tuesday'   => 'Martes',
+    'Wednesday' => 'Miércoles',
+    'Thursday'  => 'Jueves',
+    'Friday'    => 'Viernes',
+    'Saturday'  => 'Sábado',
+    'Sunday'    => 'Domingo',
+];
+$current_day_es = $__day_map[date('l')] ?? 'Lunes';
 
 header('Content-Type: application/json; charset=utf-8');
 
@@ -130,7 +142,9 @@ try {
         $stmt->execute([$id]);
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
         if (!$row) fail('Un producto del carrito ya no existe.');
-        if ((int)$row['is_visible'] !== 1) fail('Un producto ya no está disponible: ' . $row['name']);
+        if ((int)$row['is_visible'] !== 1 || !isItemVisibleNow($row, $current_day_es, $current_time)) {
+            fail('Un producto ya no está disponible: ' . $row['name']);
+        }
         if (stripos((string)$row['cat_name'], 'Tienda') === false) fail('Producto no válido para la tienda.');
 
         $rawVariant  = trim((string)($line['variantId'] ?? ''));

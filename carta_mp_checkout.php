@@ -121,7 +121,7 @@ $waItemsLines     = '';
 
 try {
     $itemStmt = $pdo->prepare("
-        SELECT mi.id, mi.name, mi.price, mi.is_visible, mi.has_vegan_option, c.name AS cat_name
+        SELECT mi.*, c.name AS cat_name
         FROM menu_items mi
         JOIN categories c ON mi.category_id = c.id
         WHERE mi.id = ?
@@ -208,7 +208,9 @@ try {
         $itemStmt->execute([$id]);
         $row = $itemStmt->fetch(PDO::FETCH_ASSOC);
         if (!$row) cartaMpFail('Un producto del carrito ya no existe.');
-        if ((int)$row['is_visible'] !== 1) cartaMpFail('Un producto ya no está disponible: ' . $row['name']);
+        if ((int)$row['is_visible'] !== 1 || !isItemVisibleNow($row, $current_day_es, $current_time)) {
+            cartaMpFail('Un producto ya no está disponible: ' . $row['name']);
+        }
         if (stripos((string)$row['cat_name'], 'tienda') !== false) {
             cartaMpFail('Producto inválido para la carta.');
         }

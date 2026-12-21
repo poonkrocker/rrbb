@@ -621,7 +621,7 @@ if (!function_exists('rrbbLoadCartaCatalogSnapshot')) {
     /**
      * Carga categorías, ítems visibles y variantes de la Carta desde la BD (para checkout y admin).
      */
-    function rrbbLoadCartaCatalogSnapshot(PDO $pdo, string $currentDayEs, string $currentTime): array {
+    function rrbbLoadCartaCatalogSnapshot(PDO $pdo, string $currentDayEs, string $currentTime, ?string $currentDateYmd = null): array {
         $categories = [];
         $itemsByCat = [];
         $variantsByItem = [];
@@ -646,7 +646,7 @@ if (!function_exists('rrbbLoadCartaCatalogSnapshot')) {
             $rows = $itemStmt->fetchAll(PDO::FETCH_ASSOC);
             $itemsByCat[$cid] = array_values(array_filter(
                 $rows,
-                static fn(array $it): bool => isItemVisibleNow($it, $currentDayEs, $currentTime)
+                static fn(array $it): bool => isItemVisibleNow($it, $currentDayEs, $currentTime, $currentDateYmd)
             ));
         }
 
@@ -1115,7 +1115,8 @@ if (!function_exists('rrbbResolveActiveCartaCombos')) {
         array $variantsByItem,
         string $currentDayEs,
         string $currentTime,
-        bool $includeAllForAdmin = false
+        bool $includeAllForAdmin = false,
+        ?string $currentDateYmd = null
     ): array {
         rrbbEnsureCombosSchema($pdo);
         $cfg    = rrbbGetCombosConfig($pdo);
@@ -1137,7 +1138,7 @@ if (!function_exists('rrbbResolveActiveCartaCombos')) {
             foreach ($itemsByCategory[$cid] ?? [] as $it) {
                 if (!empty($it['is_secret_menu'])) continue;
                 if (empty($it['is_visible'])) continue;
-                if (!isItemVisibleNow($it, $currentDayEs, $currentTime)) continue;
+                if (!isItemVisibleNow($it, $currentDayEs, $currentTime, $currentDateYmd)) continue;
                 $visibleItemMap[(int)$it['id']] = $it + ['_category_name' => $cname];
             }
         }
@@ -1194,7 +1195,8 @@ if (!function_exists('rrbbResolveComboForCheckout')) {
         int $comboId,
         string $currentDayEs,
         string $currentTime,
-        ?array $selectedChoices = null
+        ?array $selectedChoices = null,
+        ?string $currentDateYmd = null
     ): array {
         if ($comboId <= 0) {
             return ['ok' => false, 'error' => 'Combo inválido.'];
@@ -1208,7 +1210,7 @@ if (!function_exists('rrbbResolveComboForCheckout')) {
             return ['ok' => false, 'error' => 'Uno de los combos de tu carrito ya no está activo.'];
         }
 
-        $snap = rrbbLoadCartaCatalogSnapshot($pdo, $currentDayEs, $currentTime);
+        $snap = rrbbLoadCartaCatalogSnapshot($pdo, $currentDayEs, $currentTime, $currentDateYmd);
         $visibleCatNames = [];
         $visibleItemMap  = [];
         foreach ($snap['categories'] as $cat) {

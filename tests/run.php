@@ -51,6 +51,7 @@ $suites = [
     __DIR__ . '/07_tienda_ribbon_and_delivery_test.php',
     __DIR__ . '/08_pizza_identity_and_ai_test.php',
     __DIR__ . '/09_combos_engine_and_checkout_test.php',
+    __DIR__ . '/10_product_calendar_visibility_test.php',
 ];
 
 $passed = 0;

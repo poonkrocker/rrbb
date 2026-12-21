@@ -167,6 +167,25 @@ if (!function_exists('rrbbApplyPostMigrationChecks')) {
                     'data_dir'     => dirname(__DIR__) . '/data',
                 ]);
                 $actions[] = 'rrbbMigratePizzaIdentities(' . json_encode($idRep, JSON_UNESCAPED_UNICODE) . ')';
+            } elseif ($version === '008_add_menu_item_visible_dates') {
+                $tbl = $pdo->query("SELECT name FROM sqlite_master WHERE type='table' AND name='menu_items'")->fetchColumn();
+                if ($tbl) {
+                    $cols = array_column($pdo->query("PRAGMA table_info(menu_items)")->fetchAll(PDO::FETCH_ASSOC), 'name');
+                    if (!in_array('visible_from', $cols, true)) {
+                        $sql = 'ALTER TABLE menu_items ADD COLUMN visible_from TEXT NULL DEFAULT NULL';
+                        $actions[] = $sql;
+                        if (!$dryRun) {
+                            $pdo->exec($sql);
+                        }
+                    }
+                    if (!in_array('visible_until', $cols, true)) {
+                        $sql = 'ALTER TABLE menu_items ADD COLUMN visible_until TEXT NULL DEFAULT NULL';
+                        $actions[] = $sql;
+                        if (!$dryRun) {
+                            $pdo->exec($sql);
+                        }
+                    }
+                }
             }
             return $actions;
         }
@@ -249,6 +268,23 @@ if (!function_exists('rrbbApplyPostMigrationChecks')) {
                 'data_dir'     => dirname(__DIR__) . '/data',
             ]);
             $actions[] = 'rrbbMigratePizzaIdentities(' . json_encode($idRep, JSON_UNESCAPED_UNICODE) . ')';
+        } elseif ($version === '008_add_menu_item_visible_dates') {
+            if (rrbbMysqlTableExists($pdo, 'menu_items')) {
+                if (!rrbbMysqlColumnExists($pdo, 'menu_items', 'visible_from')) {
+                    $sql = 'ALTER TABLE menu_items ADD COLUMN visible_from DATE NULL DEFAULT NULL AFTER visible_days';
+                    $actions[] = $sql;
+                    if (!$dryRun) {
+                        $pdo->exec($sql);
+                    }
+                }
+                if (!rrbbMysqlColumnExists($pdo, 'menu_items', 'visible_until')) {
+                    $sql = 'ALTER TABLE menu_items ADD COLUMN visible_until DATE NULL DEFAULT NULL AFTER visible_from';
+                    $actions[] = $sql;
+                    if (!$dryRun) {
+                        $pdo->exec($sql);
+                    }
+                }
+            }
         }
 
         return $actions;

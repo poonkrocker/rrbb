@@ -18,6 +18,7 @@ require_once __DIR__ . '/_archivo_data.php';
 require_once __DIR__ . '/_editor_maintenance.php';
 require_once __DIR__ . '/_deploy_helpers.php';
 require_once __DIR__ . '/_combos_helpers.php';
+require_once __DIR__ . '/_visibility.php';
 
 define('UPLOAD_DIR', $_SERVER['DOCUMENT_ROOT'] . '/Uploads/');
 define('UPLOAD_URL', '/Uploads/');
@@ -235,8 +236,10 @@ function cleanupItemExcludedExtras(PDO $pdo, array $deletedIds): void {
     }
 }
 rrbbCheckSiteSettingsTable($pdo);
-$has_image_alt_col   = rrbbHasMenuImageAltColumn($pdo);
-$has_no_delivery_col = rrbbHasMenuNoDeliveryColumn($pdo);
+$has_image_alt_col      = rrbbHasMenuImageAltColumn($pdo);
+$has_no_delivery_col    = rrbbHasMenuNoDeliveryColumn($pdo);
+$has_visible_dates_cols = rrbbEnsureMenuVisibleDatesColumns($pdo);
+$editor_today_ymd       = rrbbCurrentDateYmdCordoba();
 
 // Nota: la detección y limpieza de registros huérfanos en menu_item_variants y
 // menu_item_subproducts se gestiona de forma explícita y confirmada desde Ajustes.
@@ -885,6 +888,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     $visible_days = json_encode($schedules, JSON_UNESCAPED_UNICODE);
                 }
             }
+            $raw_visible_from  = trim((string)($_POST['visible_from'] ?? ''));
+            $raw_visible_until = trim((string)($_POST['visible_until'] ?? ''));
+            $visible_from      = rrbbNormalizeVisibleDate($raw_visible_from);
+            $visible_until     = rrbbNormalizeVisibleDate($raw_visible_until);
+            if (($raw_visible_from !== '' && $visible_from === null) || ($raw_visible_until !== '' && $visible_until === null)) {
+                throw new Exception("La fecha de visibilidad ingresada no es válida.");
+            }
+            if ($visible_from !== null && $visible_until !== null && $visible_from > $visible_until) {
+                throw new Exception("La fecha 'Visible desde' no puede ser posterior a 'Visible hasta'.");
+            }
             $display_order = (int)($_POST['display_order'] ?? 0);
 
             if ($name === '' || $price <= 0 || $category_id <= 0) {
@@ -933,6 +946,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $visible_days,
                 $display_order, $is_secret_menu
             );
+            if ($has_visible_dates_cols) {
+                array_push($insCols, 'visible_from', 'visible_until');
+                array_push($insPlaceholders, '?', '?');
+                array_push($insVals, $visible_from, $visible_until);
+            }
             if ($has_no_delivery_col) {
                 $insCols[]         = 'no_delivery';
                 $insPlaceholders[] = '?';
@@ -962,7 +980,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             // Si es Pizza de la semana, registrar su ventana Jue-Dom automáticamente
             $isWeeklyPizzaItem = ($is_weekly_special && stripos(mb_strtolower($weekly_special_text, 'UTF-8'), 'semana') !== false);
             if ($isWeeklyPizzaItem) {
-                rrbbRecordWeeklyPizzaWeek($pdo, $item_id, null, false);
+                if ($visible_from !== null) {
+                    rrbbRecordWeeklyPizzaWeek($pdo, $item_id, $visible_from, true);
+                } else {
+                    rrbbRecordWeeklyPizzaWeek($pdo, $item_id, null, false);
+                }
             }
 
             // Guardar ingredientes simplificados para filtros del Archivo público
@@ -1075,13 +1097,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $arch = getArchivedItemIds($pdo);
                 unset($arch[$id]);
                 saveArchivedItemIds($pdo, $arch);
+                $clearedExpiredDates = false;
                 if ($makeVisible) {
-                    $pdo->prepare("UPDATE menu_items SET is_visible = 1 WHERE id = ?")->execute([$id]);
+                    if ($has_visible_dates_cols) {
+                        $stDates = $pdo->prepare("SELECT visible_until FROM menu_items WHERE id = ? LIMIT 1");
+                        $stDates->execute([$id]);
+                        $uDate = rrbbNormalizeVisibleDate($stDates->fetchColumn());
+                        if ($uDate !== null && $uDate < $editor_today_ymd) {
+                            $pdo->prepare("UPDATE menu_items SET is_visible = 1, visible_from = NULL, visible_until = NULL WHERE id = ?")->execute([$id]);
+                            $clearedExpiredDates = true;
+                        } else {
+                            $pdo->prepare("UPDATE menu_items SET is_visible = 1 WHERE id = ?")->execute([$id]);
+                        }
+                    } else {
+                        $pdo->prepare("UPDATE menu_items SET is_visible = 1 WHERE id = ?")->execute([$id]);
+                    }
                     try { rrbbSetPizzalogAvailability($pdo, $config ?? null, $id, true); } catch (Throwable $e) {}
                 }
                 touchSeoLastmod($pdo, rrbbItemSection($pdo, $id));
                 $success[] = $makeVisible
-                    ? "Producto restaurado y visible nuevamente en la carta."
+                    ? ($clearedExpiredDates
+                        ? "Producto restaurado y visible nuevamente en la carta (se limpiaron las fechas vencidas del calendario)."
+                        : "Producto restaurado y visible nuevamente en la carta.")
                     : "Producto restaurado a tu lista activa (oculto al público por ahora).";
             }
 
@@ -1899,6 +1936,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     $visible_days = json_encode($schedules, JSON_UNESCAPED_UNICODE);
                 }
             }
+            $raw_visible_from  = trim((string)($_POST['visible_from'] ?? ''));
+            $raw_visible_until = trim((string)($_POST['visible_until'] ?? ''));
+            $visible_from      = rrbbNormalizeVisibleDate($raw_visible_from);
+            $visible_until     = rrbbNormalizeVisibleDate($raw_visible_until);
+            if (($raw_visible_from !== '' && $visible_from === null) || ($raw_visible_until !== '' && $visible_until === null)) {
+                throw new Exception("La fecha de visibilidad ingresada no es válida.");
+            }
+            if ($visible_from !== null && $visible_until !== null && $visible_from > $visible_until) {
+                throw new Exception("La fecha 'Visible desde' no puede ser posterior a 'Visible hasta'.");
+            }
             $display_order = (int)($_POST['display_order'] ?? 0);
 
             if ($id <= 0 || $name === '' || $price <= 0 || $category_id <= 0) {
@@ -1950,6 +1997,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $display_order,
                 $is_secret_menu
             );
+            if ($has_visible_dates_cols) {
+                $updSets[] = 'visible_from = ?';
+                $updSets[] = 'visible_until = ?';
+                $updVals[] = $visible_from;
+                $updVals[] = $visible_until;
+            }
             if ($has_no_delivery_col) {
                 $updSets[] = 'no_delivery = ?';
                 $updVals[] = $no_delivery;
@@ -1984,7 +2037,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             }
             $isWeeklyPizzaItem = ($is_weekly_special && stripos(mb_strtolower($weekly_special_text, 'UTF-8'), 'semana') !== false);
             if ($isWeeklyPizzaItem) {
-                rrbbRecordWeeklyPizzaWeek($pdo, $id, null, false);
+                if ($visible_from !== null) {
+                    rrbbRecordWeeklyPizzaWeek($pdo, $id, $visible_from, true);
+                } else {
+                    rrbbRecordWeeklyPizzaWeek($pdo, $id, null, false);
+                }
             }
 
             // Guardar o reconocer ingredientes simplificados para el Archivo público
@@ -3029,6 +3086,190 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
         .mini-badge.hid  { background: #e5e7eb; color: #374151; }
         .mini-badge.cat  { background: #f7efdf; color: #6b5a45; }
         .mini-badge.nodel { background: #e0f2fe; color: #0369a1; }
+        .mini-badge.cal-active { background: #dcfce7; color: #166534; border: 1px solid #86efac; }
+        .mini-badge.cal-sched  { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
+        .mini-badge.cal-exp    { background: #f3f4f6; color: #6b7280; border: 1px solid #d1d5db; }
+
+        /* Calendario visual de visibilidad por producto */
+        .date-calendar-box {
+            margin: 12px 0;
+            padding: 12px 14px;
+            border: 1.5px dashed #d97706;
+            border-radius: 10px;
+            background: #fffbeb;
+            min-width: 0;
+        }
+        .date-calendar-box > legend {
+            font-weight: 700;
+            font-size: 0.92rem;
+            color: #92400e;
+            padding: 0 6px;
+        }
+        .cal-presets {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin: 4px 0 10px;
+        }
+        .cal-preset-btn {
+            background: #fff !important;
+            color: #78350f !important;
+            border: 1px solid #d97706 !important;
+            border-radius: 999px !important;
+            box-shadow: none !important;
+            padding: 6px 11px !important;
+            min-height: 36px;
+            font-size: 0.8rem !important;
+            font-weight: 700 !important;
+            cursor: pointer;
+            transition: background 0.15s ease, color 0.15s ease;
+        }
+        .cal-preset-btn:hover { background: #fef3c7 !important; }
+        .cal-preset-btn.is-active { background: #b45309 !important; color: #fff !important; border-color: #92400e !important; }
+        .cal-preset-btn.is-clear { border-color: #9ca3af !important; color: #4b5563 !important; }
+        .cal-preset-btn.is-clear:hover { background: #f3f4f6 !important; }
+        .cal-preset-btn:focus-visible,
+        .cal-nav-btn:focus-visible,
+        .cal-day-btn:focus-visible,
+        .cal-inputs-row input:focus-visible {
+            outline: 3px solid var(--azul-elec);
+            outline-offset: 2px;
+        }
+        .cal-inputs-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            align-items: flex-end;
+            margin-bottom: 10px;
+        }
+        .cal-input-group {
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+            flex: 1 1 150px;
+            min-width: 140px;
+        }
+        .cal-input-group label {
+            margin: 0 !important;
+            font-size: 0.8rem !important;
+            font-weight: 700;
+            color: #5c4028;
+        }
+        .cal-input-group input[type="date"] {
+            width: 100%;
+            box-sizing: border-box;
+            min-height: 42px;
+            padding: 6px 10px;
+            font: inherit;
+            font-size: max(1rem, 0.95em);
+            border: 1px solid #9ca3af;
+            border-radius: 8px;
+            background: #fff;
+            color: var(--marron);
+            margin: 0;
+        }
+        .cal-widget {
+            background: #fff;
+            border: 1px solid #e5d5b7;
+            border-radius: 10px;
+            padding: 10px;
+            max-width: 380px;
+            width: 100%;
+            box-sizing: border-box;
+        }
+        .cal-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            margin-bottom: 8px;
+        }
+        .cal-month-label {
+            font-weight: 700;
+            font-size: 0.92rem;
+            color: var(--marron);
+            text-transform: capitalize;
+        }
+        .cal-nav-btn {
+            background: #fff7ed !important;
+            color: #92400e !important;
+            border: 1px solid #f59e0b !important;
+            border-radius: 8px !important;
+            box-shadow: none !important;
+            width: 36px;
+            height: 36px;
+            padding: 0 !important;
+            font-size: 1.1rem !important;
+            font-weight: 700 !important;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .cal-nav-btn:hover { background: #fef3c7 !important; }
+        .cal-weekdays,
+        .cal-grid {
+            display: grid;
+            grid-template-columns: repeat(7, minmax(0, 1fr));
+            gap: 3px;
+        }
+        .cal-weekdays span {
+            text-align: center;
+            font-size: 0.7rem;
+            font-weight: 700;
+            color: #78716c;
+            padding: 3px 0;
+        }
+        .cal-weekdays span.is-thu-sun {
+            color: #b45309;
+        }
+        .cal-day-btn {
+            position: relative;
+            background: #fafafa !important;
+            color: #1f2937 !important;
+            border: 1px solid transparent !important;
+            border-radius: 7px !important;
+            box-shadow: none !important;
+            min-height: 36px;
+            padding: 0 !important;
+            font-size: 0.82rem !important;
+            font-weight: 600 !important;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .cal-day-btn.is-thu-sun { background: #fff7ed !important; }
+        .cal-day-btn.is-other-month { color: #a8a29e !important; background: transparent !important; }
+        .cal-day-btn:hover { border-color: #d97706 !important; }
+        .cal-day-btn.is-today { border: 2px solid var(--azul-elec) !important; font-weight: 800 !important; }
+        .cal-day-btn.is-in-range { background: #fde68a !important; color: #78350f !important; border-radius: 4px !important; }
+        .cal-day-btn.is-range-start,
+        .cal-day-btn.is-range-end {
+            background: var(--rojo) !important;
+            color: #fff !important;
+            font-weight: 800 !important;
+            border-color: var(--rojo-d) !important;
+            border-radius: 7px !important;
+        }
+        .cal-hint {
+            margin: 6px 0 0;
+            font-size: 0.76rem;
+            color: #78716c;
+        }
+        .cal-status-bar {
+            margin-top: 8px;
+            padding: 7px 10px;
+            border-radius: 8px;
+            font-size: 0.82rem;
+            font-weight: 600;
+            line-height: 1.35;
+        }
+        .cal-status-bar.is-always { background: #f3f4f6; color: #374151; border: 1px solid #d1d5db; }
+        .cal-status-bar.is-active { background: #dcfce7; color: #166534; border: 1px solid #86efac; }
+        .cal-status-bar.is-sched  { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
+        .cal-status-bar.is-exp    { background: #f3f4f6; color: #4b5563; border: 1px solid #9ca3af; }
+        .cal-status-bar.is-err    { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
 
         .modal {
             display: none; position: fixed; inset: 0;
@@ -3399,14 +3640,21 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
                                     </tr>
                                 </thead>
                                 <tbody class="bulk-sortable" data-category="<?php echo $cid; ?>">
-                                    <?php foreach ($catItems as $item): ?>
-                                    <tr data-id="<?php echo (int)$item['id']; ?>" style="<?php echo !$item['is_visible'] ? 'opacity:0.5;' : ''; ?>">
+                                    <?php foreach ($catItems as $item):
+                                        $__bulkCal = rrbbGetItemDateWindowStatus($item, $editor_today_ymd);
+                                        $__bulkDim = (!$item['is_visible'] || $__bulkCal['state'] === 'expired' || $__bulkCal['state'] === 'invalid');
+                                    ?>
+                                    <tr data-id="<?php echo (int)$item['id']; ?>" style="<?php echo $__bulkDim ? 'opacity:0.55;' : ''; ?>">
                                         <td style="cursor:grab;color:#aaa;font-size:1.1rem;text-align:center;user-select:none;" class="bulk-drag-handle" title="Arrastrá para reordenar">⠿</td>
                                         <td>
                                             <?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?>
                                             <?php if (!empty($item['is_weekly_special'])): ?><span class="mini-badge dest">⭐ Destacado</span><?php endif; ?>
                                             <?php if (!empty($item['is_secret_menu'])): ?><span class="mini-badge sec">🕵️ Secreta</span><?php endif; ?>
                                             <?php if (!empty($item['no_delivery'])): ?><span class="mini-badge nodel">🎟️ Sin entrega</span><?php endif; ?>
+                                            <?php if ($__bulkCal['state'] === 'active'): ?><span class="mini-badge cal-active">📅 <?php echo htmlspecialchars($__bulkCal['badge_text'], ENT_QUOTES, 'UTF-8'); ?></span>
+                                            <?php elseif ($__bulkCal['state'] === 'scheduled'): ?><span class="mini-badge cal-sched">⏳ <?php echo htmlspecialchars($__bulkCal['badge_text'], ENT_QUOTES, 'UTF-8'); ?></span>
+                                            <?php elseif ($__bulkCal['state'] === 'expired'): ?><span class="mini-badge cal-exp">🔒 <?php echo htmlspecialchars($__bulkCal['badge_text'], ENT_QUOTES, 'UTF-8'); ?></span>
+                                            <?php endif; ?>
                                         </td>
                                         <td>
                                             <input type="number" step="0.01" min="0.01" required
@@ -3534,6 +3782,28 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
                             <input type="text" name="weekly_special_text" class="weekly-special-text" placeholder="Ej: ¡Pizza de la semana!" value="¡Pizza de la semana!">
                         </div>
 
+                        <fieldset class="date-calendar-box" id="date-cal-add">
+                            <legend>📅 Calendario de visibilidad (opcional)</legend>
+                            <div class="cal-presets">
+                                <button type="button" class="cal-preset-btn" data-cal-preset="this_week">Esta semana (Jue → Dom)</button>
+                                <button type="button" class="cal-preset-btn" data-cal-preset="next_week">Próxima semana (Jue → Dom)</button>
+                                <button type="button" class="cal-preset-btn" data-cal-preset="in_two_weeks">En 2 semanas (Jue → Dom)</button>
+                                <button type="button" class="cal-preset-btn is-clear" data-cal-preset="clear">✕ Sin fechas</button>
+                            </div>
+                            <div class="cal-inputs-row">
+                                <div class="cal-input-group">
+                                    <label for="cal-add-from">Visible desde:</label>
+                                    <input type="date" id="cal-add-from" name="visible_from" value="">
+                                </div>
+                                <div class="cal-input-group">
+                                    <label for="cal-add-until">Visible hasta (inclusive):</label>
+                                    <input type="date" id="cal-add-until" name="visible_until" value="">
+                                </div>
+                            </div>
+                            <div class="cal-widget-slot"></div>
+                            <div class="cal-status-bar is-always" aria-live="polite">Sin límite de fechas: se muestra según el estado Visible y las franjas horarias.</div>
+                        </fieldset>
+
                         <div class="schedules-section" style="margin-top:8px;">
                             <label>Franjas de disponibilidad (dejá todos los días sin horas para mostrar siempre):</label>
                             <div class="schedules-container" id="schedules-add"></div>
@@ -3640,8 +3910,10 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
                                         }
                                     }
                                     $__isVegCard = $evalCardVeg($item, (string)$__ec['name'], false);
+                                    $__cardCal   = rrbbGetItemDateWindowStatus($item, $editor_today_ymd);
+                                    $__cardDim   = (!$item['is_visible'] || $__cardCal['state'] === 'expired' || $__cardCal['state'] === 'invalid');
                                 ?>
-                                    <div class="item-card <?php echo !$item['is_visible'] ? 'is-hidden-item' : ''; ?>"
+                                    <div class="item-card <?php echo $__cardDim ? 'is-hidden-item' : ''; ?>"
                                          data-id="<?php echo (int)$item['id']; ?>"
                                          data-cat-id="<?php echo (int)$item['category_id']; ?>"
                                          data-name-lower="<?php echo htmlspecialchars(mb_strtolower((string)$item['name'], 'UTF-8'), ENT_QUOTES, 'UTF-8'); ?>"
@@ -3653,6 +3925,10 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
                                         <div class="item-card-badges">
                                             <?php if (!$item['is_visible']): ?><span class="mini-badge hid">🚫 Oculto</span><?php endif; ?>
                                             <?php if (!empty($item['is_weekly_special'])): ?><span class="mini-badge dest">⭐ <?php echo htmlspecialchars((string)($item['weekly_special_text'] ?: 'Destacado'), ENT_QUOTES, 'UTF-8'); ?></span><?php endif; ?>
+                                            <?php if ($__cardCal['state'] === 'active'): ?><span class="mini-badge cal-active">📅 <?php echo htmlspecialchars($__cardCal['badge_text'], ENT_QUOTES, 'UTF-8'); ?></span>
+                                            <?php elseif ($__cardCal['state'] === 'scheduled'): ?><span class="mini-badge cal-sched">⏳ <?php echo htmlspecialchars($__cardCal['badge_text'], ENT_QUOTES, 'UTF-8'); ?></span>
+                                            <?php elseif ($__cardCal['state'] === 'expired'): ?><span class="mini-badge cal-exp">🔒 <?php echo htmlspecialchars($__cardCal['badge_text'], ENT_QUOTES, 'UTF-8'); ?></span>
+                                            <?php endif; ?>
                                             <?php if (!empty($item['is_secret_menu'])): ?><span class="mini-badge sec">🕵️ Secreta</span><?php endif; ?>
                                             <?php if ($__isVegCard): ?><span class="mini-badge veg-sin-carne" title="Sin carnes">🥬 Vegetariana</span><?php endif; ?>
                                             <?php if (!empty($item['has_vegan_option'])): ?><span class="mini-badge veg">🌿 Vegana</span><?php endif; ?>
@@ -3857,6 +4133,7 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
         const ARCHIVE_FILTER_VOCAB = <?php echo json_encode($archive_filter_vocab, JSON_UNESCAPED_UNICODE); ?> || [];
         const DEEPSEEK_READY       = <?php echo !empty($deepseek_cfg['is_ready']) ? 'true' : 'false'; ?>;
         const CSRF_TOKEN           = <?php echo json_encode($_SESSION['csrf_token']); ?>;
+        const SERVER_TODAY_YMD     = <?php echo json_encode($editor_today_ymd); ?>;
 
         var _scheduleAllDays = <?php echo json_encode(array_keys($days_of_week), JSON_UNESCAPED_UNICODE); ?>;
         var _scheduleAllAbbr = <?php echo json_encode(array_values($days_of_week), JSON_UNESCAPED_UNICODE); ?>;
@@ -4202,6 +4479,28 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
             if (imageUrl && !/^https?:\/\//i.test(imageUrl)) {
                 alert('La URL externa de la imagen debe comenzar con http:// o https://');
                 return false;
+            }
+            const fromEl  = form.querySelector('input[name="visible_from"]');
+            const untilEl = form.querySelector('input[name="visible_until"]');
+            if (fromEl && untilEl) {
+                fromEl.setCustomValidity('');
+                untilEl.setCustomValidity('');
+                fromEl.removeAttribute('aria-invalid');
+                untilEl.removeAttribute('aria-invalid');
+                const fVal = (fromEl.value || '').trim();
+                const uVal = (untilEl.value || '').trim();
+                if (fVal && uVal && fVal > uVal) {
+                    const msg = 'La fecha "Visible hasta" no puede ser anterior a "Visible desde".';
+                    untilEl.setCustomValidity(msg);
+                    untilEl.setAttribute('aria-invalid', 'true');
+                    if (typeof untilEl.reportValidity === 'function') {
+                        untilEl.reportValidity();
+                    } else {
+                        alert(msg);
+                    }
+                    untilEl.focus();
+                    return false;
+                }
             }
             return true;
         }
@@ -4697,6 +4996,28 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
                         <input type="text" name="weekly_special_text" class="weekly-special-text" value="${escAttr(item.weekly_special_text || '¡Pizza de la semana!')}" placeholder="¡Pizza de la semana!">
                     </div>
 
+                    <fieldset class="date-calendar-box" id="date-cal-edit-${Number(item.id)}">
+                        <legend>📅 Calendario de visibilidad (opcional)</legend>
+                        <div class="cal-presets">
+                            <button type="button" class="cal-preset-btn" data-cal-preset="this_week">Esta semana (Jue → Dom)</button>
+                            <button type="button" class="cal-preset-btn" data-cal-preset="next_week">Próxima semana (Jue → Dom)</button>
+                            <button type="button" class="cal-preset-btn" data-cal-preset="in_two_weeks">En 2 semanas (Jue → Dom)</button>
+                            <button type="button" class="cal-preset-btn is-clear" data-cal-preset="clear">✕ Sin fechas</button>
+                        </div>
+                        <div class="cal-inputs-row">
+                            <div class="cal-input-group">
+                                <label for="cal-edit-from-${Number(item.id)}">Visible desde:</label>
+                                <input type="date" id="cal-edit-from-${Number(item.id)}" name="visible_from" value="${escAttr(/^\d{4}-\d{2}-\d{2}$/.test(String(item.visible_from || '')) ? String(item.visible_from) : '')}">
+                            </div>
+                            <div class="cal-input-group">
+                                <label for="cal-edit-until-${Number(item.id)}">Visible hasta (inclusive):</label>
+                                <input type="date" id="cal-edit-until-${Number(item.id)}" name="visible_until" value="${escAttr(/^\d{4}-\d{2}-\d{2}$/.test(String(item.visible_until || '')) ? String(item.visible_until) : '')}">
+                            </div>
+                        </div>
+                        <div class="cal-widget-slot"></div>
+                        <div class="cal-status-bar is-always" aria-live="polite"></div>
+                    </fieldset>
+
                     <div class="schedules-section" style="margin-top:8px;">
                         <label>Franjas de disponibilidad:</label>
                         <div class="schedules-container" id="schedules-edit-${Number(item.id)}"></div>
@@ -4734,6 +5055,14 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
             modal.style.display = 'flex';
 
             const form = modalContent.querySelector('form');
+            const editCalBox = form.querySelector('.date-calendar-box');
+            if (editCalBox && typeof initDateCalendarBox === 'function') {
+                initDateCalendarBox(
+                    editCalBox,
+                    /^\d{4}-\d{2}-\d{2}$/.test(String(item.visible_from || '')) ? String(item.visible_from) : '',
+                    /^\d{4}-\d{2}-\d{2}$/.test(String(item.visible_until || '')) ? String(item.visible_until) : ''
+                );
+            }
             const schedContainer = form.querySelector('.schedules-container');
             if (schedContainer) {
                 let rawSchedules = [];
@@ -5118,6 +5447,281 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
         }
 
         addScheduleRow(document.getElementById('schedules-add'), _scheduleAllDays, _scheduleAllAbbr, [], '', '');
+
+        // ── Calendario visual de visibilidad por producto (aritmética UTC sin desfase horario) ──
+        var _calMonthNames = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+        var _calShortDow   = ['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'];
+
+        function parseYmd(s) {
+            var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || '').trim());
+            if (!m) return null;
+            var y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+            var dt = new Date(Date.UTC(y, mo - 1, d));
+            if (dt.getUTCFullYear() !== y || dt.getUTCMonth() + 1 !== mo || dt.getUTCDate() !== d) return null;
+            return { y: y, m: mo, d: d };
+        }
+        function formatYmd(y, m, d) {
+            return String(y).padStart(4, '0') + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+        }
+        function addDaysYmd(ymd, delta) {
+            var p = parseYmd(ymd);
+            if (!p) return '';
+            var dt = new Date(Date.UTC(p.y, p.m - 1, p.d + Number(delta || 0)));
+            return formatYmd(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
+        }
+        function dayOfWeekIsoYmd(ymd) {
+            var p = parseYmd(ymd);
+            if (!p) return 1;
+            var d = new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay(); // 0=Dom..6=Sáb
+            return d === 0 ? 7 : d; // 1=Lun..7=Dom
+        }
+        function formatShortDateEs(ymd) {
+            var p = parseYmd(ymd);
+            if (!p) return '';
+            var iso = dayOfWeekIsoYmd(ymd);
+            return _calShortDow[iso - 1] + ' ' + String(p.d).padStart(2, '0') + '/' + String(p.m).padStart(2, '0');
+        }
+        function getThuSunWeek(baseYmd, weekOffset) {
+            var dow = dayOfWeekIsoYmd(baseYmd); // 1=Lun..4=Jue..7=Dom
+            var delta = dow >= 4 ? -(dow - 4) : (4 - dow);
+            var thu = addDaysYmd(baseYmd, delta + Number(weekOffset || 0) * 7);
+            var sun = addDaysYmd(thu, 3);
+            return { from: thu, until: sun };
+        }
+
+        function initDateCalendarBox(boxEl, initialFrom, initialUntil) {
+            if (!boxEl) return;
+            var fromInput  = boxEl.querySelector('input[name="visible_from"]');
+            var untilInput = boxEl.querySelector('input[name="visible_until"]');
+            var widgetSlot = boxEl.querySelector('.cal-widget-slot');
+            var statusBar  = boxEl.querySelector('.cal-status-bar');
+            var todayYmd   = parseYmd(SERVER_TODAY_YMD) ? SERVER_TODAY_YMD : formatYmd(
+                new Date().getFullYear(), new Date().getMonth() + 1, new Date().getDate()
+            );
+
+            var cleanFrom  = parseYmd(initialFrom)  ? String(initialFrom).trim()  : '';
+            var cleanUntil = parseYmd(initialUntil) ? String(initialUntil).trim() : '';
+            if (fromInput)  fromInput.value  = cleanFrom;
+            if (untilInput) untilInput.value = cleanUntil;
+
+            var focusP = parseYmd(cleanFrom) || parseYmd(cleanUntil) || parseYmd(todayYmd);
+            var viewYear  = focusP.y;
+            var viewMonth = focusP.m; // 1..12
+            var pickStep  = 'from'; // 'from' | 'until'
+
+            function syncValidationAndStatus() {
+                var fVal = fromInput ? (fromInput.value || '').trim() : '';
+                var uVal = untilInput ? (untilInput.value || '').trim() : '';
+                var fOk  = fVal !== '' && !!parseYmd(fVal);
+                var uOk  = uVal !== '' && !!parseYmd(uVal);
+
+                if (fromInput)  { fromInput.setCustomValidity('');  fromInput.removeAttribute('aria-invalid'); }
+                if (untilInput) { untilInput.setCustomValidity(''); untilInput.removeAttribute('aria-invalid'); }
+
+                // Marcar preset activo
+                var w0 = getThuSunWeek(todayYmd, 0);
+                var w1 = getThuSunWeek(todayYmd, 1);
+                var w2 = getThuSunWeek(todayYmd, 2);
+                boxEl.querySelectorAll('.cal-preset-btn').forEach(function(btn) {
+                    var pr = btn.dataset.calPreset;
+                    var isAct = (pr === 'this_week' && fVal === w0.from && uVal === w0.until)
+                        || (pr === 'next_week' && fVal === w1.from && uVal === w1.until)
+                        || (pr === 'in_two_weeks' && fVal === w2.from && uVal === w2.until);
+                    btn.classList.toggle('is-active', isAct);
+                });
+
+                if (!statusBar) return;
+                if (!fVal && !uVal) {
+                    statusBar.className = 'cal-status-bar is-always';
+                    statusBar.textContent = 'Sin límite de fechas: se muestra según el estado Visible y las franjas horarias.';
+                    return;
+                }
+                if ((fVal && !fOk) || (uVal && !uOk)) {
+                    statusBar.className = 'cal-status-bar is-err';
+                    statusBar.textContent = 'Hay una fecha inválida. Revisá los campos antes de guardar.';
+                    return;
+                }
+                if (fOk && uOk && fVal > uVal) {
+                    statusBar.className = 'cal-status-bar is-err';
+                    statusBar.textContent = 'Rango inválido: "Visible desde" no puede ser posterior a "Visible hasta".';
+                    if (untilInput) {
+                        untilInput.setAttribute('aria-invalid', 'true');
+                    }
+                    return;
+                }
+                var rangeTxt = (fOk && uOk)
+                    ? (formatShortDateEs(fVal) + ' → ' + formatShortDateEs(uVal))
+                    : (fOk ? ('Desde ' + formatShortDateEs(fVal)) : ('Hasta ' + formatShortDateEs(uVal)));
+                var hideTxt = uOk ? (' Se oculta sola el ' + formatShortDateEs(addDaysYmd(uVal, 1)) + '.') : '';
+
+                if (fOk && todayYmd < fVal) {
+                    statusBar.className = 'cal-status-bar is-sched';
+                    statusBar.textContent = '⏳ Programado: ' + rangeTxt + '.' + hideTxt;
+                } else if (uOk && todayYmd > uVal) {
+                    statusBar.className = 'cal-status-bar is-exp';
+                    statusBar.textContent = '🔒 Vencido (' + rangeTxt + '): hoy está oculto automáticamente en la carta.';
+                } else {
+                    statusBar.className = 'cal-status-bar is-active';
+                    statusBar.textContent = '📅 Activo hoy (' + rangeTxt + ').' + hideTxt;
+                }
+            }
+
+            function renderCalendar() {
+                if (!widgetSlot) return;
+                var fVal = fromInput ? (fromInput.value || '').trim() : '';
+                var uVal = untilInput ? (untilInput.value || '').trim() : '';
+
+                var firstYmd = formatYmd(viewYear, viewMonth, 1);
+                var firstDow = dayOfWeekIsoYmd(firstYmd); // 1=Lun..7=Dom
+                var gridStartYmd = addDaysYmd(firstYmd, -(firstDow - 1));
+
+                var wrap = document.createElement('div');
+                wrap.className = 'cal-widget';
+
+                var header = document.createElement('div');
+                header.className = 'cal-header';
+                var prevBtn = document.createElement('button');
+                prevBtn.type = 'button';
+                prevBtn.className = 'cal-nav-btn';
+                prevBtn.textContent = '‹';
+                prevBtn.setAttribute('aria-label', 'Mes anterior');
+                prevBtn.addEventListener('click', function() {
+                    viewMonth -= 1;
+                    if (viewMonth < 1) { viewMonth = 12; viewYear -= 1; }
+                    renderCalendar();
+                });
+
+                var titleEl = document.createElement('span');
+                titleEl.className = 'cal-month-label';
+                titleEl.textContent = _calMonthNames[viewMonth - 1] + ' ' + viewYear;
+
+                var nextBtn = document.createElement('button');
+                nextBtn.type = 'button';
+                nextBtn.className = 'cal-nav-btn';
+                nextBtn.textContent = '›';
+                nextBtn.setAttribute('aria-label', 'Mes siguiente');
+                nextBtn.addEventListener('click', function() {
+                    viewMonth += 1;
+                    if (viewMonth > 12) { viewMonth = 1; viewYear += 1; }
+                    renderCalendar();
+                });
+
+                header.appendChild(prevBtn);
+                header.appendChild(titleEl);
+                header.appendChild(nextBtn);
+                wrap.appendChild(header);
+
+                var wdRow = document.createElement('div');
+                wdRow.className = 'cal-weekdays';
+                ['Lu','Ma','Mi','Ju','Vi','Sá','Do'].forEach(function(lbl, idx) {
+                    var sp = document.createElement('span');
+                    sp.textContent = lbl;
+                    if (idx >= 3) sp.className = 'is-thu-sun';
+                    wdRow.appendChild(sp);
+                });
+                wrap.appendChild(wdRow);
+
+                var grid = document.createElement('div');
+                grid.className = 'cal-grid';
+                for (var i = 0; i < 42; i++) {
+                    var cellYmd = addDaysYmd(gridStartYmd, i);
+                    var cp = parseYmd(cellYmd);
+                    var cDow = dayOfWeekIsoYmd(cellYmd);
+                    var btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'cal-day-btn';
+                    btn.textContent = String(cp.d);
+                    btn.dataset.ymd = cellYmd;
+                    btn.setAttribute('aria-label', formatShortDateEs(cellYmd) + '/' + cp.y);
+
+                    if (cp.m !== viewMonth || cp.y !== viewYear) btn.classList.add('is-other-month');
+                    if (cDow >= 4) btn.classList.add('is-thu-sun');
+                    if (cellYmd === todayYmd) btn.classList.add('is-today');
+                    if (fVal && uVal && fVal <= uVal && cellYmd > fVal && cellYmd < uVal) {
+                        btn.classList.add('is-in-range');
+                    }
+                    if (fVal && cellYmd === fVal) btn.classList.add('is-range-start');
+                    if (uVal && cellYmd === uVal) btn.classList.add('is-range-end');
+
+                    btn.addEventListener('click', function(ev) {
+                        var picked = ev.currentTarget.dataset.ymd;
+                        if (!picked) return;
+                        var curF = fromInput ? (fromInput.value || '').trim() : '';
+                        if (pickStep === 'from' || !curF || picked < curF) {
+                            if (fromInput) fromInput.value = picked;
+                            if (untilInput && untilInput.value && untilInput.value < picked) {
+                                untilInput.value = '';
+                            }
+                            pickStep = 'until';
+                        } else {
+                            if (untilInput) untilInput.value = picked;
+                            pickStep = 'from';
+                        }
+                        var pp = parseYmd(picked);
+                        if (pp && (pp.y !== viewYear || pp.m !== viewMonth)) {
+                            viewYear = pp.y;
+                            viewMonth = pp.m;
+                        }
+                        syncValidationAndStatus();
+                        renderCalendar();
+                    });
+                    grid.appendChild(btn);
+                }
+                wrap.appendChild(grid);
+
+                var hint = document.createElement('p');
+                hint.className = 'cal-hint';
+                hint.textContent = pickStep === 'until' && fVal
+                    ? 'Ahora tocá la fecha final (hasta inclusive).'
+                    : 'Tocá una fecha de inicio y luego una final, o usá un botón rápido de Jue → Dom.';
+                wrap.appendChild(hint);
+
+                widgetSlot.innerHTML = '';
+                widgetSlot.appendChild(wrap);
+            }
+
+            boxEl.querySelectorAll('.cal-preset-btn').forEach(function(btn) {
+                btn.addEventListener('click', function() {
+                    var pr = btn.dataset.calPreset;
+                    if (pr === 'clear') {
+                        if (fromInput)  fromInput.value  = '';
+                        if (untilInput) untilInput.value = '';
+                        pickStep = 'from';
+                    } else {
+                        var off = pr === 'next_week' ? 1 : (pr === 'in_two_weeks' ? 2 : 0);
+                        var w = getThuSunWeek(todayYmd, off);
+                        if (fromInput)  fromInput.value  = w.from;
+                        if (untilInput) untilInput.value = w.until;
+                        var wp = parseYmd(w.from);
+                        if (wp) { viewYear = wp.y; viewMonth = wp.m; }
+                        pickStep = 'from';
+                    }
+                    syncValidationAndStatus();
+                    renderCalendar();
+                });
+            });
+
+            [fromInput, untilInput].forEach(function(inp) {
+                if (!inp) return;
+                inp.addEventListener('input', function() {
+                    var vp = parseYmd(inp.value);
+                    if (vp) { viewYear = vp.y; viewMonth = vp.m; }
+                    syncValidationAndStatus();
+                    renderCalendar();
+                });
+                inp.addEventListener('change', function() {
+                    var vp = parseYmd(inp.value);
+                    if (vp) { viewYear = vp.y; viewMonth = vp.m; }
+                    syncValidationAndStatus();
+                    renderCalendar();
+                });
+            });
+
+            syncValidationAndStatus();
+            renderCalendar();
+        }
+
+        initDateCalendarBox(document.getElementById('date-cal-add'), '', '');
     </script>
 
     <script>
