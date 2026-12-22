@@ -6,10 +6,11 @@
  *   - Home (arrabbiata.com.ar)
  *   - Carta standalone (carta.arrabbiata.com.ar / arrabbiata.com.ar/carta)
  *   - Tienda online (tienda.php / tienda_gracias.php)
+ *   - Archivo (/archivo)
  *
  * Tipos soportados:
  *   - 'view'   : visita con path + query string, referrer, UTMs y session_id
- *   - 'funnel' : micro-eventos del embudo (add_to_cart, open_cart, open_pickup_slot)
+ *   - 'funnel' : micro-eventos del embudo (add_to_cart, open_cart, open_pickup_slot, archivo_quick_view)
  *   - 'order'  : pedido enviado (guarda en order_events con phone_hash, order_code,
  *                is_preorder, UTMs y sincroniza con Pizzalog)
  */
@@ -274,6 +275,7 @@ try {
             'mp_checkout_start',
             'mp_payment_ok',
             'mp_payment_fail',
+            'archivo_quick_view',
         ];
         if (!in_array($step, $allowedSteps, true)) {
             http_response_code(400); echo '{"ok":false}'; exit;

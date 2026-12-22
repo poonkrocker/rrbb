@@ -886,6 +886,7 @@ $extrasAttachPct = $kpi['pedidos'] > 0 ? ($ordersWithExtras / $kpi['pedidos']) *
         <h1>📊 Estadísticas Comerciales — Arrabbiata</h1>
         <nav>
             <a href="<?php echo htmlspecialchars(filterUrl(['export' => 'csv']), ENT_QUOTES, 'UTF-8'); ?>" class="btn-csv">⬇ Exportar Pedidos CSV</a>
+            <a href="panel_archivo.php">📚 Estadísticas del Archivo</a>
             <a href="panel_concurso.php">🍕 Archivo «Armá tu pizza»</a>
             <a href="panel_pizzas_semana.php">📅 Pizzas de la semana (calendario)</a>
             <a href="editor.php">← Editor de Carta</a>

@@ -1493,6 +1493,9 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
             return list;
         }
 
+        var lastTrackedQuickKey = '';
+        var lastTrackedQuickAt  = 0;
+
         function openModal(key, triggerEl) {
             if (!elModal) return;
             var pz = pizzaByKey[key];
@@ -1503,6 +1506,17 @@ $h = static fn($s): string => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
                 lastTriggerEl = document.activeElement;
             }
             state.modalKey = key;
+
+            var nowQv = Date.now();
+            if (typeof window.rrbbTrackBeacon === 'function' && (lastTrackedQuickKey !== pz.key || (nowQv - lastTrackedQuickAt) >= 2500)) {
+                lastTrackedQuickKey = pz.key;
+                lastTrackedQuickAt  = nowQv;
+                window.rrbbTrackBeacon({
+                    type: 'funnel',
+                    step: 'archivo_quick_view',
+                    item_name: pz.key
+                });
+            }
 
             populateMediaContainer(elModalMedia, pz, false);
             elModalWeek.textContent = pz.week_label
