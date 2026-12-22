@@ -11,6 +11,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/_weekly_pizza_helpers.php';
 require_once __DIR__ . '/_seo_helpers.php';
+require_once __DIR__ . '/_visibility.php';
 
 if (!function_exists('rrbbArchivoNormName')) {
     function rrbbArchivoNormName(string $s): string {
@@ -454,7 +455,7 @@ if (!function_exists('rrbbArchivoLoadCatalog')) {
         $dbItems = [];
         try {
             $st = $pdo->query("
-                SELECT id, name, description, image_url, image_alt, is_visible, has_vegan_option, is_weekly_special, weekly_special_text
+                SELECT id, name, description, image_url, image_alt, is_visible, has_vegan_option, is_weekly_special, weekly_special_text, visible_from, visible_until
                 FROM menu_items
             ");
             $dbItems = $st ? $st->fetchAll(PDO::FETCH_ASSOC) : [];
@@ -621,7 +622,9 @@ if (!function_exists('rrbbArchivoLoadCatalog')) {
             $isCurrent = ($todayYmd >= $weekStart && $todayYmd <= $dates['week_end']);
             if (!$isCurrent && $dbRow) {
                 $wtxt = mb_strtolower(trim((string)($dbRow['weekly_special_text'] ?? '')), 'UTF-8');
-                if (!empty($dbRow['is_visible']) && !empty($dbRow['is_weekly_special']) && strpos($wtxt, 'semana') !== false) {
+                $dbWin = rrbbGetItemDateWindowStatus($dbRow, $todayYmd);
+                $dbWinOk = (!$dbWin['has_window'] || $dbWin['state'] === 'active');
+                if ($dbWinOk && !empty($dbRow['is_visible']) && !empty($dbRow['is_weekly_special']) && strpos($wtxt, 'semana') !== false) {
                     $isCurrent = true;
                 }
             }

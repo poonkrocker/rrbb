@@ -240,9 +240,10 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
         picker.querySelectorAll('.store-variant-pill').forEach(p => p.classList.remove('active'));
         pill.classList.add('active');
 
-        const price  = parseFloat(pill.dataset.variantPrice) || 0;
-        const desc   = pill.dataset.variantDesc || '';
-        const descEl = picker.querySelector('.variant-desc');
+        const price   = parseFloat(pill.dataset.variantPrice) || 0;
+        const cmp     = parseFloat(pill.dataset.variantComparePrice) || 0;
+        const desc    = pill.dataset.variantDesc || '';
+        const descEl  = picker.querySelector('.variant-desc');
         if (descEl) descEl.textContent = desc;
 
         const card = pill.closest('.store-card');
@@ -250,6 +251,37 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
         if (priceEl) {
             priceEl.dataset.price = price;
             priceEl.textContent = fmtStoreArs(price);
+        }
+        if (card) {
+            const isSoldout = card.classList.contains('store-soldout');
+            const hasDisc   = !isSoldout && cmp > price && price > 0;
+            const cmpWrap   = card.querySelector('.price-compare');
+            const cmpVal    = card.querySelector('.item-compare-price');
+            const priceMain = card.querySelector('.price-main');
+            const ribbon    = card.querySelector('.item-discount-ribbon');
+
+            if (cmpWrap) {
+                if (hasDisc) {
+                    if (cmpVal) cmpVal.textContent = fmtStoreArs(cmp);
+                    cmpWrap.hidden = false;
+                } else {
+                    if (cmpVal) cmpVal.textContent = '';
+                    cmpWrap.hidden = true;
+                }
+            }
+            if (priceMain) {
+                priceMain.classList.toggle('is-sale-price', hasDisc);
+            }
+            if (ribbon) {
+                const pct = hasDisc ? Math.round(((cmp - price) / cmp) * 100) : 0;
+                if (hasDisc && pct > 0) {
+                    ribbon.textContent = '-' + pct + '% OFF';
+                    ribbon.hidden = false;
+                } else {
+                    ribbon.textContent = '';
+                    ribbon.hidden = true;
+                }
+            }
         }
     }
 

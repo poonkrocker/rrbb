@@ -53,7 +53,13 @@ $__holder_val      = (string)($transfer_holder ?? 'Ezequiel Urquidi');
             <div class="cart-items" id="cartItems"></div>
         </div>
 
-        <!-- 2. Upsell dinámico de bebidas y postres -->
+        <!-- 2. Sugerencia inteligente de combos (upgrade 1-tap o combos recomendados) -->
+        <div class="cart-combo-upsell" id="cartComboUpsell" style="display:none">
+            <div class="cart-upsell-title" id="cartComboUpsellTitle">🎁 Ahorrá armando un combo</div>
+            <div class="cart-combo-upsell-list" id="cartComboUpsellList"></div>
+        </div>
+
+        <!-- 3. Upsell dinámico de bebidas y postres -->
         <?php if (!empty($__upsell_list)): ?>
             <div class="cart-upsell" id="cartUpsell">
                 <div class="cart-upsell-title">🥤 ¿Sumás algo para tomar o un postre?</div>
@@ -208,9 +214,95 @@ $__holder_val      = (string)($transfer_holder ?? 'Ezequiel Urquidi');
     </div>
 </div>
 
+<!-- Modal: selector de opciones para combos "a elección" -->
+<div class="combo-choice-modal" id="comboChoiceModal" role="dialog" aria-modal="true" aria-labelledby="comboChoiceTitle" style="display:none;">
+    <div class="cart-modal-header">
+        <div>
+            <h3 id="comboChoiceTitle">Armá tu combo</h3>
+            <span id="comboChoicePctBadge" class="combo-choice-pct-badge" style="display:none;"></span>
+        </div>
+        <button type="button" class="cart-modal-close" onclick="closeComboChoiceModal()" aria-label="Cerrar selector de combo">✕</button>
+    </div>
+    <div class="cart-modal-body" id="comboChoiceBody"></div>
+    <div class="cart-modal-footer combo-choice-footer">
+        <div class="combo-choice-price-summary">
+            <del id="comboChoiceOldPrice" style="display:none;">$0</del>
+            <strong id="comboChoiceFinalPrice">$0</strong>
+            <span id="comboChoiceSavings" class="combo-savings-pill" style="display:none;"></span>
+        </div>
+        <button type="button" class="send-order" id="comboChoiceConfirmBtn" disabled onclick="confirmComboChoiceSelection()">Completá tu elección</button>
+    </div>
+</div>
+
+<?php
+$__combos_js = [];
+if (!empty($carta_combos) && is_array($carta_combos)) {
+    foreach ($carta_combos as $__cj) {
+        $__compsJs = [];
+        foreach ($__cj['components'] ?? [] as $__cc) {
+            $__optsJs = [];
+            if (!empty($__cc['options']) && is_array($__cc['options'])) {
+                foreach ($__cc['options'] as $__op) {
+                    $__optsJs[] = [
+                        'item_id'    => (int)$__op['item_id'],
+                        'variant_id' => !empty($__op['variant_id']) ? (int)$__op['variant_id'] : null,
+                        'name'       => (string)$__op['name'],
+                        'price'      => (float)$__op['price'],
+                    ];
+                }
+            }
+            $__compsJs[] = [
+                'slot_index'  => (int)($__cc['slot_index'] ?? 0),
+                'item_id'     => (int)($__cc['item_id'] ?? 0),
+                'category_id' => (int)($__cc['category_id'] ?? 0),
+                'variant_id'  => !empty($__cc['variant_id']) ? (int)$__cc['variant_id'] : null,
+                'qty'         => (int)$__cc['qty'],
+                'name'        => (string)$__cc['name'],
+                'label'       => (string)($__cc['label'] ?? $__cc['name']),
+                'role'        => (string)($__cc['role'] ?? 'fixed'),
+                'is_choice'   => !empty($__cc['is_choice']),
+                'unit_price'  => (float)($__cc['unit_price'] ?? 0),
+                'options'     => $__optsJs,
+            ];
+        }
+        $__combos_js[] = [
+            'id'                         => (int)$__cj['id'],
+            'name'                       => (string)$__cj['name'],
+            'cart_display_name'          => (string)$__cj['cart_display_name'],
+            'description'                => (string)$__cj['description'],
+            'badge_text'                 => (string)$__cj['badge_text'],
+            'has_choices'                => !empty($__cj['has_choices']),
+            'price_varies'               => !empty($__cj['price_varies']),
+            'discount_percent'           => (float)$__cj['discount_percent'],
+            'effective_discount_percent' => (int)$__cj['effective_discount_percent'],
+            'original_price'             => (float)$__cj['original_price'],
+            'max_original_price'         => (float)($__cj['max_original_price'] ?? $__cj['original_price']),
+            'combo_price'                => (float)$__cj['combo_price'],
+            'savings'                    => (float)$__cj['savings'],
+            'items_summary'              => (string)$__cj['items_summary'],
+            'image_url'                  => (string)$__cj['primary_image'],
+            'show_in_cart_upsell'        => !empty($__cj['show_in_cart_upsell']),
+            'components'                 => $__compsJs,
+        ];
+    }
+}
+$__combos_show_upsell = !isset($carta_combos_cfg) || !is_array($carta_combos_cfg)
+    ? true
+    : !empty($carta_combos_cfg['show_cart_suggestions']);
+$__combos_round_step = (isset($carta_combos_cfg) && is_array($carta_combos_cfg))
+    ? (int)($carta_combos_cfg['price_rounding_step'] ?? 100)
+    : 100;
+$__combos_max_disc = (isset($carta_combos_cfg) && is_array($carta_combos_cfg))
+    ? (float)($carta_combos_cfg['max_discount_percent'] ?? 35.0)
+    : 35.0;
+?>
 <script>
-window.__cartaUpsellCatalog = <?php echo json_encode($__upsell_list, JSON_UNESCAPED_UNICODE); ?> || [];
-window.__cartaMpAllowed     = <?php echo json_encode($__carta_mp_open); ?>;
+window.__cartaUpsellCatalog       = <?php echo json_encode($__upsell_list, JSON_UNESCAPED_UNICODE); ?> || [];
+window.__cartaCombosCatalog       = <?php echo json_encode($__combos_js, JSON_UNESCAPED_UNICODE); ?> || [];
+window.__cartaCombosShowCartUpsell = <?php echo json_encode($__combos_show_upsell); ?>;
+window.__cartaCombosRoundingStep  = <?php echo (int)$__combos_round_step; ?>;
+window.__cartaCombosMaxDiscount   = <?php echo json_encode($__combos_max_disc); ?>;
+window.__cartaMpAllowed           = <?php echo json_encode($__carta_mp_open); ?>;
 (function () {
     var ENVIO_ALLOWED = window.__cartaMpAllowed
         ? ['Transferencia', 'Efectivo', 'Mercado Pago']

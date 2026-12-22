@@ -56,6 +56,27 @@
     #tienda .variant-pill.active { background: var(--azul-elec, #1A5FBF); border-color: var(--azul-elec, #1A5FBF); color: #fff; }
     #tienda .price-container { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; padding-top: 6px; border-top: 1px dashed #EDE4D3; }
     #tienda .price-main { font-size: 1.08rem; font-weight: 700; color: var(--marron, #2B1A0A); }
+    #tienda .price-block { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+    #tienda .price-row-promo { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 6px; }
+    #tienda .price-compare { color: #6B5847; font-size: .8rem; font-weight: 600; text-decoration: line-through; line-height: 1.15; }
+    #tienda .price-main.is-sale-price { color: var(--rojo-d, #A50E0E); }
+    #tienda .item-discount-ribbon[hidden], #tienda .price-compare[hidden] { display: none !important; }
+    #tienda .item-discount-ribbon {
+        position: absolute; top: 7px; right: 0; z-index: 3; display: inline-flex; align-items: center;
+        padding: 3px 7px 3px 11px; background: linear-gradient(135deg, var(--rojo-d, #A50E0E) 0%, var(--rojo, #CC1414) 100%);
+        color: #fff; font-family: var(--font-body); font-size: .62rem; font-weight: 800; letter-spacing: .03em;
+        text-transform: uppercase; line-height: 1.15; white-space: nowrap;
+        clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 5px 50%);
+        filter: drop-shadow(0 2px 5px rgba(0, 0, 0, .28)); pointer-events: none;
+    }
+    @media (min-width: 640px) {
+        #tienda .item-discount-ribbon { top: 10px; padding: 4px 10px 4px 14px; font-size: .72rem; clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 6px 50%); }
+    }
+    .visually-hidden:where(:not(:focus-within, :active)) {
+        position: absolute !important; clip-path: inset(50%) !important; overflow: hidden !important;
+        width: 1px !important; height: 1px !important; margin: -1px !important; padding: 0 !important;
+        border: 0 !important; white-space: nowrap !important;
+    }
     #tienda .store-add-btn { padding: 7px 14px; min-height: 36px; border-radius: 10px; border: none; background: var(--rojo, #CC1414); color: #fff; font-weight: 700; font-size: .84rem; cursor: pointer; }
     #tienda .card-stepper { display: none; align-items: center; gap: 2px; background: #FFF5F5; border: 1.5px solid var(--rojo, #CC1414); border-radius: 10px; padding: 2px; }
     #tienda .card-stepper.is-visible { display: inline-flex; }

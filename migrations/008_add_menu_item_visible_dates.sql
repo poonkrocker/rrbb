@@ -1,0 +1,4 @@
+-- 008_add_menu_item_visible_dates.sql
+-- Agrega las columnas menu_items.visible_from y menu_items.visible_until (DATE NULL)
+-- de forma condicional e idempotente mediante migrations/migrate.php para programar
+-- rangos de fechas de visibilidad (por ejemplo, pizzas de la semana de jueves a domingo).

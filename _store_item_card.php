@@ -25,6 +25,11 @@ $stock_left    = (!$has_variants && $item['secondary_price'] !== null && (float)
     : null;
 
 require_once __DIR__ . '/_seo_helpers.php';
+require_once __DIR__ . '/_pricing_helpers.php';
+
+$store_discount       = rrbbGetItemDiscountSummary($item, $item_variants);
+$store_base_cmp_meta  = rrbbComputeDiscountMeta((float)($item['price'] ?? 0), $item['compare_at_price'] ?? null);
+$store_base_compare   = $store_base_cmp_meta['has_discount'] ? $store_base_cmp_meta['compare_at_price'] : null;
 
 $__store_htag = (isset($store_item_heading_tag) && in_array($store_item_heading_tag, ['h2', 'h3', 'h4'], true))
     ? $store_item_heading_tag
@@ -41,12 +46,14 @@ $has_featured_ribbon  = (!$soldout && !empty($item['is_weekly_special']));
 $featured_ribbon_text = $has_featured_ribbon
     ? (trim((string)($item['weekly_special_text'] ?? '')) ?: '¡Destacado!')
     : '';
+$__store_ribbon_txt   = !$soldout ? (string)($store_discount['ribbon_text'] ?? '') : '';
 ?>
 <article id="<?php echo htmlspecialchars($prodAnchor, ENT_QUOTES, 'UTF-8'); ?>"
          class="pizza-item store-card <?php echo $soldout ? 'store-soldout' : ''; ?> <?php echo $has_variants ? 'has-variants' : ''; ?> <?php echo $has_featured_ribbon ? 'is-pizza-semana' : ''; ?>"
          data-item-id="<?php echo (int)$item['id']; ?>"
          data-item-name="<?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?>"
          data-item-price="<?php echo (float)$item['price']; ?>"
+         data-item-compare-price="<?php echo $store_base_compare !== null ? (float)$store_base_compare : ''; ?>"
          data-item-image="<?php echo htmlspecialchars($imgUrl, ENT_QUOTES, 'UTF-8'); ?>"
          data-has-variants="<?php echo $has_variants ? 'true' : 'false'; ?>"
          data-no-delivery="<?php echo $no_delivery ? 'true' : 'false'; ?>">
@@ -59,6 +66,9 @@ $featured_ribbon_text = $has_featured_ribbon
                 <span class="store-soldout-label">Agotado</span>
             <?php elseif (!$has_featured_ribbon && $stock_left !== null && $stock_left <= 5): ?>
                 <span class="weekly-special-label">¡Últimas <?php echo $stock_left; ?>!</span>
+            <?php endif; ?>
+            <?php if (!$soldout && ($__store_ribbon_txt !== '' || $has_variants)): ?>
+                <span class="item-discount-ribbon"<?php echo $__store_ribbon_txt === '' ? ' hidden' : ''; ?>><?php echo htmlspecialchars($__store_ribbon_txt, ENT_QUOTES, 'UTF-8'); ?></span>
             <?php endif; ?>
             <img src="<?php echo htmlspecialchars($imgUrl, ENT_QUOTES, 'UTF-8'); ?>"
                  <?php if ($__img_meta['srcset'] !== ''): ?>
@@ -95,16 +105,21 @@ $featured_ribbon_text = $has_featured_ribbon
     </div>
 
     <?php if ($has_variants):
-        $__default = $item_variants[0];
+        $__default     = $item_variants[0];
+        $__defaultCmp  = rrbbResolveVariantComparePrice($__default, $item, $item_variants);
+        $__defaultMeta = rrbbComputeDiscountMeta((float)$__default['price'], $__defaultCmp);
     ?>
         <div class="card-body-extras variant-picker store-variant-picker" onclick="event.stopPropagation()">
             <div class="variant-pills">
-                <?php foreach ($item_variants as $vi => $v): ?>
+                <?php foreach ($item_variants as $vi => $v):
+                    $__vCmp = rrbbResolveVariantComparePrice($v, $item, $item_variants);
+                ?>
                     <button type="button"
                             class="variant-pill store-variant-pill <?php echo $vi === 0 ? 'active' : ''; ?>"
                             data-variant-id="<?php echo (int)$v['id']; ?>"
                             data-variant-name="<?php echo htmlspecialchars((string)$v['name'], ENT_QUOTES, 'UTF-8'); ?>"
                             data-variant-price="<?php echo (float)$v['price']; ?>"
+                            data-variant-compare-price="<?php echo $__vCmp !== null ? (float)$__vCmp : ''; ?>"
                             data-variant-desc="<?php echo htmlspecialchars((string)($v['description'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>"
                             onclick="event.stopPropagation(); selectStoreVariant(this);">
                         <?php echo htmlspecialchars((string)$v['name'], ENT_QUOTES, 'UTF-8'); ?>
@@ -114,7 +129,12 @@ $featured_ribbon_text = $has_featured_ribbon
             <p class="variant-desc"><?php echo htmlspecialchars((string)($__default['description'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></p>
         </div>
         <div class="price-container">
-            <p class="price-main">$<span class="item-price variant-current-price" data-price="<?php echo (float)$__default['price']; ?>"><?php echo fmtArs($__default['price']); ?></span></p>
+            <div class="price-block">
+                <div class="price-row-promo">
+                    <del class="price-compare"<?php echo (!$__defaultMeta['has_discount'] || $soldout) ? ' hidden' : ''; ?>><span class="visually-hidden">Antes </span>$<span class="item-compare-price"><?php echo ($__defaultMeta['has_discount'] && !$soldout) ? fmtArs($__defaultMeta['compare_at_price']) : ''; ?></span></del>
+                    <p class="price-main<?php echo ($__defaultMeta['has_discount'] && !$soldout) ? ' is-sale-price' : ''; ?>">$<span class="item-price variant-current-price" data-price="<?php echo (float)$__default['price']; ?>"><?php echo fmtArs($__default['price']); ?></span></p>
+                </div>
+            </div>
             <div class="card-cta-group">
                 <?php if (!$soldout): ?>
                     <button type="button" class="store-add-btn">+ Agregar</button>
@@ -123,7 +143,12 @@ $featured_ribbon_text = $has_featured_ribbon
         </div>
     <?php else: ?>
         <div class="price-container">
-            <p class="price-main">$<span class="item-price" data-price="<?php echo (float)$item['price']; ?>"><?php echo fmtArs($item['price']); ?></span></p>
+            <div class="price-block">
+                <div class="price-row-promo">
+                    <del class="price-compare"<?php echo (!$store_discount['has_discount'] || $soldout) ? ' hidden' : ''; ?>><span class="visually-hidden">Antes </span>$<span class="item-compare-price"><?php echo ($store_discount['has_discount'] && !$soldout) ? fmtArs($store_discount['compare_at_price']) : ''; ?></span></del>
+                    <p class="price-main<?php echo ($store_discount['has_discount'] && !$soldout) ? ' is-sale-price' : ''; ?>">$<span class="item-price" data-price="<?php echo (float)$item['price']; ?>"><?php echo fmtArs($item['price']); ?></span></p>
+                </div>
+            </div>
             <div class="card-cta-group">
                 <?php if (!$soldout): ?>
                     <div class="card-stepper" data-store-stepper-for="<?php echo (int)$item['id']; ?>" onclick="event.stopPropagation()">

@@ -17,6 +17,9 @@ require_once __DIR__ . '/_weekly_pizza_helpers.php';
 require_once __DIR__ . '/_archivo_data.php';
 require_once __DIR__ . '/_editor_maintenance.php';
 require_once __DIR__ . '/_deploy_helpers.php';
+require_once __DIR__ . '/_combos_helpers.php';
+require_once __DIR__ . '/_visibility.php';
+require_once __DIR__ . '/_pricing_helpers.php';
 
 define('UPLOAD_DIR', $_SERVER['DOCUMENT_ROOT'] . '/Uploads/');
 define('UPLOAD_URL', '/Uploads/');
@@ -234,8 +237,11 @@ function cleanupItemExcludedExtras(PDO $pdo, array $deletedIds): void {
     }
 }
 rrbbCheckSiteSettingsTable($pdo);
-$has_image_alt_col   = rrbbHasMenuImageAltColumn($pdo);
-$has_no_delivery_col = rrbbHasMenuNoDeliveryColumn($pdo);
+$has_image_alt_col      = rrbbHasMenuImageAltColumn($pdo);
+$has_no_delivery_col    = rrbbHasMenuNoDeliveryColumn($pdo);
+$has_visible_dates_cols = rrbbEnsureMenuVisibleDatesColumns($pdo);
+$has_compare_price_cols = rrbbEnsureCompareAtPriceColumns($pdo);
+$editor_today_ymd       = rrbbCurrentDateYmdCordoba();
 
 // Nota: la detección y limpieza de registros huérfanos en menu_item_variants y
 // menu_item_subproducts se gestiona de forma explícita y confirmada desde Ajustes.
@@ -884,10 +890,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     $visible_days = json_encode($schedules, JSON_UNESCAPED_UNICODE);
                 }
             }
+            $raw_visible_from  = trim((string)($_POST['visible_from'] ?? ''));
+            $raw_visible_until = trim((string)($_POST['visible_until'] ?? ''));
+            $visible_from      = rrbbNormalizeVisibleDate($raw_visible_from);
+            $visible_until     = rrbbNormalizeVisibleDate($raw_visible_until);
+            if (($raw_visible_from !== '' && $visible_from === null) || ($raw_visible_until !== '' && $visible_until === null)) {
+                throw new Exception("La fecha de visibilidad ingresada no es válida.");
+            }
+            if ($visible_from !== null && $visible_until !== null && $visible_from > $visible_until) {
+                throw new Exception("La fecha 'Visible desde' no puede ser posterior a 'Visible hasta'.");
+            }
             $display_order = (int)($_POST['display_order'] ?? 0);
 
             if ($name === '' || $price <= 0 || $category_id <= 0) {
                 throw new Exception("Nombre, precio y categoría son obligatorios y deben ser válidos.");
+            }
+
+            $raw_compare_at     = $_POST['compare_at_price'] ?? '';
+            $cmp_parsed         = rrbbParseOptionalComparePrice($raw_compare_at);
+            if (!$cmp_parsed['valid']) {
+                throw new Exception("El precio anterior (tachado) ingresado no es válido.");
+            }
+            $compare_at_price   = $cmp_parsed['value'];
+            if ($compare_at_price !== null && $compare_at_price <= $price) {
+                throw new Exception("El precio anterior (tachado) debe ser mayor al precio de venta.");
             }
 
             $image_url = '';
@@ -906,6 +932,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $insCols         = ['name', 'price', 'secondary_price', 'category_id', 'image_url'];
             $insPlaceholders = ['?', '?', 'NULL', '?', '?'];
             $insVals         = [$name, $price, $category_id, $image_url];
+            if ($has_compare_price_cols) {
+                $insCols[]         = 'compare_at_price';
+                $insPlaceholders[] = '?';
+                $insVals[]         = $compare_at_price;
+            }
             if ($has_image_alt_col) {
                 $insCols[]         = 'image_alt';
                 $insPlaceholders[] = '?';
@@ -932,6 +963,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $visible_days,
                 $display_order, $is_secret_menu
             );
+            if ($has_visible_dates_cols) {
+                array_push($insCols, 'visible_from', 'visible_until');
+                array_push($insPlaceholders, '?', '?');
+                array_push($insVals, $visible_from, $visible_until);
+            }
             if ($has_no_delivery_col) {
                 $insCols[]         = 'no_delivery';
                 $insPlaceholders[] = '?';
@@ -945,13 +981,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $item_id = (int)$pdo->lastInsertId();
 
             if (!empty($_POST['variant_names']) && is_array($_POST['variant_names'])) {
-                $vstmt = $pdo->prepare("INSERT INTO menu_item_variants (item_id, name, description, price, display_order) VALUES (?, ?, ?, ?, ?)");
+                $vSql = $has_compare_price_cols
+                    ? "INSERT INTO menu_item_variants (item_id, name, description, price, compare_at_price, display_order) VALUES (?, ?, ?, ?, ?, ?)"
+                    : "INSERT INTO menu_item_variants (item_id, name, description, price, display_order) VALUES (?, ?, ?, ?, ?)";
+                $vstmt = $pdo->prepare($vSql);
                 foreach ($_POST['variant_names'] as $vi => $vname) {
                     $vname  = trim((string)$vname);
                     $vprice = isset($_POST['variant_prices'][$vi]) ? (float)$_POST['variant_prices'][$vi] : 0;
                     $vdesc  = trim((string)($_POST['variant_descriptions'][$vi] ?? ''));
                     if ($vname === '' || $vprice <= 0) continue;
-                    $vstmt->execute([$item_id, $vname, ($vdesc !== '' ? $vdesc : null), $vprice, (int)$vi]);
+                    $vCmpParsed = rrbbParseOptionalComparePrice($_POST['variant_compare_prices'][$vi] ?? '');
+                    if (!$vCmpParsed['valid']) {
+                        throw new Exception("El precio tachado de la variante «{$vname}» no es válido.");
+                    }
+                    $vCmp = $vCmpParsed['value'];
+                    if ($vCmp !== null && $vCmp <= $vprice) {
+                        throw new Exception("El precio tachado de la variante «{$vname}» debe ser mayor al precio de venta.");
+                    }
+                    if ($has_compare_price_cols) {
+                        $vstmt->execute([$item_id, $vname, ($vdesc !== '' ? $vdesc : null), $vprice, $vCmp, (int)$vi]);
+                    } else {
+                        $vstmt->execute([$item_id, $vname, ($vdesc !== '' ? $vdesc : null), $vprice, (int)$vi]);
+                    }
                 }
             }
 
@@ -961,7 +1012,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             // Si es Pizza de la semana, registrar su ventana Jue-Dom automáticamente
             $isWeeklyPizzaItem = ($is_weekly_special && stripos(mb_strtolower($weekly_special_text, 'UTF-8'), 'semana') !== false);
             if ($isWeeklyPizzaItem) {
-                rrbbRecordWeeklyPizzaWeek($pdo, $item_id, null, false);
+                if ($visible_from !== null) {
+                    rrbbRecordWeeklyPizzaWeek($pdo, $item_id, $visible_from, true);
+                } else {
+                    rrbbRecordWeeklyPizzaWeek($pdo, $item_id, null, false);
+                }
             }
 
             // Guardar ingredientes simplificados para filtros del Archivo público
@@ -1074,13 +1129,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $arch = getArchivedItemIds($pdo);
                 unset($arch[$id]);
                 saveArchivedItemIds($pdo, $arch);
+                $clearedExpiredDates = false;
                 if ($makeVisible) {
-                    $pdo->prepare("UPDATE menu_items SET is_visible = 1 WHERE id = ?")->execute([$id]);
+                    if ($has_visible_dates_cols) {
+                        $stDates = $pdo->prepare("SELECT visible_until FROM menu_items WHERE id = ? LIMIT 1");
+                        $stDates->execute([$id]);
+                        $uDate = rrbbNormalizeVisibleDate($stDates->fetchColumn());
+                        if ($uDate !== null && $uDate < $editor_today_ymd) {
+                            $pdo->prepare("UPDATE menu_items SET is_visible = 1, visible_from = NULL, visible_until = NULL WHERE id = ?")->execute([$id]);
+                            $clearedExpiredDates = true;
+                        } else {
+                            $pdo->prepare("UPDATE menu_items SET is_visible = 1 WHERE id = ?")->execute([$id]);
+                        }
+                    } else {
+                        $pdo->prepare("UPDATE menu_items SET is_visible = 1 WHERE id = ?")->execute([$id]);
+                    }
                     try { rrbbSetPizzalogAvailability($pdo, $config ?? null, $id, true); } catch (Throwable $e) {}
                 }
                 touchSeoLastmod($pdo, rrbbItemSection($pdo, $id));
                 $success[] = $makeVisible
-                    ? "Producto restaurado y visible nuevamente en la carta."
+                    ? ($clearedExpiredDates
+                        ? "Producto restaurado y visible nuevamente en la carta (se limpiaron las fechas vencidas del calendario)."
+                        : "Producto restaurado y visible nuevamente en la carta.")
                     : "Producto restaurado a tu lista activa (oculto al público por ahora).";
             }
 
@@ -1211,6 +1281,127 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             header('Content-Type: application/json; charset=utf-8');
             echo json_encode($res, JSON_UNESCAPED_UNICODE);
             exit;
+
+        } elseif ($action === 'combos_save_settings') {
+            rrbbSaveCombosConfig($pdo, [
+                'enabled'                  => !empty($_POST['enabled']),
+                'section_title'            => (string)($_POST['section_title'] ?? 'Combos Arrabbiata'),
+                'section_subtitle'         => (string)($_POST['section_subtitle'] ?? ''),
+                'default_discount_percent' => (float)($_POST['default_discount_percent'] ?? 10),
+                'max_discount_percent'     => (float)($_POST['max_discount_percent'] ?? 35),
+                'auto_hide_unavailable'    => !empty($_POST['auto_hide_unavailable']),
+                'auto_rotate_weekly'       => !empty($_POST['auto_rotate_weekly']),
+                'show_cart_suggestions'    => !empty($_POST['show_cart_suggestions']),
+                'price_rounding_step'      => (int)($_POST['price_rounding_step'] ?? 100),
+            ]);
+            $success[] = 'Configuración de combos guardada correctamente.';
+
+        } elseif ($action === 'combos_generate_ai') {
+            $opts = [
+                'goal'             => (string)($_POST['goal'] ?? 'mixto'),
+                'count'            => (int)($_POST['count'] ?? 4),
+                'discount_percent' => (float)($_POST['discount_percent'] ?? 10),
+                'use_ai'           => !empty($_POST['use_ai']),
+                'custom_prompt'    => (string)($_POST['custom_prompt'] ?? ''),
+            ];
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                session_write_close();
+            }
+            $genRes = rrbbGenerateCombosWithDeepSeek($pdo, $config ?? null, $opts);
+            http_response_code(200);
+            header('Content-Type: application/json; charset=utf-8');
+            echo json_encode($genRes, JSON_UNESCAPED_UNICODE);
+            exit;
+
+        } elseif ($action === 'combos_save') {
+            $isAjax = !empty($_POST['ajax']);
+            $rawItems = $_POST['items_json'] ?? '[]';
+            $saveRes = rrbbSaveCombo($pdo, [
+                'id'                  => (int)($_POST['id'] ?? 0),
+                'name'                => (string)($_POST['name'] ?? ''),
+                'description'         => (string)($_POST['description'] ?? ''),
+                'badge_text'          => (string)($_POST['badge_text'] ?? ''),
+                'discount_percent'    => (float)($_POST['discount_percent'] ?? 10),
+                'items_json'          => $rawItems,
+                'image_url'           => (string)($_POST['image_url'] ?? ''),
+                'is_active'           => !empty($_POST['is_active']) ? 1 : 0,
+                'auto_sync_weekly'    => !empty($_POST['auto_sync_weekly']) ? 1 : 0,
+                'show_in_cart_upsell' => array_key_exists('show_in_cart_upsell', $_POST)
+                    ? (!empty($_POST['show_in_cart_upsell']) ? 1 : 0)
+                    : 0,
+                'source'              => (string)($_POST['source'] ?? 'manual'),
+                'ai_reason'           => (string)($_POST['ai_reason'] ?? ''),
+            ]);
+            if ($isAjax) {
+                $payload = $saveRes;
+                if (!empty($saveRes['ok']) && !empty($saveRes['id'])) {
+                    $tzCba = new DateTimeZone('America/Argentina/Cordoba');
+                    $nowCba = new DateTimeImmutable('now', $tzCba);
+                    $dayMap = [
+                        'Monday' => 'Lunes', 'Tuesday' => 'Martes', 'Wednesday' => 'Miércoles',
+                        'Thursday' => 'Jueves', 'Friday' => 'Viernes', 'Saturday' => 'Sábado', 'Sunday' => 'Domingo',
+                    ];
+                    $snapC = rrbbLoadCartaCatalogSnapshot($pdo, $dayMap[$nowCba->format('l')] ?? 'Lunes', $nowCba->format('H:i:s'));
+                    $allResolved = rrbbResolveActiveCartaCombos(
+                        $pdo,
+                        $snapC['categories'],
+                        $snapC['items_by_cat'],
+                        $snapC['variants_by_item'],
+                        $dayMap[$nowCba->format('l')] ?? 'Lunes',
+                        $nowCba->format('H:i:s'),
+                        true
+                    );
+                    foreach ($allResolved as $rc) {
+                        if ((int)$rc['id'] === (int)$saveRes['id']) {
+                            $payload['resolved'] = $rc;
+                            break;
+                        }
+                    }
+                }
+                http_response_code(!empty($saveRes['ok']) ? 200 : 400);
+                header('Content-Type: application/json; charset=utf-8');
+                echo json_encode($payload, JSON_UNESCAPED_UNICODE);
+                exit;
+            }
+            if (!empty($saveRes['ok'])) {
+                $success[] = !empty($_POST['is_active'])
+                    ? 'Combo guardado y publicado en la Carta.'
+                    : 'Combo guardado como borrador.';
+            } else {
+                $errors[] = (string)($saveRes['error'] ?? 'No se pudo guardar el combo.');
+            }
+
+        } elseif ($action === 'combos_toggle') {
+            $isAjax = !empty($_POST['ajax']);
+            $cid    = (int)($_POST['id'] ?? 0);
+            $active = !empty($_POST['is_active']);
+            $ok     = rrbbToggleComboActive($pdo, $cid, $active);
+            if ($isAjax) {
+                http_response_code($ok ? 200 : 404);
+                header('Content-Type: application/json; charset=utf-8');
+                echo json_encode(['ok' => $ok, 'id' => $cid, 'is_active' => $active ? 1 : 0], JSON_UNESCAPED_UNICODE);
+                exit;
+            }
+            if ($ok) {
+                $success[] = $active ? 'Combo publicado en la Carta.' : 'Combo pausado.';
+            } else {
+                $errors[] = 'No se pudo cambiar el estado del combo.';
+            }
+
+        } elseif ($action === 'combos_delete') {
+            $cid = (int)($_POST['id'] ?? 0);
+            if (rrbbDeleteCombo($pdo, $cid)) {
+                $success[] = 'Combo eliminado.';
+            } else {
+                $errors[] = 'No se encontró el combo a eliminar.';
+            }
+
+        } elseif ($action === 'combos_reorder') {
+            $cid = (int)($_POST['id'] ?? 0);
+            $dir = ((string)($_POST['dir'] ?? '') === 'up') ? 'up' : 'down';
+            if (rrbbReorderCombo($pdo, $cid, $dir)) {
+                $success[] = 'Orden de combos actualizado.';
+            }
 
         } elseif ($action === 'weekly_board_save_vegetarian') {
             $y      = (int)($_POST['year'] ?? 0);
@@ -1777,10 +1968,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     $visible_days = json_encode($schedules, JSON_UNESCAPED_UNICODE);
                 }
             }
+            $raw_visible_from  = trim((string)($_POST['visible_from'] ?? ''));
+            $raw_visible_until = trim((string)($_POST['visible_until'] ?? ''));
+            $visible_from      = rrbbNormalizeVisibleDate($raw_visible_from);
+            $visible_until     = rrbbNormalizeVisibleDate($raw_visible_until);
+            if (($raw_visible_from !== '' && $visible_from === null) || ($raw_visible_until !== '' && $visible_until === null)) {
+                throw new Exception("La fecha de visibilidad ingresada no es válida.");
+            }
+            if ($visible_from !== null && $visible_until !== null && $visible_from > $visible_until) {
+                throw new Exception("La fecha 'Visible desde' no puede ser posterior a 'Visible hasta'.");
+            }
             $display_order = (int)($_POST['display_order'] ?? 0);
 
             if ($id <= 0 || $name === '' || $price <= 0 || $category_id <= 0) {
                 throw new Exception("Nombre, precio y categoría son obligatorios y deben ser válidos.");
+            }
+
+            $raw_compare_at     = $_POST['compare_at_price'] ?? '';
+            $cmp_parsed         = rrbbParseOptionalComparePrice($raw_compare_at);
+            if (!$cmp_parsed['valid']) {
+                throw new Exception("El precio anterior (tachado) ingresado no es válido.");
+            }
+            $compare_at_price   = $cmp_parsed['value'];
+            if ($compare_at_price !== null && $compare_at_price <= $price) {
+                throw new Exception("El precio anterior (tachado) debe ser mayor al precio de venta.");
             }
 
             $image_url = (string)($_POST['existing_image'] ?? '');
@@ -1798,6 +2009,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 
             $updSets = ['name = ?', 'price = ?', 'category_id = ?', 'image_url = ?'];
             $updVals = [$name, $price, $category_id, $image_url];
+            if ($has_compare_price_cols) {
+                $updSets[] = 'compare_at_price = ?';
+                $updVals[] = $compare_at_price;
+            }
             if ($has_image_alt_col) {
                 $updSets[] = 'image_alt = ?';
                 $updVals[] = $image_alt;
@@ -1828,6 +2043,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $display_order,
                 $is_secret_menu
             );
+            if ($has_visible_dates_cols) {
+                $updSets[] = 'visible_from = ?';
+                $updSets[] = 'visible_until = ?';
+                $updVals[] = $visible_from;
+                $updVals[] = $visible_until;
+            }
             if ($has_no_delivery_col) {
                 $updSets[] = 'no_delivery = ?';
                 $updVals[] = $no_delivery;
@@ -1840,13 +2061,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $pdo->prepare("DELETE FROM menu_item_subproducts WHERE parent_item_id = ?")->execute([$id]);
             $pdo->prepare("DELETE FROM menu_item_variants WHERE item_id = ?")->execute([$id]);
             if (!empty($_POST['variant_names']) && is_array($_POST['variant_names'])) {
-                $vstmt = $pdo->prepare("INSERT INTO menu_item_variants (item_id, name, description, price, display_order) VALUES (?, ?, ?, ?, ?)");
+                $vSql = $has_compare_price_cols
+                    ? "INSERT INTO menu_item_variants (item_id, name, description, price, compare_at_price, display_order) VALUES (?, ?, ?, ?, ?, ?)"
+                    : "INSERT INTO menu_item_variants (item_id, name, description, price, display_order) VALUES (?, ?, ?, ?, ?)";
+                $vstmt = $pdo->prepare($vSql);
                 foreach ($_POST['variant_names'] as $vi => $vname) {
                     $vname  = trim((string)$vname);
                     $vprice = isset($_POST['variant_prices'][$vi]) ? (float)$_POST['variant_prices'][$vi] : 0;
                     $vdesc  = trim((string)($_POST['variant_descriptions'][$vi] ?? ''));
                     if ($vname === '' || $vprice <= 0) continue;
-                    $vstmt->execute([$id, $vname, ($vdesc !== '' ? $vdesc : null), $vprice, (int)$vi]);
+                    $vCmpParsed = rrbbParseOptionalComparePrice($_POST['variant_compare_prices'][$vi] ?? '');
+                    if (!$vCmpParsed['valid']) {
+                        throw new Exception("El precio tachado de la variante «{$vname}» no es válido.");
+                    }
+                    $vCmp = $vCmpParsed['value'];
+                    if ($vCmp !== null && $vCmp <= $vprice) {
+                        throw new Exception("El precio tachado de la variante «{$vname}» debe ser mayor al precio de venta.");
+                    }
+                    if ($has_compare_price_cols) {
+                        $vstmt->execute([$id, $vname, ($vdesc !== '' ? $vdesc : null), $vprice, $vCmp, (int)$vi]);
+                    } else {
+                        $vstmt->execute([$id, $vname, ($vdesc !== '' ? $vdesc : null), $vprice, (int)$vi]);
+                    }
                 }
             }
 
@@ -1862,7 +2098,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             }
             $isWeeklyPizzaItem = ($is_weekly_special && stripos(mb_strtolower($weekly_special_text, 'UTF-8'), 'semana') !== false);
             if ($isWeeklyPizzaItem) {
-                rrbbRecordWeeklyPizzaWeek($pdo, $id, null, false);
+                if ($visible_from !== null) {
+                    rrbbRecordWeeklyPizzaWeek($pdo, $id, $visible_from, true);
+                } else {
+                    rrbbRecordWeeklyPizzaWeek($pdo, $id, null, false);
+                }
             }
 
             // Guardar o reconocer ingredientes simplificados para el Archivo público
@@ -2047,16 +2287,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                         $success[] = "{$deletedCount} producto(s) eliminado(s) junto con sus variantes.";
                     }
                 }
-                $stmt    = $pdo->prepare("UPDATE menu_items SET price = ? WHERE id = ?");
-                $updated = 0;
+                $stmt      = $pdo->prepare("UPDATE menu_items SET price = ? WHERE id = ?");
+                $stmtPromo = $has_compare_price_cols
+                    ? $pdo->prepare("UPDATE menu_items SET price = ?, compare_at_price = ? WHERE id = ?")
+                    : null;
+                $cmpMap        = (isset($_POST['compare_prices']) && is_array($_POST['compare_prices'])) ? $_POST['compare_prices'] : [];
+                $updated       = 0;
+                $clearedOffers = 0;
                 foreach ($_POST['prices'] as $item_id => $price_val) {
                     $item_id   = (int)$item_id;
                     $price_val = (float)$price_val;
                     if ($item_id <= 0 || $price_val <= 0) continue;
-                    $stmt->execute([$price_val, $item_id]);
+                    if ($stmtPromo !== null && array_key_exists($item_id, $cmpMap)) {
+                        $parsedCmp = rrbbParseOptionalComparePrice($cmpMap[$item_id]);
+                        $cmpVal    = $parsedCmp['valid'] ? $parsedCmp['value'] : null;
+                        if ($cmpVal !== null && $cmpVal <= $price_val) {
+                            $cmpVal = null;
+                            $clearedOffers++;
+                        }
+                        $stmtPromo->execute([$price_val, $cmpVal, $item_id]);
+                    } else {
+                        $stmt->execute([$price_val, $item_id]);
+                    }
                     $updated++;
                 }
-                $success[] = "Precios actualizados correctamente ({$updated} productos).";
+                $msg = "Precios actualizados correctamente ({$updated} productos).";
+                if ($clearedOffers > 0) {
+                    $msg .= " Se quitaron {$clearedOffers} oferta(s) porque el precio de venta igualó o superó al precio tachado.";
+                }
+                $success[] = $msg;
             } else {
                 $errors[] = "No se recibieron precios para actualizar.";
             }
@@ -2451,7 +2710,7 @@ if (!empty($menu_items)) {
     $ids = array_column($menu_items, 'id');
     $placeholders = implode(',', array_fill(0, count($ids), '?'));
     $stmt = $pdo->prepare("
-        SELECT id, item_id, name, description, price
+        SELECT *
         FROM menu_item_variants
         WHERE item_id IN ($placeholders)
         ORDER BY item_id, display_order, id
@@ -2562,7 +2821,32 @@ $days_of_week = [
 ];
 
 $__raw_tab = (string)($_GET['tab'] ?? $_POST['active_tab'] ?? 'carta');
-$active_editor_tab = in_array($__raw_tab, ['carta', 'ajustes', 'home', 'semanales'], true) ? $__raw_tab : 'carta';
+$active_editor_tab = in_array($__raw_tab, ['carta', 'combos', 'ajustes', 'home', 'semanales'], true) ? $__raw_tab : 'carta';
+$combos_cfg            = null;
+$combos_admin_resolved = [];
+$combos_gen_ctx        = null;
+if ($active_editor_tab === 'combos') {
+    $tzCbaCombo  = new DateTimeZone('America/Argentina/Cordoba');
+    $nowCbaCombo = new DateTimeImmutable('now', $tzCbaCombo);
+    $dayMapCombo = [
+        'Monday' => 'Lunes', 'Tuesday' => 'Martes', 'Wednesday' => 'Miércoles',
+        'Thursday' => 'Jueves', 'Friday' => 'Viernes', 'Saturday' => 'Sábado', 'Sunday' => 'Domingo',
+    ];
+    $comboDayEs  = $dayMapCombo[$nowCbaCombo->format('l')] ?? 'Lunes';
+    $comboTime   = $nowCbaCombo->format('H:i:s');
+    $combos_cfg  = rrbbGetCombosConfig($pdo);
+    $combos_gen_ctx = rrbbBuildComboGenerationContext($pdo);
+    $snapCombo   = rrbbLoadCartaCatalogSnapshot($pdo, $comboDayEs, $comboTime);
+    $combos_admin_resolved = rrbbResolveActiveCartaCombos(
+        $pdo,
+        $snapCombo['categories'],
+        $snapCombo['items_by_cat'],
+        $snapCombo['variants_by_item'],
+        $comboDayEs,
+        $comboTime,
+        true
+    );
+}
 $home_cfg          = rrbbGetHomeConfig($pdo);
 $home_media_lib    = ($active_editor_tab === 'home') ? rrbbListHomeMediaLibrary() : ['images' => [], 'videos' => []];
 $home_weekly_catalog = ($active_editor_tab === 'home') ? rrbbArchivoLoadCatalog($pdo) : ['pizzas' => [], 'years' => []];
@@ -2882,6 +3166,284 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
         .mini-badge.hid  { background: #e5e7eb; color: #374151; }
         .mini-badge.cat  { background: #f7efdf; color: #6b5a45; }
         .mini-badge.nodel { background: #e0f2fe; color: #0369a1; }
+        .mini-badge.cal-active { background: #dcfce7; color: #166534; border: 1px solid #86efac; }
+        .mini-badge.cal-sched  { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
+        .mini-badge.cal-exp    { background: #f3f4f6; color: #6b7280; border: 1px solid #d1d5db; }
+        .mini-badge.promo      { background: #fef2f2; color: #991b1b; border: 1px solid #fca5a5; }
+
+        /* Precio y descuento (precio tachado + ribbon automático) */
+        .price-promo-box {
+            margin: 10px 0 12px;
+            padding: 12px 14px;
+            border: 1.5px dashed #cc1414;
+            border-radius: 10px;
+            background: #fff8f8;
+            min-width: 0;
+        }
+        .price-promo-box > legend {
+            font-weight: 700;
+            font-size: 0.9rem;
+            color: #991b1b;
+            padding: 0 6px;
+        }
+        .price-promo-row {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+            gap: 10px;
+            align-items: end;
+        }
+        .price-promo-field {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            min-width: 0;
+        }
+        .price-promo-field label {
+            margin: 0 !important;
+            font-size: 0.82rem !important;
+            font-weight: 700;
+            color: #374151;
+        }
+        .price-promo-field input {
+            max-width: none !important;
+            margin: 0 !important;
+        }
+        .price-promo-field input[aria-invalid="true"] {
+            border-color: #b91c1c !important;
+            box-shadow: 0 0 0 2px rgba(185, 28, 28, 0.16);
+        }
+        .discount-preview-bar {
+            margin-top: 9px;
+            padding: 7px 10px;
+            border-radius: 8px;
+            font-size: 0.82rem;
+            font-weight: 600;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 8px;
+            background: #f3f4f6;
+            color: #4b5563;
+            border: 1px solid #e5e7eb;
+        }
+        .discount-preview-bar.is-active {
+            background: #dcfce7;
+            color: #166534;
+            border-color: #86efac;
+        }
+        .discount-preview-bar.is-error {
+            background: #fee2e2;
+            color: #991b1b;
+            border-color: #fca5a5;
+        }
+        .discount-preview-ribbon {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 4px;
+            background: #cc1414;
+            color: #fff;
+            font-size: 0.72rem;
+            font-weight: 800;
+            letter-spacing: 0.03em;
+            margin-left: 4px;
+        }
+        .btn-clear-promo {
+            background: #fff !important;
+            color: #991b1b !important;
+            border: 1px solid #fca5a5 !important;
+            border-radius: 999px !important;
+            box-shadow: none !important;
+            padding: 3px 10px !important;
+            min-height: 28px !important;
+            font-size: 0.74rem !important;
+            font-weight: 700 !important;
+            cursor: pointer;
+            margin: 0 !important;
+        }
+        .btn-clear-promo:hover { background: #fee2e2 !important; }
+        .btn-clear-promo:focus-visible { outline: 3px solid var(--azul-elec); outline-offset: 2px; }
+
+        /* Calendario visual de visibilidad por producto */
+        .date-calendar-box {
+            margin: 12px 0;
+            padding: 12px 14px;
+            border: 1.5px dashed #d97706;
+            border-radius: 10px;
+            background: #fffbeb;
+            min-width: 0;
+        }
+        .date-calendar-box > legend {
+            font-weight: 700;
+            font-size: 0.92rem;
+            color: #92400e;
+            padding: 0 6px;
+        }
+        .cal-presets {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin: 4px 0 10px;
+        }
+        .cal-preset-btn {
+            background: #fff !important;
+            color: #78350f !important;
+            border: 1px solid #d97706 !important;
+            border-radius: 999px !important;
+            box-shadow: none !important;
+            padding: 6px 11px !important;
+            min-height: 36px;
+            font-size: 0.8rem !important;
+            font-weight: 700 !important;
+            cursor: pointer;
+            transition: background 0.15s ease, color 0.15s ease;
+        }
+        .cal-preset-btn:hover { background: #fef3c7 !important; }
+        .cal-preset-btn.is-active { background: #b45309 !important; color: #fff !important; border-color: #92400e !important; }
+        .cal-preset-btn.is-clear { border-color: #9ca3af !important; color: #4b5563 !important; }
+        .cal-preset-btn.is-clear:hover { background: #f3f4f6 !important; }
+        .cal-preset-btn:focus-visible,
+        .cal-nav-btn:focus-visible,
+        .cal-day-btn:focus-visible,
+        .cal-inputs-row input:focus-visible {
+            outline: 3px solid var(--azul-elec);
+            outline-offset: 2px;
+        }
+        .cal-inputs-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            align-items: flex-end;
+            margin-bottom: 10px;
+        }
+        .cal-input-group {
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+            flex: 1 1 150px;
+            min-width: 140px;
+        }
+        .cal-input-group label {
+            margin: 0 !important;
+            font-size: 0.8rem !important;
+            font-weight: 700;
+            color: #5c4028;
+        }
+        .cal-input-group input[type="date"] {
+            width: 100%;
+            box-sizing: border-box;
+            min-height: 42px;
+            padding: 6px 10px;
+            font: inherit;
+            font-size: max(1rem, 0.95em);
+            border: 1px solid #9ca3af;
+            border-radius: 8px;
+            background: #fff;
+            color: var(--marron);
+            margin: 0;
+        }
+        .cal-widget {
+            background: #fff;
+            border: 1px solid #e5d5b7;
+            border-radius: 10px;
+            padding: 10px;
+            max-width: 380px;
+            width: 100%;
+            box-sizing: border-box;
+        }
+        .cal-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            margin-bottom: 8px;
+        }
+        .cal-month-label {
+            font-weight: 700;
+            font-size: 0.92rem;
+            color: var(--marron);
+            text-transform: capitalize;
+        }
+        .cal-nav-btn {
+            background: #fff7ed !important;
+            color: #92400e !important;
+            border: 1px solid #f59e0b !important;
+            border-radius: 8px !important;
+            box-shadow: none !important;
+            width: 36px;
+            height: 36px;
+            padding: 0 !important;
+            font-size: 1.1rem !important;
+            font-weight: 700 !important;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .cal-nav-btn:hover { background: #fef3c7 !important; }
+        .cal-weekdays,
+        .cal-grid {
+            display: grid;
+            grid-template-columns: repeat(7, minmax(0, 1fr));
+            gap: 3px;
+        }
+        .cal-weekdays span {
+            text-align: center;
+            font-size: 0.7rem;
+            font-weight: 700;
+            color: #78716c;
+            padding: 3px 0;
+        }
+        .cal-weekdays span.is-thu-sun {
+            color: #b45309;
+        }
+        .cal-day-btn {
+            position: relative;
+            background: #fafafa !important;
+            color: #1f2937 !important;
+            border: 1px solid transparent !important;
+            border-radius: 7px !important;
+            box-shadow: none !important;
+            min-height: 36px;
+            padding: 0 !important;
+            font-size: 0.82rem !important;
+            font-weight: 600 !important;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .cal-day-btn.is-thu-sun { background: #fff7ed !important; }
+        .cal-day-btn.is-other-month { color: #a8a29e !important; background: transparent !important; }
+        .cal-day-btn:hover { border-color: #d97706 !important; }
+        .cal-day-btn.is-today { border: 2px solid var(--azul-elec) !important; font-weight: 800 !important; }
+        .cal-day-btn.is-in-range { background: #fde68a !important; color: #78350f !important; border-radius: 4px !important; }
+        .cal-day-btn.is-range-start,
+        .cal-day-btn.is-range-end {
+            background: var(--rojo) !important;
+            color: #fff !important;
+            font-weight: 800 !important;
+            border-color: var(--rojo-d) !important;
+            border-radius: 7px !important;
+        }
+        .cal-hint {
+            margin: 6px 0 0;
+            font-size: 0.76rem;
+            color: #78716c;
+        }
+        .cal-status-bar {
+            margin-top: 8px;
+            padding: 7px 10px;
+            border-radius: 8px;
+            font-size: 0.82rem;
+            font-weight: 600;
+            line-height: 1.35;
+        }
+        .cal-status-bar.is-always { background: #f3f4f6; color: #374151; border: 1px solid #d1d5db; }
+        .cal-status-bar.is-active { background: #dcfce7; color: #166534; border: 1px solid #86efac; }
+        .cal-status-bar.is-sched  { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
+        .cal-status-bar.is-exp    { background: #f3f4f6; color: #4b5563; border: 1px solid #9ca3af; }
+        .cal-status-bar.is-err    { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
 
         .modal {
             display: none; position: fixed; inset: 0;
@@ -3079,6 +3641,7 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
         <div class="editor-container">
             <div class="editor-tabs" role="tablist" aria-label="Secciones del editor">
                 <a href="editor.php?tab=carta" role="tab" aria-selected="<?php echo $active_editor_tab === 'carta' ? 'true' : 'false'; ?>" class="editor-tab<?php echo $active_editor_tab === 'carta' ? ' is-active' : ''; ?>">🍕 Carta</a>
+                <a href="editor.php?tab=combos" role="tab" aria-selected="<?php echo $active_editor_tab === 'combos' ? 'true' : 'false'; ?>" class="editor-tab<?php echo $active_editor_tab === 'combos' ? ' is-active' : ''; ?>">🎁 Combos</a>
                 <a href="editor.php?tab=ajustes" role="tab" aria-selected="<?php echo $active_editor_tab === 'ajustes' ? 'true' : 'false'; ?>" class="editor-tab<?php echo $active_editor_tab === 'ajustes' ? ' is-active' : ''; ?>">⚙️ Ajustes y Datos</a>
                 <a href="editor.php?tab=home" role="tab" aria-selected="<?php echo $active_editor_tab === 'home' ? 'true' : 'false'; ?>" class="editor-tab<?php echo $active_editor_tab === 'home' ? ' is-active' : ''; ?>">🏠 Home</a>
                 <a href="editor.php?tab=semanales" role="tab" aria-selected="<?php echo $active_editor_tab === 'semanales' ? 'true' : 'false'; ?>" class="editor-tab<?php echo $active_editor_tab === 'semanales' ? ' is-active' : ''; ?>">📅 Pizzas semana</a>
@@ -3093,6 +3656,8 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
 
             <?php if ($active_editor_tab === 'semanales'): ?>
                 <?php include __DIR__ . '/_editor_semanales_tab.php'; ?>
+            <?php elseif ($active_editor_tab === 'combos'): ?>
+                <?php include __DIR__ . '/_editor_combos_tab.php'; ?>
             <?php elseif ($active_editor_tab === 'home'): ?>
                 <?php include __DIR__ . '/_editor_home_tab.php'; ?>
             <?php elseif ($active_editor_tab === 'ajustes'): ?>
@@ -3237,32 +3802,53 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
                                 </span>
                             </div>
                             <?php if ($hasCatItems): ?>
-                            <table class="hours-table" style="width:100%;min-width:470px;margin-bottom:8px;">
+                            <table class="hours-table" style="width:100%;min-width:595px;margin-bottom:8px;">
                                 <thead>
                                     <tr>
                                         <th style="width:28px;"></th>
                                         <th style="text-align:left;">Producto</th>
                                         <th style="width:130px;">Precio ($)</th>
+                                        <th style="width:125px;">Tachado ($)</th>
                                         <th style="width:40px;text-align:center;">👁</th>
                                         <th style="width:40px;text-align:center;" title="Archivar sin borrar">📦</th>
                                         <th style="width:40px;text-align:center;">✕</th>
                                     </tr>
                                 </thead>
                                 <tbody class="bulk-sortable" data-category="<?php echo $cid; ?>">
-                                    <?php foreach ($catItems as $item): ?>
-                                    <tr data-id="<?php echo (int)$item['id']; ?>" style="<?php echo !$item['is_visible'] ? 'opacity:0.5;' : ''; ?>">
+                                    <?php foreach ($catItems as $item):
+                                        $__bulkCal   = rrbbGetItemDateWindowStatus($item, $editor_today_ymd);
+                                        $__bulkDim   = (!$item['is_visible'] || $__bulkCal['state'] === 'expired' || $__bulkCal['state'] === 'invalid');
+                                        $__bulkVars  = $variants[$item['id']] ?? [];
+                                        $__bulkPromo = rrbbGetItemDiscountSummary($item, $__bulkVars);
+                                        $__bulkCmpVal = (isset($item['compare_at_price']) && $item['compare_at_price'] !== null && $item['compare_at_price'] !== '' && (float)$item['compare_at_price'] > 0)
+                                            ? (string)$item['compare_at_price']
+                                            : '';
+                                    ?>
+                                    <tr data-id="<?php echo (int)$item['id']; ?>" style="<?php echo $__bulkDim ? 'opacity:0.55;' : ''; ?>">
                                         <td style="cursor:grab;color:#aaa;font-size:1.1rem;text-align:center;user-select:none;" class="bulk-drag-handle" title="Arrastrá para reordenar">⠿</td>
                                         <td>
                                             <?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?>
+                                            <?php if (!empty($__bulkPromo['ribbon_text'])): ?><span class="mini-badge promo">🏷️ <?php echo htmlspecialchars($__bulkPromo['ribbon_text'], ENT_QUOTES, 'UTF-8'); ?></span><?php endif; ?>
                                             <?php if (!empty($item['is_weekly_special'])): ?><span class="mini-badge dest">⭐ Destacado</span><?php endif; ?>
                                             <?php if (!empty($item['is_secret_menu'])): ?><span class="mini-badge sec">🕵️ Secreta</span><?php endif; ?>
                                             <?php if (!empty($item['no_delivery'])): ?><span class="mini-badge nodel">🎟️ Sin entrega</span><?php endif; ?>
+                                            <?php if ($__bulkCal['state'] === 'active'): ?><span class="mini-badge cal-active">📅 <?php echo htmlspecialchars($__bulkCal['badge_text'], ENT_QUOTES, 'UTF-8'); ?></span>
+                                            <?php elseif ($__bulkCal['state'] === 'scheduled'): ?><span class="mini-badge cal-sched">⏳ <?php echo htmlspecialchars($__bulkCal['badge_text'], ENT_QUOTES, 'UTF-8'); ?></span>
+                                            <?php elseif ($__bulkCal['state'] === 'expired'): ?><span class="mini-badge cal-exp">🔒 <?php echo htmlspecialchars($__bulkCal['badge_text'], ENT_QUOTES, 'UTF-8'); ?></span>
+                                            <?php endif; ?>
                                         </td>
                                         <td>
                                             <input type="number" step="0.01" min="0.01" required
                                                 name="prices[<?php echo (int)$item['id']; ?>]"
                                                 value="<?php echo htmlspecialchars((string)$item['price'], ENT_QUOTES, 'UTF-8'); ?>"
                                                 style="width:115px;max-width:115px;padding:6px;border:1px solid #ccc;border-radius:5px;text-align:right;">
+                                        </td>
+                                        <td>
+                                            <input type="number" step="0.01" min="0.01"
+                                                name="compare_prices[<?php echo (int)$item['id']; ?>]"
+                                                value="<?php echo htmlspecialchars($__bulkCmpVal, ENT_QUOTES, 'UTF-8'); ?>"
+                                                placeholder="Sin oferta"
+                                                style="width:110px;max-width:110px;padding:6px;border:1px solid #ccc;border-radius:5px;text-align:right;">
                                         </td>
                                         <td style="text-align:center;">
                                             <button type="button"
@@ -3315,8 +3901,20 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
                         <input type="hidden" name="action" value="add_item">
                         <label>Nombre del producto:</label>
                         <input type="text" name="name" placeholder="Ej: Pizza Margherita / L'Arrabbiata" required>
-                        <label>Precio base ($):</label>
-                        <input type="number" step="0.01" name="price" placeholder="Precio" min="0.01" required>
+                        <fieldset class="price-promo-box" id="price-promo-add">
+                            <legend>💰 Precio y descuento (opcional)</legend>
+                            <div class="price-promo-row">
+                                <div class="price-promo-field">
+                                    <label for="add-price">Precio de venta ($):</label>
+                                    <input type="number" id="add-price" step="0.01" name="price" placeholder="Precio" min="0.01" required>
+                                </div>
+                                <div class="price-promo-field">
+                                    <label for="add-compare-price">Precio anterior / tachado ($) <small>(opcional)</small>:</label>
+                                    <input type="number" id="add-compare-price" step="0.01" name="compare_at_price" placeholder="Ej: 15000" min="0.01" aria-describedby="add-discount-preview">
+                                </div>
+                            </div>
+                            <div class="discount-preview-bar" id="add-discount-preview" aria-live="polite">Sin descuento configurado: se muestra solo el precio de venta.</div>
+                        </fieldset>
                         <label>Categoría:</label>
                         <select name="category_id" id="add-item-cat-select" required>
                             <?php foreach ($categories as $category): ?>
@@ -3383,6 +3981,28 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
                             <label>Texto de la cinta destacada:</label>
                             <input type="text" name="weekly_special_text" class="weekly-special-text" placeholder="Ej: ¡Pizza de la semana!" value="¡Pizza de la semana!">
                         </div>
+
+                        <fieldset class="date-calendar-box" id="date-cal-add">
+                            <legend>📅 Calendario de visibilidad (opcional)</legend>
+                            <div class="cal-presets">
+                                <button type="button" class="cal-preset-btn" data-cal-preset="this_week">Esta semana (Jue → Dom)</button>
+                                <button type="button" class="cal-preset-btn" data-cal-preset="next_week">Próxima semana (Jue → Dom)</button>
+                                <button type="button" class="cal-preset-btn" data-cal-preset="in_two_weeks">En 2 semanas (Jue → Dom)</button>
+                                <button type="button" class="cal-preset-btn is-clear" data-cal-preset="clear">✕ Sin fechas</button>
+                            </div>
+                            <div class="cal-inputs-row">
+                                <div class="cal-input-group">
+                                    <label for="cal-add-from">Visible desde:</label>
+                                    <input type="date" id="cal-add-from" name="visible_from" value="">
+                                </div>
+                                <div class="cal-input-group">
+                                    <label for="cal-add-until">Visible hasta (inclusive):</label>
+                                    <input type="date" id="cal-add-until" name="visible_until" value="">
+                                </div>
+                            </div>
+                            <div class="cal-widget-slot"></div>
+                            <div class="cal-status-bar is-always" aria-live="polite">Sin límite de fechas: se muestra según el estado Visible y las franjas horarias.</div>
+                        </fieldset>
 
                         <div class="schedules-section" style="margin-top:8px;">
                             <label>Franjas de disponibilidad (dejá todos los días sin horas para mostrar siempre):</label>
@@ -3490,8 +4110,11 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
                                         }
                                     }
                                     $__isVegCard = $evalCardVeg($item, (string)$__ec['name'], false);
+                                    $__cardCal   = rrbbGetItemDateWindowStatus($item, $editor_today_ymd);
+                                    $__cardDim   = (!$item['is_visible'] || $__cardCal['state'] === 'expired' || $__cardCal['state'] === 'invalid');
+                                    $__cardPromo = rrbbGetItemDiscountSummary($item, $variants[$item['id']] ?? []);
                                 ?>
-                                    <div class="item-card <?php echo !$item['is_visible'] ? 'is-hidden-item' : ''; ?>"
+                                    <div class="item-card <?php echo $__cardDim ? 'is-hidden-item' : ''; ?>"
                                          data-id="<?php echo (int)$item['id']; ?>"
                                          data-cat-id="<?php echo (int)$item['category_id']; ?>"
                                          data-name-lower="<?php echo htmlspecialchars(mb_strtolower((string)$item['name'], 'UTF-8'), ENT_QUOTES, 'UTF-8'); ?>"
@@ -3502,7 +4125,12 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
                                         <h3><?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?></h3>
                                         <div class="item-card-badges">
                                             <?php if (!$item['is_visible']): ?><span class="mini-badge hid">🚫 Oculto</span><?php endif; ?>
+                                            <?php if (!empty($__cardPromo['ribbon_text'])): ?><span class="mini-badge promo">🏷️ <?php echo htmlspecialchars($__cardPromo['ribbon_text'], ENT_QUOTES, 'UTF-8'); ?></span><?php endif; ?>
                                             <?php if (!empty($item['is_weekly_special'])): ?><span class="mini-badge dest">⭐ <?php echo htmlspecialchars((string)($item['weekly_special_text'] ?: 'Destacado'), ENT_QUOTES, 'UTF-8'); ?></span><?php endif; ?>
+                                            <?php if ($__cardCal['state'] === 'active'): ?><span class="mini-badge cal-active">📅 <?php echo htmlspecialchars($__cardCal['badge_text'], ENT_QUOTES, 'UTF-8'); ?></span>
+                                            <?php elseif ($__cardCal['state'] === 'scheduled'): ?><span class="mini-badge cal-sched">⏳ <?php echo htmlspecialchars($__cardCal['badge_text'], ENT_QUOTES, 'UTF-8'); ?></span>
+                                            <?php elseif ($__cardCal['state'] === 'expired'): ?><span class="mini-badge cal-exp">🔒 <?php echo htmlspecialchars($__cardCal['badge_text'], ENT_QUOTES, 'UTF-8'); ?></span>
+                                            <?php endif; ?>
                                             <?php if (!empty($item['is_secret_menu'])): ?><span class="mini-badge sec">🕵️ Secreta</span><?php endif; ?>
                                             <?php if ($__isVegCard): ?><span class="mini-badge veg-sin-carne" title="Sin carnes">🥬 Vegetariana</span><?php endif; ?>
                                             <?php if (!empty($item['has_vegan_option'])): ?><span class="mini-badge veg">🌿 Vegana</span><?php endif; ?>
@@ -3589,6 +4217,7 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
                                     $__wkLbl    = $__wkThu !== '' ? rrbbFormatWeekFromThursday($__wkThu) : 'Sin semana';
                                     $__wkIsManual = !empty($weekly_pizza_meta[(string)$__aid]['week_start']);
                                     $__isArchVegCard = $evalCardVeg($ait, (string)$__ac['name'], true);
+                                    $__archPromo     = rrbbGetItemDiscountSummary($ait, $variants[$__aid] ?? []);
                                 ?>
                                     <div class="item-card is-hidden-item archived-card"
                                          data-id="<?php echo $__aid; ?>"
@@ -3599,6 +4228,7 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
                                         <h3><?php echo htmlspecialchars((string)$ait['name'], ENT_QUOTES, 'UTF-8'); ?></h3>
                                         <div class="item-card-badges">
                                             <span class="mini-badge cat">$<?php echo number_format((float)$ait['price'], 0, ',', '.'); ?></span>
+                                            <?php if (!empty($__archPromo['ribbon_text'])): ?><span class="mini-badge promo">🏷️ <?php echo htmlspecialchars($__archPromo['ribbon_text'], ENT_QUOTES, 'UTF-8'); ?></span><?php endif; ?>
                                             <span class="mini-badge hid">📦 Archivado</span>
                                             <?php if (!empty($ait['no_delivery'])): ?><span class="mini-badge nodel">🎟️ Sin entrega</span><?php endif; ?>
                                             <?php if ($__isArchVegCard): ?><span class="mini-badge veg-sin-carne" title="Sin carnes">🥬 Vegetariana</span><?php endif; ?>
@@ -3707,6 +4337,7 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
         const ARCHIVE_FILTER_VOCAB = <?php echo json_encode($archive_filter_vocab, JSON_UNESCAPED_UNICODE); ?> || [];
         const DEEPSEEK_READY       = <?php echo !empty($deepseek_cfg['is_ready']) ? 'true' : 'false'; ?>;
         const CSRF_TOKEN           = <?php echo json_encode($_SESSION['csrf_token']); ?>;
+        const SERVER_TODAY_YMD     = <?php echo json_encode($editor_today_ymd); ?>;
 
         var _scheduleAllDays = <?php echo json_encode(array_keys($days_of_week), JSON_UNESCAPED_UNICODE); ?>;
         var _scheduleAllAbbr = <?php echo json_encode(array_values($days_of_week), JSON_UNESCAPED_UNICODE); ?>;
@@ -4018,12 +4649,13 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
         document.querySelectorAll('input[name="image_url"]').forEach(setupImageUrlPreview);
 
         // ── Variantes con precio propio ──
-        function variantRowHtml(name = '', price = '', desc = '') {
+        function variantRowHtml(name = '', price = '', desc = '', comparePrice = '') {
             return `
                 <div class="variant-row" style="display:flex;gap:6px;margin-bottom:6px;flex-wrap:wrap;align-items:center;">
-                    <input type="text"   name="variant_names[]"        placeholder="Nombre (ej. Queso Azul)" value="${escAttr(name)}"  style="flex:1;min-width:130px;max-width:none;">
-                    <input type="number" name="variant_prices[]"       step="0.01" min="0.01" placeholder="Precio" value="${escAttr(price)}" style="width:110px;max-width:110px;">
-                    <input type="text"   name="variant_descriptions[]" placeholder="Descripción (opcional)" value="${escAttr(desc)}" style="flex:2;min-width:150px;max-width:none;">
+                    <input type="text"   name="variant_names[]"          placeholder="Nombre (ej. Queso Azul)" value="${escAttr(name)}" style="flex:1;min-width:130px;max-width:none;">
+                    <input type="number" name="variant_prices[]"         step="0.01" min="0.01" placeholder="Precio" value="${escAttr(price)}" style="width:105px;max-width:105px;">
+                    <input type="number" name="variant_compare_prices[]" step="0.01" min="0.01" placeholder="Tachado (opc.)" value="${escAttr(comparePrice)}" style="width:118px;max-width:118px;">
+                    <input type="text"   name="variant_descriptions[]"   placeholder="Descripción (opcional)" value="${escAttr(desc)}" style="flex:2;min-width:140px;max-width:none;">
                     <button type="button" onclick="this.parentElement.remove()" style="padding:7px 12px;font-size:13px;background:#6b7280;border-color:#4b5563;box-shadow:none;">✕</button>
                 </div>`;
         }
@@ -4033,6 +4665,87 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
             const div = document.createElement('div');
             div.innerHTML = variantRowHtml();
             container.appendChild(div.firstElementChild);
+        }
+
+        // ── Vista previa y validación en vivo de precio tachado / descuento ──
+        function initPricePromoBox(form) {
+            if (!form) return;
+            const priceEl   = form.querySelector('input[name="price"]');
+            const compareEl = form.querySelector('input[name="compare_at_price"]');
+            const previewEl = form.querySelector('.discount-preview-bar');
+            if (!priceEl || !compareEl || !previewEl) return;
+
+            const fmtMoney = function(val) {
+                const n = Math.round((Number(val) || 0) * 100) / 100;
+                const d = Number.isInteger(n) ? 0 : 2;
+                return '$' + n.toLocaleString('es-AR', { minimumFractionDigits: d, maximumFractionDigits: d });
+            };
+
+            const render = function(showErrorState) {
+                const saleVal = parseFloat(priceEl.value);
+                const rawCmp  = (compareEl.value || '').trim();
+                previewEl.classList.remove('is-active', 'is-error');
+
+                if (rawCmp === '') {
+                    compareEl.setCustomValidity('');
+                    compareEl.removeAttribute('aria-invalid');
+                    previewEl.innerHTML = '<span>Sin descuento configurado: se muestra solo el precio de venta.</span>';
+                    return;
+                }
+
+                const cmpVal = parseFloat(rawCmp);
+                if (isNaN(cmpVal) || cmpVal <= 0) {
+                    if (showErrorState) {
+                        compareEl.setAttribute('aria-invalid', 'true');
+                        previewEl.classList.add('is-error');
+                        previewEl.innerHTML = '<span>⚠️ Ingresá un precio anterior válido mayor a $0.</span>';
+                    }
+                    return;
+                }
+
+                if (!isNaN(saleVal) && saleVal > 0 && cmpVal <= saleVal) {
+                    if (showErrorState) {
+                        compareEl.setAttribute('aria-invalid', 'true');
+                        previewEl.classList.add('is-error');
+                        previewEl.innerHTML = '<span>⚠️ El precio anterior (' + fmtMoney(cmpVal) + ') debe ser mayor al precio de venta (' + fmtMoney(saleVal) + ').</span><button type="button" class="btn-clear-promo">✕ Quitar oferta</button>';
+                        const clr = previewEl.querySelector('.btn-clear-promo');
+                        if (clr) clr.addEventListener('click', function() { compareEl.value = ''; render(false); compareEl.focus(); });
+                    }
+                    return;
+                }
+
+                compareEl.setCustomValidity('');
+                compareEl.removeAttribute('aria-invalid');
+
+                if (!isNaN(saleVal) && saleVal > 0 && cmpVal > saleVal) {
+                    const save = Math.round((cmpVal - saleVal) * 100) / 100;
+                    const pct  = Math.round((save / cmpVal) * 100);
+                    previewEl.classList.add('is-active');
+                    previewEl.innerHTML =
+                        '<span>Vista previa: <del style="color:#6b5847;">' + fmtMoney(cmpVal) + '</del> <strong>' + fmtMoney(saleVal) + '</strong>' +
+                        (pct > 0 ? ' <span class="discount-preview-ribbon">-' + pct + '% OFF</span>' : '') +
+                        ' · Ahorro ' + fmtMoney(save) + '</span>' +
+                        '<button type="button" class="btn-clear-promo">✕ Quitar oferta</button>';
+                    const clr = previewEl.querySelector('.btn-clear-promo');
+                    if (clr) clr.addEventListener('click', function() { compareEl.value = ''; render(false); compareEl.focus(); });
+                } else {
+                    previewEl.innerHTML = '<span>Completá el precio de venta para calcular el descuento automático.</span>';
+                }
+            };
+
+            priceEl.addEventListener('input', function() {
+                compareEl.setCustomValidity('');
+                compareEl.removeAttribute('aria-invalid');
+                render(false);
+            });
+            compareEl.addEventListener('input', function() {
+                compareEl.setCustomValidity('');
+                compareEl.removeAttribute('aria-invalid');
+                render(false);
+            });
+            priceEl.addEventListener('blur', function() { render(true); });
+            compareEl.addEventListener('blur', function() { render(true); });
+            render(true);
         }
 
         // ── Validaciones ──
@@ -4052,6 +4765,70 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
             if (imageUrl && !/^https?:\/\//i.test(imageUrl)) {
                 alert('La URL externa de la imagen debe comenzar con http:// o https://');
                 return false;
+            }
+            const compareEl = form.querySelector('input[name="compare_at_price"]');
+            if (compareEl) {
+                compareEl.setCustomValidity('');
+                compareEl.removeAttribute('aria-invalid');
+                const rawCmp = (compareEl.value || '').trim();
+                if (rawCmp !== '') {
+                    const cmpVal = parseFloat(rawCmp);
+                    if (isNaN(cmpVal) || cmpVal <= 0 || cmpVal <= price) {
+                        const msg = 'El precio anterior (tachado) debe ser mayor al precio de venta.';
+                        compareEl.setCustomValidity(msg);
+                        compareEl.setAttribute('aria-invalid', 'true');
+                        if (typeof compareEl.reportValidity === 'function') compareEl.reportValidity();
+                        else alert(msg);
+                        compareEl.focus();
+                        return false;
+                    }
+                }
+            }
+            const varRows = form.querySelectorAll('.variant-row');
+            for (let i = 0; i < varRows.length; i++) {
+                const vNameEl  = varRows[i].querySelector('input[name="variant_names[]"]');
+                const vPriceEl = varRows[i].querySelector('input[name="variant_prices[]"]');
+                const vCmpEl   = varRows[i].querySelector('input[name="variant_compare_prices[]"]');
+                if (!vCmpEl || !vPriceEl) continue;
+                vCmpEl.setCustomValidity('');
+                vCmpEl.removeAttribute('aria-invalid');
+                const rawVCmp = (vCmpEl.value || '').trim();
+                if (rawVCmp === '') continue;
+                const vName  = vNameEl ? vNameEl.value.trim() : '';
+                const vPrice = parseFloat(vPriceEl.value);
+                if (!vName || isNaN(vPrice) || vPrice <= 0) continue;
+                const vCmp = parseFloat(rawVCmp);
+                if (isNaN(vCmp) || vCmp <= 0 || vCmp <= vPrice) {
+                    const msg = 'El precio tachado de la variante "' + vName + '" debe ser mayor a su precio de venta.';
+                    vCmpEl.setCustomValidity(msg);
+                    vCmpEl.setAttribute('aria-invalid', 'true');
+                    if (typeof vCmpEl.reportValidity === 'function') vCmpEl.reportValidity();
+                    else alert(msg);
+                    vCmpEl.focus();
+                    return false;
+                }
+            }
+            const fromEl  = form.querySelector('input[name="visible_from"]');
+            const untilEl = form.querySelector('input[name="visible_until"]');
+            if (fromEl && untilEl) {
+                fromEl.setCustomValidity('');
+                untilEl.setCustomValidity('');
+                fromEl.removeAttribute('aria-invalid');
+                untilEl.removeAttribute('aria-invalid');
+                const fVal = (fromEl.value || '').trim();
+                const uVal = (untilEl.value || '').trim();
+                if (fVal && uVal && fVal > uVal) {
+                    const msg = 'La fecha "Visible hasta" no puede ser anterior a "Visible desde".';
+                    untilEl.setCustomValidity(msg);
+                    untilEl.setAttribute('aria-invalid', 'true');
+                    if (typeof untilEl.reportValidity === 'function') {
+                        untilEl.reportValidity();
+                    } else {
+                        alert(msg);
+                    }
+                    untilEl.focus();
+                    return false;
+                }
             }
             return true;
         }
@@ -4490,8 +5267,20 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
                     <label>Nombre:</label>
                     <input type="text" name="name" value="${escAttr(item.name)}" required>
 
-                    <label>Precio ($):</label>
-                    <input type="number" step="0.01" name="price" value="${escAttr(item.price)}" min="0.01" required>
+                    <fieldset class="price-promo-box" id="price-promo-edit-${Number(item.id)}">
+                        <legend>💰 Precio y descuento (opcional)</legend>
+                        <div class="price-promo-row">
+                            <div class="price-promo-field">
+                                <label for="edit-price-${Number(item.id)}">Precio de venta ($):</label>
+                                <input type="number" id="edit-price-${Number(item.id)}" step="0.01" name="price" value="${escAttr(item.price)}" min="0.01" required>
+                            </div>
+                            <div class="price-promo-field">
+                                <label for="edit-compare-price-${Number(item.id)}">Precio anterior / tachado ($) <small>(opcional)</small>:</label>
+                                <input type="number" id="edit-compare-price-${Number(item.id)}" step="0.01" name="compare_at_price" value="${escAttr(item.compare_at_price !== null && item.compare_at_price !== undefined && Number(item.compare_at_price) > 0 ? item.compare_at_price : '')}" placeholder="Ej: 15000" min="0.01" aria-describedby="edit-discount-preview-${Number(item.id)}">
+                            </div>
+                        </div>
+                        <div class="discount-preview-bar" id="edit-discount-preview-${Number(item.id)}" aria-live="polite"></div>
+                    </fieldset>
 
                     <label>Categoría:</label>
                     <select name="category_id" required>${catOptionsHtml}</select>
@@ -4547,6 +5336,28 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
                         <input type="text" name="weekly_special_text" class="weekly-special-text" value="${escAttr(item.weekly_special_text || '¡Pizza de la semana!')}" placeholder="¡Pizza de la semana!">
                     </div>
 
+                    <fieldset class="date-calendar-box" id="date-cal-edit-${Number(item.id)}">
+                        <legend>📅 Calendario de visibilidad (opcional)</legend>
+                        <div class="cal-presets">
+                            <button type="button" class="cal-preset-btn" data-cal-preset="this_week">Esta semana (Jue → Dom)</button>
+                            <button type="button" class="cal-preset-btn" data-cal-preset="next_week">Próxima semana (Jue → Dom)</button>
+                            <button type="button" class="cal-preset-btn" data-cal-preset="in_two_weeks">En 2 semanas (Jue → Dom)</button>
+                            <button type="button" class="cal-preset-btn is-clear" data-cal-preset="clear">✕ Sin fechas</button>
+                        </div>
+                        <div class="cal-inputs-row">
+                            <div class="cal-input-group">
+                                <label for="cal-edit-from-${Number(item.id)}">Visible desde:</label>
+                                <input type="date" id="cal-edit-from-${Number(item.id)}" name="visible_from" value="${escAttr(/^\d{4}-\d{2}-\d{2}$/.test(String(item.visible_from || '')) ? String(item.visible_from) : '')}">
+                            </div>
+                            <div class="cal-input-group">
+                                <label for="cal-edit-until-${Number(item.id)}">Visible hasta (inclusive):</label>
+                                <input type="date" id="cal-edit-until-${Number(item.id)}" name="visible_until" value="${escAttr(/^\d{4}-\d{2}-\d{2}$/.test(String(item.visible_until || '')) ? String(item.visible_until) : '')}">
+                            </div>
+                        </div>
+                        <div class="cal-widget-slot"></div>
+                        <div class="cal-status-bar is-always" aria-live="polite"></div>
+                    </fieldset>
+
                     <div class="schedules-section" style="margin-top:8px;">
                         <label>Franjas de disponibilidad:</label>
                         <div class="schedules-container" id="schedules-edit-${Number(item.id)}"></div>
@@ -4559,7 +5370,7 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
                     <div class="variants-inputs" style="margin:12px 0;padding:12px;border:1px dashed #aaa;border-radius:8px;background:#fff;">
                         <label style="margin-top:0;">Variantes con precio propio (opcional):</label>
                         <div id="variants-${Number(item.id)}">
-                            ${itemVariants.map(v => variantRowHtml(v.name, v.price, v.description || '')).join('')}
+                            ${itemVariants.map(v => variantRowHtml(v.name, v.price, v.description || '', (v.compare_at_price !== null && v.compare_at_price !== undefined && Number(v.compare_at_price) > 0) ? v.compare_at_price : '')).join('')}
                         </div>
                         <button type="button" class="btn-add-schedule" onclick="addVariantRow('variants-${Number(item.id)}')">+ Agregar variante</button>
                     </div>
@@ -4584,6 +5395,17 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
             modal.style.display = 'flex';
 
             const form = modalContent.querySelector('form');
+            if (typeof initPricePromoBox === 'function') {
+                initPricePromoBox(form);
+            }
+            const editCalBox = form.querySelector('.date-calendar-box');
+            if (editCalBox && typeof initDateCalendarBox === 'function') {
+                initDateCalendarBox(
+                    editCalBox,
+                    /^\d{4}-\d{2}-\d{2}$/.test(String(item.visible_from || '')) ? String(item.visible_from) : '',
+                    /^\d{4}-\d{2}-\d{2}$/.test(String(item.visible_until || '')) ? String(item.visible_until) : ''
+                );
+            }
             const schedContainer = form.querySelector('.schedules-container');
             if (schedContainer) {
                 let rawSchedules = [];
@@ -4968,6 +5790,287 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
         }
 
         addScheduleRow(document.getElementById('schedules-add'), _scheduleAllDays, _scheduleAllAbbr, [], '', '');
+
+        // ── Calendario visual de visibilidad por producto (aritmética UTC sin desfase horario) ──
+        var _calMonthNames = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+        var _calShortDow   = ['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'];
+
+        function parseYmd(s) {
+            var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || '').trim());
+            if (!m) return null;
+            var y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+            var dt = new Date(Date.UTC(y, mo - 1, d));
+            if (dt.getUTCFullYear() !== y || dt.getUTCMonth() + 1 !== mo || dt.getUTCDate() !== d) return null;
+            return { y: y, m: mo, d: d };
+        }
+        function formatYmd(y, m, d) {
+            return String(y).padStart(4, '0') + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+        }
+        function addDaysYmd(ymd, delta) {
+            var p = parseYmd(ymd);
+            if (!p) return '';
+            var dt = new Date(Date.UTC(p.y, p.m - 1, p.d + Number(delta || 0)));
+            return formatYmd(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
+        }
+        function dayOfWeekIsoYmd(ymd) {
+            var p = parseYmd(ymd);
+            if (!p) return 1;
+            var d = new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay(); // 0=Dom..6=Sáb
+            return d === 0 ? 7 : d; // 1=Lun..7=Dom
+        }
+        function formatShortDateEs(ymd) {
+            var p = parseYmd(ymd);
+            if (!p) return '';
+            var iso = dayOfWeekIsoYmd(ymd);
+            return _calShortDow[iso - 1] + ' ' + String(p.d).padStart(2, '0') + '/' + String(p.m).padStart(2, '0');
+        }
+        function getThuSunWeek(baseYmd, weekOffset) {
+            var dow = dayOfWeekIsoYmd(baseYmd); // 1=Lun..4=Jue..7=Dom
+            var delta = dow >= 4 ? -(dow - 4) : (4 - dow);
+            var thu = addDaysYmd(baseYmd, delta + Number(weekOffset || 0) * 7);
+            var sun = addDaysYmd(thu, 3);
+            return { from: thu, until: sun };
+        }
+
+        function initDateCalendarBox(boxEl, initialFrom, initialUntil) {
+            if (!boxEl) return;
+            var fromInput  = boxEl.querySelector('input[name="visible_from"]');
+            var untilInput = boxEl.querySelector('input[name="visible_until"]');
+            var widgetSlot = boxEl.querySelector('.cal-widget-slot');
+            var statusBar  = boxEl.querySelector('.cal-status-bar');
+            var todayYmd   = parseYmd(SERVER_TODAY_YMD) ? SERVER_TODAY_YMD : formatYmd(
+                new Date().getFullYear(), new Date().getMonth() + 1, new Date().getDate()
+            );
+
+            var cleanFrom  = parseYmd(initialFrom)  ? String(initialFrom).trim()  : '';
+            var cleanUntil = parseYmd(initialUntil) ? String(initialUntil).trim() : '';
+            if (fromInput)  fromInput.value  = cleanFrom;
+            if (untilInput) untilInput.value = cleanUntil;
+
+            var focusP = parseYmd(cleanFrom) || parseYmd(cleanUntil) || parseYmd(todayYmd);
+            var viewYear  = focusP.y;
+            var viewMonth = focusP.m; // 1..12
+            var pickStep  = 'from'; // 'from' | 'until'
+
+            function syncValidationAndStatus() {
+                var fVal = fromInput ? (fromInput.value || '').trim() : '';
+                var uVal = untilInput ? (untilInput.value || '').trim() : '';
+                var fOk  = fVal !== '' && !!parseYmd(fVal);
+                var uOk  = uVal !== '' && !!parseYmd(uVal);
+
+                if (fromInput)  { fromInput.setCustomValidity('');  fromInput.removeAttribute('aria-invalid'); }
+                if (untilInput) { untilInput.setCustomValidity(''); untilInput.removeAttribute('aria-invalid'); }
+
+                // Marcar preset activo
+                var w0 = getThuSunWeek(todayYmd, 0);
+                var w1 = getThuSunWeek(todayYmd, 1);
+                var w2 = getThuSunWeek(todayYmd, 2);
+                boxEl.querySelectorAll('.cal-preset-btn').forEach(function(btn) {
+                    var pr = btn.dataset.calPreset;
+                    var isAct = (pr === 'this_week' && fVal === w0.from && uVal === w0.until)
+                        || (pr === 'next_week' && fVal === w1.from && uVal === w1.until)
+                        || (pr === 'in_two_weeks' && fVal === w2.from && uVal === w2.until);
+                    btn.classList.toggle('is-active', isAct);
+                });
+
+                if (!statusBar) return;
+                if (!fVal && !uVal) {
+                    statusBar.className = 'cal-status-bar is-always';
+                    statusBar.textContent = 'Sin límite de fechas: se muestra según el estado Visible y las franjas horarias.';
+                    return;
+                }
+                if ((fVal && !fOk) || (uVal && !uOk)) {
+                    statusBar.className = 'cal-status-bar is-err';
+                    statusBar.textContent = 'Hay una fecha inválida. Revisá los campos antes de guardar.';
+                    return;
+                }
+                if (fOk && uOk && fVal > uVal) {
+                    statusBar.className = 'cal-status-bar is-err';
+                    statusBar.textContent = 'Rango inválido: "Visible desde" no puede ser posterior a "Visible hasta".';
+                    if (untilInput) {
+                        untilInput.setAttribute('aria-invalid', 'true');
+                    }
+                    return;
+                }
+                var rangeTxt = (fOk && uOk)
+                    ? (formatShortDateEs(fVal) + ' → ' + formatShortDateEs(uVal))
+                    : (fOk ? ('Desde ' + formatShortDateEs(fVal)) : ('Hasta ' + formatShortDateEs(uVal)));
+                var hideTxt = uOk ? (' Se oculta sola el ' + formatShortDateEs(addDaysYmd(uVal, 1)) + '.') : '';
+
+                if (fOk && todayYmd < fVal) {
+                    statusBar.className = 'cal-status-bar is-sched';
+                    statusBar.textContent = '⏳ Programado: ' + rangeTxt + '.' + hideTxt;
+                } else if (uOk && todayYmd > uVal) {
+                    statusBar.className = 'cal-status-bar is-exp';
+                    statusBar.textContent = '🔒 Vencido (' + rangeTxt + '): hoy está oculto automáticamente en la carta.';
+                } else {
+                    statusBar.className = 'cal-status-bar is-active';
+                    statusBar.textContent = '📅 Activo hoy (' + rangeTxt + ').' + hideTxt;
+                }
+            }
+
+            function renderCalendar() {
+                if (!widgetSlot) return;
+                var fVal = fromInput ? (fromInput.value || '').trim() : '';
+                var uVal = untilInput ? (untilInput.value || '').trim() : '';
+
+                var firstYmd = formatYmd(viewYear, viewMonth, 1);
+                var firstDow = dayOfWeekIsoYmd(firstYmd); // 1=Lun..7=Dom
+                var gridStartYmd = addDaysYmd(firstYmd, -(firstDow - 1));
+
+                var wrap = document.createElement('div');
+                wrap.className = 'cal-widget';
+
+                var header = document.createElement('div');
+                header.className = 'cal-header';
+                var prevBtn = document.createElement('button');
+                prevBtn.type = 'button';
+                prevBtn.className = 'cal-nav-btn';
+                prevBtn.textContent = '‹';
+                prevBtn.setAttribute('aria-label', 'Mes anterior');
+                prevBtn.addEventListener('click', function() {
+                    viewMonth -= 1;
+                    if (viewMonth < 1) { viewMonth = 12; viewYear -= 1; }
+                    renderCalendar();
+                });
+
+                var titleEl = document.createElement('span');
+                titleEl.className = 'cal-month-label';
+                titleEl.textContent = _calMonthNames[viewMonth - 1] + ' ' + viewYear;
+
+                var nextBtn = document.createElement('button');
+                nextBtn.type = 'button';
+                nextBtn.className = 'cal-nav-btn';
+                nextBtn.textContent = '›';
+                nextBtn.setAttribute('aria-label', 'Mes siguiente');
+                nextBtn.addEventListener('click', function() {
+                    viewMonth += 1;
+                    if (viewMonth > 12) { viewMonth = 1; viewYear += 1; }
+                    renderCalendar();
+                });
+
+                header.appendChild(prevBtn);
+                header.appendChild(titleEl);
+                header.appendChild(nextBtn);
+                wrap.appendChild(header);
+
+                var wdRow = document.createElement('div');
+                wdRow.className = 'cal-weekdays';
+                ['Lu','Ma','Mi','Ju','Vi','Sá','Do'].forEach(function(lbl, idx) {
+                    var sp = document.createElement('span');
+                    sp.textContent = lbl;
+                    if (idx >= 3) sp.className = 'is-thu-sun';
+                    wdRow.appendChild(sp);
+                });
+                wrap.appendChild(wdRow);
+
+                var grid = document.createElement('div');
+                grid.className = 'cal-grid';
+                for (var i = 0; i < 42; i++) {
+                    var cellYmd = addDaysYmd(gridStartYmd, i);
+                    var cp = parseYmd(cellYmd);
+                    var cDow = dayOfWeekIsoYmd(cellYmd);
+                    var btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'cal-day-btn';
+                    btn.textContent = String(cp.d);
+                    btn.dataset.ymd = cellYmd;
+                    btn.setAttribute('aria-label', formatShortDateEs(cellYmd) + '/' + cp.y);
+
+                    if (cp.m !== viewMonth || cp.y !== viewYear) btn.classList.add('is-other-month');
+                    if (cDow >= 4) btn.classList.add('is-thu-sun');
+                    if (cellYmd === todayYmd) btn.classList.add('is-today');
+                    if (fVal && uVal && fVal <= uVal && cellYmd > fVal && cellYmd < uVal) {
+                        btn.classList.add('is-in-range');
+                    }
+                    if (fVal && cellYmd === fVal) btn.classList.add('is-range-start');
+                    if (uVal && cellYmd === uVal) btn.classList.add('is-range-end');
+
+                    btn.addEventListener('click', function(ev) {
+                        var picked = ev.currentTarget.dataset.ymd;
+                        if (!picked) return;
+                        var curF = fromInput ? (fromInput.value || '').trim() : '';
+                        if (pickStep === 'from' || !curF || picked < curF) {
+                            if (fromInput) fromInput.value = picked;
+                            if (untilInput && untilInput.value && untilInput.value < picked) {
+                                untilInput.value = '';
+                            }
+                            pickStep = 'until';
+                        } else {
+                            if (untilInput) untilInput.value = picked;
+                            pickStep = 'from';
+                        }
+                        var pp = parseYmd(picked);
+                        if (pp && (pp.y !== viewYear || pp.m !== viewMonth)) {
+                            viewYear = pp.y;
+                            viewMonth = pp.m;
+                        }
+                        syncValidationAndStatus();
+                        renderCalendar();
+                    });
+                    grid.appendChild(btn);
+                }
+                wrap.appendChild(grid);
+
+                var hint = document.createElement('p');
+                hint.className = 'cal-hint';
+                hint.textContent = pickStep === 'until' && fVal
+                    ? 'Ahora tocá la fecha final (hasta inclusive).'
+                    : 'Tocá una fecha de inicio y luego una final, o usá un botón rápido de Jue → Dom.';
+                wrap.appendChild(hint);
+
+                widgetSlot.innerHTML = '';
+                widgetSlot.appendChild(wrap);
+            }
+
+            boxEl.querySelectorAll('.cal-preset-btn').forEach(function(btn) {
+                btn.addEventListener('click', function() {
+                    var pr = btn.dataset.calPreset;
+                    if (pr === 'clear') {
+                        if (fromInput)  fromInput.value  = '';
+                        if (untilInput) untilInput.value = '';
+                        pickStep = 'from';
+                    } else {
+                        var off = pr === 'next_week' ? 1 : (pr === 'in_two_weeks' ? 2 : 0);
+                        var w = getThuSunWeek(todayYmd, off);
+                        if (fromInput)  fromInput.value  = w.from;
+                        if (untilInput) untilInput.value = w.until;
+                        var wp = parseYmd(w.from);
+                        if (wp) { viewYear = wp.y; viewMonth = wp.m; }
+                        pickStep = 'from';
+                    }
+                    syncValidationAndStatus();
+                    renderCalendar();
+                });
+            });
+
+            [fromInput, untilInput].forEach(function(inp) {
+                if (!inp) return;
+                inp.addEventListener('input', function() {
+                    var vp = parseYmd(inp.value);
+                    if (vp) { viewYear = vp.y; viewMonth = vp.m; }
+                    syncValidationAndStatus();
+                    renderCalendar();
+                });
+                inp.addEventListener('change', function() {
+                    var vp = parseYmd(inp.value);
+                    if (vp) { viewYear = vp.y; viewMonth = vp.m; }
+                    syncValidationAndStatus();
+                    renderCalendar();
+                });
+            });
+
+            syncValidationAndStatus();
+            renderCalendar();
+        }
+
+        initDateCalendarBox(document.getElementById('date-cal-add'), '', '');
+        (function() {
+            var addPromoBox = document.getElementById('price-promo-add');
+            if (addPromoBox && addPromoBox.closest('form') && typeof initPricePromoBox === 'function') {
+                initPricePromoBox(addPromoBox.closest('form'));
+            }
+        })();
     </script>
 
     <script>

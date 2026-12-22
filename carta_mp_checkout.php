@@ -19,6 +19,7 @@ require_once __DIR__ . '/_carta_data.php';
 require_once __DIR__ . '/_mp_store_helpers.php';
 require_once __DIR__ . '/_mp_carta_helpers.php';
 require_once __DIR__ . '/_shipping_helpers.php';
+require_once __DIR__ . '/_combos_helpers.php';
 date_default_timezone_set('America/Argentina/Cordoba');
 
 header('Content-Type: application/json; charset=utf-8');
@@ -120,7 +121,7 @@ $waItemsLines     = '';
 
 try {
     $itemStmt = $pdo->prepare("
-        SELECT mi.id, mi.name, mi.price, mi.is_visible, mi.has_vegan_option, c.name AS cat_name
+        SELECT mi.*, c.name AS cat_name
         FROM menu_items mi
         JOIN categories c ON mi.category_id = c.id
         WHERE mi.id = ?
@@ -134,14 +135,82 @@ try {
     ");
 
     foreach ($items as $line) {
-        $id  = (int)($line['id'] ?? 0);
         $qty = (int)($line['quantity'] ?? 0);
-        if ($id <= 0 || $qty <= 0 || $qty > 99) continue;
+        if ($qty <= 0 || $qty > 99) continue;
+
+        $comboId = 0;
+        $rawId   = (string)($line['id'] ?? '');
+        if (!empty($line['comboId'])) {
+            $comboId = (int)$line['comboId'];
+        } elseif (preg_match('/^combo_(\d+)$/', $rawId, $mCombo)) {
+            $comboId = (int)$mCombo[1];
+        }
+
+        if ($comboId > 0) {
+            $selectedChoices = is_array($line['comboChoices'] ?? null) ? $line['comboChoices'] : null;
+            $cRes = rrbbResolveComboForCheckout($pdo, $comboId, $current_day_es, $current_time, $selectedChoices);
+            if (empty($cRes['ok']) || empty($cRes['combo'])) {
+                cartaMpFail((string)($cRes['error'] ?? 'Uno de los combos ya no está disponible.'));
+            }
+            $combo       = $cRes['combo'];
+            $unitPrice   = round((float)$combo['combo_price'], 2);
+            $displayName = (string)($combo['cart_display_name'] ?? $combo['name']);
+            $discTag     = ((int)($combo['effective_discount_percent'] ?? 0) > 0)
+                ? (' [-' . (int)$combo['effective_discount_percent'] . '%]')
+                : '';
+            if ($unitPrice <= 0) {
+                cartaMpFail('Precio inválido en combo: ' . $displayName);
+            }
+
+            $lineTotal = round($unitPrice * $qty, 2);
+            $subtotal += $lineTotal;
+
+            $validatedMpItems[] = [
+                'id'          => 'combo_' . $comboId,
+                'title'       => substr('Combo ' . $displayName, 0, 200),
+                'quantity'    => $qty,
+                'unit_price'  => $unitPrice,
+                'currency_id' => 'ARS',
+            ];
+
+            $storedEntry = [
+                'item_id'    => 0,
+                'combo_id'   => $comboId,
+                'variant_id' => null,
+                'name'       => 'Combo ' . $displayName . $discTag,
+                'qty'        => $qty,
+                'price'      => $unitPrice,
+            ];
+            if (!empty($selectedChoices)) {
+                $sanitizedChoices = [];
+                foreach ($selectedChoices as $sc) {
+                    if (!is_array($sc)) continue;
+                    $sanitizedChoices[] = [
+                        'slot_index' => (int)($sc['slot_index'] ?? 0),
+                        'item_id'    => (int)($sc['item_id'] ?? 0),
+                        'variant_id' => !empty($sc['variant_id']) ? (int)$sc['variant_id'] : null,
+                        'qty'        => (int)($sc['qty'] ?? 0),
+                    ];
+                }
+                if (!empty($sanitizedChoices)) {
+                    $storedEntry['combo_choices'] = $sanitizedChoices;
+                }
+            }
+            $storedItems[] = $storedEntry;
+
+            $waItemsLines .= "- 🎁 {$displayName}{$discTag} x{$qty}: $" . fmtArs($lineTotal) . "\n";
+            continue;
+        }
+
+        $id  = (int)$rawId;
+        if ($id <= 0) continue;
 
         $itemStmt->execute([$id]);
         $row = $itemStmt->fetch(PDO::FETCH_ASSOC);
         if (!$row) cartaMpFail('Un producto del carrito ya no existe.');
-        if ((int)$row['is_visible'] !== 1) cartaMpFail('Un producto ya no está disponible: ' . $row['name']);
+        if ((int)$row['is_visible'] !== 1 || !isItemVisibleNow($row, $current_day_es, $current_time)) {
+            cartaMpFail('Un producto ya no está disponible: ' . $row['name']);
+        }
         if (stripos((string)$row['cat_name'], 'tienda') !== false) {
             cartaMpFail('Producto inválido para la carta.');
         }

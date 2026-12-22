@@ -1959,6 +1959,694 @@ body.secret-mode .secret-peek-dock {
   }
 }
 
+/* ============================================================
+   COMBOS PROMOCIONALES (SECCIÓN DESTACADA + UPSELL EN CARRITO)
+   ============================================================ */
+.combos-nav-item a {
+  background: #FFF6E0;
+  color: var(--rojo-d);
+  border-color: #F2C96B;
+}
+.combos-nav-item a.is-active,
+.combos-nav-item a:hover {
+  background: var(--rojo);
+  color: #fff;
+  border-color: var(--rojo);
+}
+
+.combos-section-sub {
+  margin: -6px 0 12px;
+  font-size: .88rem;
+  color: var(--marron-suave);
+}
+
+.combos-swipe-hint {
+  font-weight: 600;
+  color: var(--rojo-d);
+}
+
+.combos-carousel-wrap {
+  position: relative;
+}
+
+.combos-section .pizza-list.combos-list {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 12px;
+  overflow-x: auto;
+  overflow-y: visible;
+  scroll-snap-type: x mandatory;
+  scroll-padding-inline: 2px;
+  -webkit-overflow-scrolling: touch;
+  padding: 2px 2px 10px;
+  scrollbar-width: thin;
+  scrollbar-color: #D8B98A transparent;
+}
+.combos-section .pizza-list.combos-list::-webkit-scrollbar {
+  height: 6px;
+}
+.combos-section .pizza-list.combos-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+.combos-section .pizza-list.combos-list::-webkit-scrollbar-thumb {
+  background: #D8B98A;
+  border-radius: 999px;
+}
+
+.combos-section .pizza-list.combos-list > .combo-card {
+  flex: 0 0 min(86vw, 330px);
+  scroll-snap-align: start;
+  padding: 10px;
+  gap: 8px;
+}
+
+.combos-section .combo-card .img-wrapper {
+  flex: 0 0 92px;
+  width: 92px;
+  height: 92px;
+}
+
+.combos-section .combo-card .item-desc {
+  -webkit-line-clamp: 2;
+}
+
+.combos-section .combo-card .combo-items-list {
+  padding: 5px 7px;
+  font-size: .74rem;
+}
+
+.combos-nav-btn {
+  display: none;
+}
+
+@media (min-width: 640px) {
+  .combos-swipe-hint {
+    display: none;
+  }
+
+  .combos-section .pizza-list.combos-list {
+    gap: 16px;
+    padding: 4px 2px 12px;
+  }
+
+  .combos-section .pizza-list.combos-list > .combo-card {
+    flex: 0 0 300px;
+    padding: 0;
+    gap: 0;
+  }
+
+  .combos-section .combo-card .img-wrapper {
+    flex: none;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 9;
+    border-radius: 0;
+  }
+
+  .combos-nav-btn {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-56%);
+    z-index: 12;
+    width: 40px;
+    height: 40px;
+    border-radius: 999px;
+    border: 2px solid var(--crema-borde);
+    background: rgba(255, 255, 255, .96);
+    color: var(--rojo-d);
+    font-size: 1.7rem;
+    font-weight: 700;
+    line-height: 1;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    box-shadow: 0 6px 18px rgba(43, 26, 10, .18);
+    transition: background .15s ease, color .15s ease, border-color .15s ease, transform .15s ease;
+  }
+  .combos-nav-btn.is-visible {
+    display: inline-flex;
+  }
+  .combos-nav-btn:hover {
+    background: var(--rojo);
+    border-color: var(--rojo);
+    color: #fff;
+  }
+  .combos-nav-btn:focus-visible {
+    outline: 3px solid var(--azul-elec);
+    outline-offset: 2px;
+  }
+  .combos-nav-btn--prev { left: -14px; }
+  .combos-nav-btn--next { right: -14px; }
+}
+
+@media (min-width: 960px) {
+  .combos-section .pizza-list.combos-list > .combo-card {
+    flex: 0 0 310px;
+  }
+}
+
+.combo-card {
+  border: 1.5px solid #E9B97E;
+  background: linear-gradient(180deg, #FFFDF8 0%, #FFFFFF 100%);
+}
+.combo-card:hover {
+  border-color: var(--rojo);
+}
+
+.img-wrapper.combo-collage {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  background: var(--crema);
+}
+.img-wrapper.combo-collage img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.combo-img-placeholder {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 2rem;
+  background: linear-gradient(135deg, #FEF3C7 0%, #FDE68A 100%);
+}
+
+.combo-discount-badge {
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  z-index: 2;
+  background: var(--rojo);
+  color: #fff;
+  font-size: .66rem;
+  font-weight: 800;
+  letter-spacing: .02em;
+  padding: 3px 7px;
+  border-radius: 6px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .26);
+}
+
+.combo-custom-badge {
+  display: inline-flex;
+  align-self: flex-start;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #FEF3C7;
+  color: #92400E;
+  border: 1px solid #FCD34D;
+  font-size: .68rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.combo-items-list {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 6px 8px;
+  background: #FAF5EB;
+  border: 1px solid #EBDDC3;
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: .76rem;
+  color: var(--marron);
+  line-height: 1.3;
+}
+.combo-items-list strong {
+  color: var(--rojo-d);
+}
+
+.combo-price-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.combo-price-old {
+  color: #7D6A58;
+  font-size: .82rem;
+  text-decoration: line-through;
+}
+
+.combo-price-final {
+  color: var(--rojo-d);
+}
+
+.combo-savings-pill {
+  display: inline-flex;
+  align-self: flex-start;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #DCFCE7;
+  color: #166534;
+  font-size: .69rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+/* Cart combo upsell & 1-tap upgrade */
+.cart-combo-upsell {
+  background: linear-gradient(135deg, #FFFBEB 0%, #FEF3C7 100%);
+  border: 1.5px solid #F59E0B;
+  border-radius: 14px;
+  padding: 11px 12px;
+}
+
+.cart-combo-upsell-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.combo-upsell-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: #fff;
+  border: 1px solid #FCD34D;
+  border-radius: 10px;
+  padding: 9px 10px;
+}
+.combo-upsell-card.is-upgrade {
+  border-color: #16A34A;
+  box-shadow: 0 2px 8px rgba(22, 163, 74, .12);
+}
+
+.combo-upsell-info {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.combo-upsell-name {
+  font-size: .84rem;
+  font-weight: 700;
+  color: var(--marron);
+  line-height: 1.2;
+}
+
+.combo-upsell-items {
+  font-size: .72rem;
+  color: var(--marron-suave);
+  margin-top: 2px;
+  line-height: 1.25;
+}
+
+.combo-upsell-prices {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  margin-top: 3px;
+  font-size: .8rem;
+}
+.combo-upsell-prices del {
+  color: #7D6A58;
+  font-size: .74rem;
+}
+.combo-upsell-prices strong {
+  color: var(--rojo-d);
+}
+
+.combo-mini-pct {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--rojo);
+  color: #fff;
+  font-size: .64rem;
+  font-weight: 800;
+  vertical-align: middle;
+}
+
+.combo-upgrade-btn {
+  flex-shrink: 0;
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: none;
+  background: #15803D;
+  color: #fff;
+  font-family: var(--font-body);
+  font-size: .74rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background .15s ease;
+}
+.combo-upgrade-btn:hover { background: #166534; }
+.combo-upgrade-btn:focus-visible { outline: 3px solid var(--azul-elec); outline-offset: 2px; }
+
+.combo-cart-old {
+  color: #7D6A58;
+  font-size: .74rem;
+  font-weight: 400;
+}
+
+.cart-combo-savings-row {
+  background: #F0FDF4;
+  border-radius: 8px;
+  padding: 6px 8px;
+  color: #166534;
+  font-weight: 700;
+  font-size: .82rem;
+}
+
+/* Indicadores "a elección" en tarjetas de combo */
+.combo-choice-tag {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #FEF3C7;
+  color: #92400E;
+  border: 1px solid #FCD34D;
+  font-size: .64rem;
+  font-weight: 700;
+  vertical-align: middle;
+  line-height: 1.3;
+}
+
+.combo-from-label {
+  font-size: .74rem;
+  font-weight: 600;
+  color: var(--marron-suave);
+  margin-right: 2px;
+}
+
+.combo-add-btn.is-choose {
+  background: #92400E;
+  color: #fff;
+  border-color: #92400E;
+}
+.combo-add-btn.is-choose:hover {
+  background: #78350F;
+  border-color: #78350F;
+}
+.combo-add-btn.is-choose:focus-visible {
+  outline: 3px solid var(--azul-elec);
+  outline-offset: 2px;
+}
+
+/* Modal selector de opciones para combos "a elección" */
+.combo-choice-modal {
+  display: none;
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1010;
+  background: var(--blanco);
+  color: var(--marron);
+  border-radius: 20px 20px 0 0;
+  box-shadow: 0 -10px 36px rgba(0, 0, 0, .28);
+  max-height: 92dvh;
+  max-height: 92vh;
+  width: 100%;
+  flex-direction: column;
+  overflow: hidden;
+}
+.combo-choice-modal.active {
+  display: flex;
+}
+
+.combo-choice-pct-badge {
+  display: inline-block;
+  margin-top: 3px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--rojo);
+  color: #fff;
+  font-size: .68rem;
+  font-weight: 800;
+  letter-spacing: .02em;
+}
+
+.combo-choice-included {
+  background: #FAF5EB;
+  border: 1px solid #EBDDC3;
+  border-radius: 12px;
+  padding: 10px 12px;
+  font-size: .84rem;
+  color: var(--marron);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.combo-choice-slot {
+  background: #fff;
+  border: 1px solid #E8DEC9;
+  border-radius: 14px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.combo-choice-slot-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.combo-choice-slot-title {
+  font-size: .82rem;
+  font-weight: 800;
+  color: var(--marron);
+  line-height: 1.25;
+}
+
+.combo-choice-counter {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #FEF3C7;
+  color: #92400E;
+  font-size: .72rem;
+  font-weight: 800;
+}
+.combo-choice-counter.is-done {
+  background: #DCFCE7;
+  color: #166534;
+}
+
+.combo-choice-options {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.combo-choice-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border: 1.5px solid #E8DEC9;
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: #fff;
+  transition: border-color .15s ease, background .15s ease;
+}
+.combo-choice-option.is-selected {
+  border-color: var(--rojo);
+  background: #FFF9F2;
+}
+
+.combo-choice-radio-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border: none;
+  background: transparent;
+  padding: 2px 0;
+  color: inherit;
+  font-family: var(--font-body);
+  text-align: left;
+  cursor: pointer;
+}
+.combo-choice-radio-btn:focus-visible {
+  outline: 3px solid var(--azul-elec);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.combo-choice-opt-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.combo-choice-opt-name {
+  font-size: .86rem;
+  font-weight: 600;
+  color: var(--marron);
+  line-height: 1.25;
+}
+
+.combo-choice-opt-price {
+  font-size: .78rem;
+  font-weight: 700;
+  color: var(--marron-suave);
+  white-space: nowrap;
+}
+
+.combo-choice-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.combo-choice-price-summary {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.combo-choice-price-summary del {
+  color: #7D6A58;
+  font-size: .86rem;
+}
+.combo-choice-price-summary strong {
+  color: var(--rojo-d);
+  font-size: 1.2rem;
+  font-weight: 800;
+}
+
+@media (min-width: 640px) {
+  .combo-choice-modal {
+    left: 50%;
+    right: auto;
+    top: 50%;
+    bottom: auto;
+    transform: translate(-50%, -50%);
+    width: min(94vw, 520px);
+    max-height: 90vh;
+    border-radius: 18px;
+  }
+}
+
+/* ============================================================
+   PRECIO TACHADO Y RIBBON AUTOMÁTICO DE DESCUENTO (PRODUCTOS)
+   ============================================================ */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+.item-discount-ribbon[hidden],
+.price-compare[hidden] {
+  display: none !important;
+}
+
+.item-discount-ribbon {
+  position: absolute;
+  top: 7px;
+  right: 0;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 7px 3px 11px;
+  background: linear-gradient(135deg, var(--rojo-d, #A50E0E) 0%, var(--rojo, #CC1414) 100%);
+  color: #fff;
+  font-family: var(--font-body);
+  font-size: .62rem;
+  font-weight: 800;
+  letter-spacing: .03em;
+  text-transform: uppercase;
+  line-height: 1.15;
+  white-space: nowrap;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 5px 50%);
+  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, .28));
+  pointer-events: none;
+}
+
+.price-row-promo {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+}
+
+.price-compare {
+  color: #6B5847;
+  font-size: .8rem;
+  font-weight: 600;
+  text-decoration: line-through;
+  line-height: 1.15;
+}
+
+.price-main.is-sale-price,
+.variant-from.is-sale-price,
+.variant-option-price.is-sale-price {
+  color: var(--rojo-d, #A50E0E);
+}
+
+.variant-option-price-wrap {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  flex-shrink: 0;
+}
+
+.variant-option-old {
+  color: #6B5847;
+  font-size: .78rem;
+  font-weight: 600;
+  text-decoration: line-through;
+  white-space: nowrap;
+}
+
+.variant-option-pct {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--rojo, #CC1414);
+  color: #fff;
+  font-size: .66rem;
+  font-weight: 800;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+@container pizza-card (max-width: 295px) {
+  .price-container:has(.card-vegan-btn) .price-compare {
+    font-size: .72rem;
+  }
+}
+
+@media (min-width: 640px) {
+  .item-discount-ribbon {
+    top: 10px;
+    padding: 4px 10px 4px 14px;
+    font-size: .72rem;
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 6px 50%);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after {
