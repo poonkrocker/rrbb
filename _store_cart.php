@@ -148,6 +148,55 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
     </div>
 </div>
 
+<!-- Ficha completa de producto (dialog nativo) -->
+<dialog id="storeProductDialog" class="store-product-dialog" closedby="any" aria-labelledby="storeDetailTitle">
+    <div class="store-detail-shell">
+        <div class="store-detail-media">
+            <img id="storeDetailImg" src="" alt="" decoding="async">
+            <span id="storeDetailStatusBadge" class="store-detail-status-badge" hidden></span>
+            <span id="storeDetailDiscountRibbon" class="item-discount-ribbon" hidden></span>
+            <form method="dialog" class="store-detail-close-form">
+                <button type="submit" class="store-detail-close" aria-label="Cerrar ficha">✕</button>
+            </form>
+        </div>
+        <div class="store-detail-body" id="storeDetailBody">
+            <div id="storeDetailFeatured" class="pizza-semana-ribbon" hidden>
+                <span class="psr-star" aria-hidden="true">★</span>
+                <span id="storeDetailFeaturedText"></span>
+                <span class="psr-star" aria-hidden="true">★</span>
+            </div>
+            <div class="store-detail-eyebrow-row">
+                <span id="storeDetailCategory" class="store-detail-cat"></span>
+                <span id="storeDetailInCart" class="store-detail-incart" hidden></span>
+            </div>
+            <h2 id="storeDetailTitle" class="store-detail-title"></h2>
+            <div id="storeDetailMeta" class="store-detail-meta" hidden></div>
+            <p id="storeDetailDesc" class="store-detail-desc" hidden></p>
+            <div id="storeDetailVariantsWrap" class="store-detail-variants" hidden>
+                <span class="store-detail-section-label">Elegí una opción</span>
+                <div id="storeDetailVariantPills" class="variant-pills"></div>
+                <p id="storeDetailVariantDesc" class="variant-desc"></p>
+            </div>
+        </div>
+        <div class="store-detail-footer">
+            <div class="price-block">
+                <div class="price-row-promo">
+                    <del id="storeDetailCompareWrap" class="price-compare" hidden><span class="visually-hidden">Antes </span>$<span id="storeDetailComparePrice"></span></del>
+                    <p id="storeDetailPriceMain" class="price-main">$<span id="storeDetailPrice">0</span></p>
+                </div>
+            </div>
+            <div id="storeDetailActions" class="store-detail-actions">
+                <div id="storeDetailQtyWrap" class="store-detail-qty">
+                    <button type="button" id="storeDetailQtyMinus" class="store-detail-qty-btn" onclick="stepStoreDetailQty(-1)" aria-label="Quitar una unidad">−</button>
+                    <span id="storeDetailQtyVal" class="store-detail-qty-val">1</span>
+                    <button type="button" id="storeDetailQtyPlus" class="store-detail-qty-btn" onclick="stepStoreDetailQty(1)" aria-label="Sumar una unidad">+</button>
+                </div>
+                <button type="button" id="storeDetailAddBtn" class="store-detail-add-btn" onclick="addStoreDetailToCart()">+ Agregar</button>
+            </div>
+        </div>
+    </div>
+</dialog>
+
 <script>
     const STORE_CART_KEY         = 'store_cart';
     const STORE_SHIPPING_COST    = <?php echo json_encode(round($__store_ship_cost, 2)); ?>;
@@ -285,12 +334,13 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
         }
     }
 
-    function addStoreItem(id, name, price, image, variantId = '', noDelivery = false) {
+    function addStoreItem(id, name, price, image, variantId = '', noDelivery = false, qty = 1) {
+        const addQty = Math.max(1, parseInt(qty, 10) || 1);
         const cart = getStoreCart();
         const key  = String(id) + '::' + String(variantId || '');
         const existing = cart.find(i => storeCartLineKey(i) === key);
         if (existing) {
-            existing.quantity = (Number(existing.quantity) || 1) + 1;
+            existing.quantity = (Number(existing.quantity) || 1) + addQty;
             existing.noDelivery = Boolean(noDelivery);
         } else {
             cart.push({
@@ -300,7 +350,7 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
                 price: Number(price) || 0,
                 image: image || '',
                 noDelivery: Boolean(noDelivery),
-                quantity: 1
+                quantity: addQty
             });
         }
         setStoreCart(cart);
@@ -312,7 +362,7 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
                 id: variantId ? `${id}_${variantId}` : String(id),
                 name: name,
                 price: Number(price) || 0,
-                quantity: 1
+                quantity: addQty
             });
         }
     }
@@ -330,7 +380,7 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
             if (vName) itemName = `${itemName} — ${vName}`;
         }
         const noDelivery = (card.dataset.noDelivery === 'true');
-        addStoreItem(card.dataset.itemId, itemName, itemPrice, card.dataset.itemImage || '', variantId, noDelivery);
+        addStoreItem(card.dataset.itemId, itemName, itemPrice, card.dataset.itemImage || '', variantId, noDelivery, 1);
         const toast = card.querySelector('.added-toast');
         if (toast) {
             toast.classList.add('show');
@@ -350,11 +400,370 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
         }
     }
 
+    const storeDetailState = {
+        card: null,
+        product: null,
+        variantIdx: 0,
+        qty: 1
+    };
+
+    function parseStoreCardProduct(card) {
+        if (!card) return null;
+        if (card.dataset.storeProduct) {
+            try {
+                const parsed = JSON.parse(card.dataset.storeProduct);
+                if (parsed && typeof parsed === 'object') {
+                    parsed.variants = Array.isArray(parsed.variants) ? parsed.variants : [];
+                    return parsed;
+                }
+            } catch (e) {}
+        }
+        const variantPills = Array.from(card.querySelectorAll('.store-variant-pill'));
+        const variants = variantPills.map(p => ({
+            id: Number(p.dataset.variantId) || 0,
+            name: p.dataset.variantName || p.textContent.trim(),
+            description: p.dataset.variantDesc || '',
+            price: parseFloat(p.dataset.variantPrice) || 0,
+            comparePrice: parseFloat(p.dataset.variantComparePrice) || null
+        }));
+        const descEl = card.querySelector('.item-desc');
+        const imgEl  = card.querySelector('.img-wrapper img');
+        return {
+            id: Number(card.dataset.itemId) || 0,
+            anchor: card.id || '',
+            category: 'Tienda',
+            name: card.dataset.itemName || '',
+            description: descEl ? descEl.textContent.trim() : '',
+            image: card.dataset.itemImage || (imgEl ? imgEl.src : ''),
+            srcset: imgEl ? (imgEl.getAttribute('srcset') || '') : '',
+            alt: imgEl ? (imgEl.getAttribute('alt') || '') : '',
+            price: parseFloat(card.dataset.itemPrice) || 0,
+            comparePrice: parseFloat(card.dataset.itemComparePrice) || null,
+            soldout: card.classList.contains('store-soldout'),
+            stockLeft: null,
+            noDelivery: card.dataset.noDelivery === 'true',
+            featuredText: '',
+            variants: variants
+        };
+    }
+
+    function getStoreDetailCurrentLineQty(product, activeVariant) {
+        const cart = getStoreCart();
+        const itemId = String(product.id || '');
+        const vKey = (activeVariant && activeVariant.id) ? ('v' + activeVariant.id) : '';
+        const targetKey = itemId + '::' + vKey;
+        let qty = 0;
+        cart.forEach(it => {
+            if (storeCartLineKey(it) === targetKey) qty += (Number(it.quantity) || 1);
+        });
+        return qty;
+    }
+
+    function updateStoreDetailCartBadge() {
+        const inCartEl = document.getElementById('storeDetailInCart');
+        const product  = storeDetailState.product;
+        if (!inCartEl || !product) return;
+        const activeVar = (product.variants && product.variants.length > 0)
+            ? product.variants[storeDetailState.variantIdx] || product.variants[0]
+            : null;
+        const inCartQty = getStoreDetailCurrentLineQty(product, activeVar);
+        if (inCartQty > 0) {
+            inCartEl.textContent = 'En tu compra: ' + inCartQty;
+            inCartEl.hidden = false;
+        } else {
+            inCartEl.textContent = '';
+            inCartEl.hidden = true;
+        }
+    }
+
+    function renderStoreProductDetailState() {
+        const product = storeDetailState.product;
+        if (!product) return;
+        const hasVariants = Array.isArray(product.variants) && product.variants.length > 0;
+        const activeVar   = hasVariants
+            ? (product.variants[storeDetailState.variantIdx] || product.variants[0])
+            : null;
+
+        const price = activeVar ? (Number(activeVar.price) || 0) : (Number(product.price) || 0);
+        let cmp     = 0;
+        if (activeVar) {
+            cmp = Number(activeVar.comparePrice) || 0;
+        } else {
+            cmp = Number(product.comparePrice) || 0;
+        }
+        const isSoldout = Boolean(product.soldout);
+        const hasDisc   = !isSoldout && cmp > price && price > 0;
+
+        const priceEl     = document.getElementById('storeDetailPrice');
+        const priceMainEl = document.getElementById('storeDetailPriceMain');
+        const cmpWrapEl   = document.getElementById('storeDetailCompareWrap');
+        const cmpValEl    = document.getElementById('storeDetailComparePrice');
+        const ribbonEl    = document.getElementById('storeDetailDiscountRibbon');
+        const varDescEl   = document.getElementById('storeDetailVariantDesc');
+        const qtyWrapEl   = document.getElementById('storeDetailQtyWrap');
+        const qtyValEl    = document.getElementById('storeDetailQtyVal');
+        const qtyMinusBtn = document.getElementById('storeDetailQtyMinus');
+        const qtyPlusBtn  = document.getElementById('storeDetailQtyPlus');
+        const addBtn      = document.getElementById('storeDetailAddBtn');
+
+        if (priceEl) priceEl.textContent = fmtStoreArs(price);
+        if (priceMainEl) priceMainEl.classList.toggle('is-sale-price', hasDisc);
+        if (cmpWrapEl) {
+            if (hasDisc) {
+                if (cmpValEl) cmpValEl.textContent = fmtStoreArs(cmp);
+                cmpWrapEl.hidden = false;
+            } else {
+                if (cmpValEl) cmpValEl.textContent = '';
+                cmpWrapEl.hidden = true;
+            }
+        }
+        if (ribbonEl) {
+            const pct = hasDisc ? Math.round(((cmp - price) / cmp) * 100) : 0;
+            if (hasDisc && pct > 0) {
+                ribbonEl.textContent = '-' + pct + '% OFF';
+                ribbonEl.hidden = false;
+            } else {
+                ribbonEl.textContent = '';
+                ribbonEl.hidden = true;
+            }
+        }
+
+        const pillsWrap = document.getElementById('storeDetailVariantPills');
+        if (pillsWrap) {
+            pillsWrap.querySelectorAll('.variant-pill').forEach((btn, idx) => {
+                btn.classList.toggle('active', idx === storeDetailState.variantIdx);
+                btn.setAttribute('aria-pressed', idx === storeDetailState.variantIdx ? 'true' : 'false');
+            });
+        }
+        if (varDescEl) {
+            varDescEl.textContent = activeVar ? String(activeVar.description || '') : '';
+        }
+
+        const maxQty = (!hasVariants && product.stockLeft !== null && Number(product.stockLeft) > 0)
+            ? Math.min(99, Number(product.stockLeft))
+            : 99;
+        storeDetailState.qty = Math.max(1, Math.min(maxQty, storeDetailState.qty));
+
+        if (isSoldout) {
+            if (qtyWrapEl) qtyWrapEl.hidden = true;
+            if (addBtn) {
+                addBtn.disabled = true;
+                addBtn.textContent = 'Agotado';
+            }
+        } else {
+            if (qtyWrapEl) qtyWrapEl.hidden = false;
+            if (qtyValEl) qtyValEl.textContent = String(storeDetailState.qty);
+            if (qtyMinusBtn) qtyMinusBtn.disabled = storeDetailState.qty <= 1;
+            if (qtyPlusBtn) qtyPlusBtn.disabled = storeDetailState.qty >= maxQty;
+            if (addBtn) {
+                addBtn.disabled = false;
+                const totFmt = fmtStoreArs(price * storeDetailState.qty);
+                addBtn.textContent = storeDetailState.qty > 1
+                    ? ('+ Agregar (' + storeDetailState.qty + ') · $' + totFmt)
+                    : ('+ Agregar · $' + totFmt);
+            }
+        }
+
+        updateStoreDetailCartBadge();
+    }
+
+    function selectStoreDetailVariant(idx) {
+        const product = storeDetailState.product;
+        if (!product || !Array.isArray(product.variants) || !product.variants[idx]) return;
+        storeDetailState.variantIdx = idx;
+        renderStoreProductDetailState();
+
+        if (storeDetailState.card) {
+            const cardPills = storeDetailState.card.querySelectorAll('.store-variant-pill');
+            if (cardPills[idx]) {
+                selectStoreVariant(cardPills[idx]);
+            }
+        }
+    }
+
+    function stepStoreDetailQty(delta) {
+        const product = storeDetailState.product;
+        if (!product || product.soldout) return;
+        const hasVariants = Array.isArray(product.variants) && product.variants.length > 0;
+        const maxQty = (!hasVariants && product.stockLeft !== null && Number(product.stockLeft) > 0)
+            ? Math.min(99, Number(product.stockLeft))
+            : 99;
+        storeDetailState.qty = Math.max(1, Math.min(maxQty, storeDetailState.qty + delta));
+        renderStoreProductDetailState();
+    }
+
+    function addStoreDetailToCart() {
+        const product = storeDetailState.product;
+        const dialog  = document.getElementById('storeProductDialog');
+        if (!product || product.soldout) return;
+
+        const hasVariants = Array.isArray(product.variants) && product.variants.length > 0;
+        const activeVar   = hasVariants
+            ? (product.variants[storeDetailState.variantIdx] || product.variants[0])
+            : null;
+
+        let itemName  = String(product.name || '');
+        let itemPrice = Number(product.price) || 0;
+        let variantId = '';
+        if (activeVar) {
+            itemPrice = Number(activeVar.price) || 0;
+            if (activeVar.name) itemName = `${itemName} — ${activeVar.name}`;
+            variantId = activeVar.id ? ('v' + activeVar.id) : '';
+        }
+
+        addStoreItem(product.id, itemName, itemPrice, product.image || '', variantId, Boolean(product.noDelivery), storeDetailState.qty);
+
+        if (storeDetailState.card) {
+            const toast = storeDetailState.card.querySelector('.added-toast');
+            if (toast) {
+                toast.classList.add('show');
+                setTimeout(() => toast.classList.remove('show'), 1200);
+            }
+        }
+        if (dialog && dialog.open) {
+            dialog.close('added');
+        }
+    }
+
+    function openStoreProductDetail(card) {
+        const dialog = document.getElementById('storeProductDialog');
+        const product = parseStoreCardProduct(card);
+        if (!dialog || !product) return;
+
+        let initialVariantIdx = 0;
+        if (product.variants.length > 0 && card) {
+            const cardPills = Array.from(card.querySelectorAll('.store-variant-pill'));
+            const activeIdx = cardPills.findIndex(p => p.classList.contains('active'));
+            if (activeIdx >= 0) initialVariantIdx = activeIdx;
+        }
+
+        storeDetailState.card = card;
+        storeDetailState.product = product;
+        storeDetailState.variantIdx = initialVariantIdx;
+        storeDetailState.qty = 1;
+
+        const imgEl         = document.getElementById('storeDetailImg');
+        const statusBadgeEl = document.getElementById('storeDetailStatusBadge');
+        const featuredEl    = document.getElementById('storeDetailFeatured');
+        const featuredTxtEl = document.getElementById('storeDetailFeaturedText');
+        const catEl         = document.getElementById('storeDetailCategory');
+        const titleEl       = document.getElementById('storeDetailTitle');
+        const metaEl        = document.getElementById('storeDetailMeta');
+        const descEl        = document.getElementById('storeDetailDesc');
+        const varsWrapEl    = document.getElementById('storeDetailVariantsWrap');
+        const pillsWrapEl   = document.getElementById('storeDetailVariantPills');
+        const bodyEl        = document.getElementById('storeDetailBody');
+
+        if (imgEl) {
+            imgEl.src = product.image || '';
+            if (product.srcset) {
+                imgEl.setAttribute('srcset', product.srcset);
+                imgEl.setAttribute('sizes', '(min-width: 640px) 560px, 100vw');
+            } else {
+                imgEl.removeAttribute('srcset');
+                imgEl.removeAttribute('sizes');
+            }
+            imgEl.alt = product.alt || product.name || '';
+        }
+
+        if (statusBadgeEl) {
+            if (product.soldout) {
+                statusBadgeEl.textContent = 'Agotado';
+                statusBadgeEl.className = 'store-detail-status-badge';
+                statusBadgeEl.hidden = false;
+            } else if (!product.featuredText && product.stockLeft !== null && Number(product.stockLeft) <= 5) {
+                statusBadgeEl.textContent = '¡Últimas ' + Number(product.stockLeft) + '!';
+                statusBadgeEl.className = 'store-detail-status-badge is-low-stock';
+                statusBadgeEl.hidden = false;
+            } else {
+                statusBadgeEl.textContent = '';
+                statusBadgeEl.hidden = true;
+            }
+        }
+
+        if (featuredEl && featuredTxtEl) {
+            if (!product.soldout && product.featuredText) {
+                featuredTxtEl.textContent = String(product.featuredText);
+                featuredEl.hidden = false;
+            } else {
+                featuredTxtEl.textContent = '';
+                featuredEl.hidden = true;
+            }
+        }
+
+        if (catEl) catEl.textContent = product.category || 'Tienda';
+        if (titleEl) titleEl.textContent = product.name || '';
+
+        if (metaEl) {
+            metaEl.textContent = '';
+            let metaCount = 0;
+            if (product.noDelivery) {
+                const nd = document.createElement('span');
+                nd.className = 'store-nodelivery-note';
+                nd.textContent = '🎟️ No requiere retiro ni envío';
+                metaEl.appendChild(nd);
+                metaCount++;
+            }
+            if (!product.soldout && product.stockLeft !== null && Number(product.stockLeft) <= 5) {
+                const st = document.createElement('span');
+                st.className = 'store-stock-note';
+                st.textContent = 'Quedan ' + Number(product.stockLeft) + ' en stock';
+                metaEl.appendChild(st);
+                metaCount++;
+            }
+            metaEl.hidden = (metaCount === 0);
+        }
+
+        if (descEl) {
+            const fullDesc = String(product.description || '').trim();
+            if (fullDesc) {
+                descEl.textContent = fullDesc;
+                descEl.hidden = false;
+            } else {
+                descEl.textContent = '';
+                descEl.hidden = true;
+            }
+        }
+
+        if (varsWrapEl && pillsWrapEl) {
+            pillsWrapEl.textContent = '';
+            if (product.variants.length > 0) {
+                product.variants.forEach((v, idx) => {
+                    const pill = document.createElement('button');
+                    pill.type = 'button';
+                    pill.className = 'variant-pill' + (idx === initialVariantIdx ? ' active' : '');
+                    pill.textContent = v.name || '';
+                    pill.setAttribute('aria-pressed', idx === initialVariantIdx ? 'true' : 'false');
+                    pill.addEventListener('click', function () {
+                        selectStoreDetailVariant(idx);
+                    });
+                    pillsWrapEl.appendChild(pill);
+                });
+                varsWrapEl.hidden = false;
+            } else {
+                varsWrapEl.hidden = true;
+            }
+        }
+
+        renderStoreProductDetailState();
+        if (bodyEl) bodyEl.scrollTop = 0;
+
+        if (!dialog.open && typeof dialog.showModal === 'function') {
+            dialog.showModal();
+        }
+
+        const activeVar = product.variants[initialVariantIdx] || null;
+        const currentPrice = activeVar ? (Number(activeVar.price) || 0) : (Number(product.price) || 0);
+        rrbbTrackStoreEvent('view_item', product.name, currentPrice);
+    }
+
     document.addEventListener('click', function (e) {
-        if (e.target.closest('.store-variant-pill') || e.target.closest('.card-stepper')) return;
+        if (e.target.closest('.store-variant-picker, .store-variant-pill, .card-stepper, .store-add-btn, .store-detail-trigger, a, button, input, select, textarea')) return;
+        const sel = window.getSelection ? String(window.getSelection()) : '';
+        if (sel.trim() !== '') return;
         const card = e.target.closest('.store-card');
-        if (!card || card.classList.contains('store-soldout')) return;
-        incrementStoreCardItem(card);
+        if (!card) return;
+        openStoreProductDetail(card);
     });
 
     function changeStoreQty(lineKey, delta) {
@@ -544,6 +953,11 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
         const hasItems = itemCount > 0;
         container.style.display = hasItems ? 'block' : 'none';
         document.body.classList.toggle('has-store-cart-bar', hasItems);
+
+        const detailDlg = document.getElementById('storeProductDialog');
+        if (detailDlg && detailDlg.open) {
+            updateStoreDetailCartBadge();
+        }
     }
 
     function showStoreCartButton() {
@@ -872,8 +1286,35 @@ $__mp_sandbox      = !empty($__mp_cfg['is_sandbox']);
             });
         }
 
+        const detailDlg = document.getElementById('storeProductDialog');
+        if (detailDlg) {
+            detailDlg.addEventListener('close', function () {
+                detailDlg.returnValue = '';
+                storeDetailState.card = null;
+                storeDetailState.product = null;
+            });
+            if (!('closedBy' in HTMLDialogElement.prototype)) {
+                const isOutsideDialog = (ev, dlg) => {
+                    const r = dlg.getBoundingClientRect();
+                    return ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom;
+                };
+                let pressedOutside = false;
+                detailDlg.addEventListener('pointerdown', function (ev) {
+                    pressedOutside = isOutsideDialog(ev, detailDlg);
+                });
+                detailDlg.addEventListener('pointerup', function (ev) {
+                    if (pressedOutside && isOutsideDialog(ev, detailDlg)) {
+                        detailDlg.close();
+                    }
+                    pressedOutside = false;
+                });
+            }
+        }
+
         document.addEventListener('keydown', function(ev) {
             if (ev.key === 'Escape') {
+                const dlg = document.getElementById('storeProductDialog');
+                if (dlg && dlg.open) return;
                 const modal = document.getElementById('storeCartModal');
                 if (modal && modal.classList.contains('active')) closeStoreCart();
             }
