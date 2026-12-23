@@ -593,9 +593,10 @@ $__csrf = (string)($_SESSION['csrf_token'] ?? '');
 
 <!-- 3B. SINCRONIZACIÓN CON PIZZALOG Y DEEPSEEK IA -->
 <?php
-$__pl_ready  = !empty($pizzalog_cfg['is_ready']);
-$__ds_ready  = !empty($deepseek_cfg['is_ready']);
-$__pl_linked = is_array($pizzalog_map ?? null) ? count($pizzalog_map) : 0;
+$__pl_ready         = !empty($pizzalog_cfg['is_ready']);
+$__ds_ready         = !empty($deepseek_cfg['is_ready']);
+$__pl_linked        = is_array($pizzalog_map ?? null) ? count($pizzalog_map) : 0;
+$__pl_combos_linked = is_array($pizzalog_combo_map ?? null) ? count($pizzalog_combo_map) : 0;
 ?>
 <details class="ae-details">
     <summary>
@@ -611,7 +612,7 @@ $__pl_linked = is_array($pizzalog_map ?? null) ? count($pizzalog_map) : 0;
                 <?php if ($__pl_ready): ?>
                     <div class="ae-badge ae-badge--ok" style="margin-bottom:8px;">✓ Credenciales cargadas (<?php echo htmlspecialchars((string)$pizzalog_cfg['business_slug'], ENT_QUOTES, 'UTF-8'); ?>)</div>
                     <p class="ae-note" style="margin-bottom:10px;">
-                        Cada vez que creás, editás o archivás un producto de la Carta (incluidas las Pizzas de la semana), se sincroniza automáticamente con <code><?php echo htmlspecialchars((string)$pizzalog_cfg['api_url'], ENT_QUOTES, 'UTF-8'); ?></code>. Vínculos guardados: <strong><?php echo $__pl_linked; ?></strong>.
+                        Cada vez que creás, editás, pausás o archivás un producto o combo de la Carta (incluidas las Pizzas de la semana), se sincroniza automáticamente con <code><?php echo htmlspecialchars((string)$pizzalog_cfg['api_url'], ENT_QUOTES, 'UTF-8'); ?></code>. Vínculos guardados: <strong><?php echo $__pl_linked; ?></strong> productos · <strong><?php echo $__pl_combos_linked; ?></strong> combos.
                     </p>
                     <div style="display:flex;gap:8px;flex-wrap:wrap;">
                         <form method="POST" action="editor.php?tab=ajustes" style="margin:0;">
@@ -620,7 +621,7 @@ $__pl_linked = is_array($pizzalog_map ?? null) ? count($pizzalog_map) : 0;
                             <input type="hidden" name="active_tab" value="ajustes">
                             <button type="submit" class="ae-btn ae-btn--teal" style="font-size:13px;padding:7px 13px;">🧪 Probar conexión</button>
                         </form>
-                        <form method="POST" action="editor.php?tab=ajustes" style="margin:0;" onsubmit="return confirm('¿Sincronizar todos los productos activos de la Carta hacia Pizzalog ahora? (Crea los faltantes y actualiza los existentes, salteando Tienda).');">
+                        <form method="POST" action="editor.php?tab=ajustes" style="margin:0;" onsubmit="return confirm('¿Sincronizar todos los productos activos y combos de la Carta hacia Pizzalog ahora? (Crea los faltantes y actualiza los existentes, salteando Tienda).');">
                             <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($__csrf, ENT_QUOTES, 'UTF-8'); ?>">
                             <input type="hidden" name="action" value="sync_all_to_pizzalog">
                             <input type="hidden" name="active_tab" value="ajustes">

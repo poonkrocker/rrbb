@@ -5,7 +5,8 @@
  * Usa los endpoints oficiales de https://api.pizzalog.net:
  *   - POST /auth/login
  *   - GET  /categories, POST /categories
- *   - GET  /products, POST /products, PUT /products/{id}, PUT /products/{id}/availability
+ *   - GET  /products, POST /products, PUT /products/{id}, PUT /products/{id}/availability, DELETE /products/{id}
+ *   - PUT  /products/{id}/combo
  *
  * Configuración en config.php (fuera del repo):
  *   'pizzalog' => [
@@ -63,6 +64,14 @@ if (!function_exists('rrbbGetPizzalogConfig')) {
         ));
 
         $isReady = ($staticToken !== '') || ($username !== '' && $password !== '');
+
+        if ($isReady && (getenv('RRBB_DISABLE_EXTERNAL_SYNC') === '1' || !empty($cfg['disable_external_sync']))) {
+            $host = strtolower((string)(parse_url($apiUrl, PHP_URL_HOST) ?? ''));
+            $isLoopback = in_array($host, ['127.0.0.1', 'localhost', '::1'], true);
+            if (!$isLoopback) {
+                $isReady = false;
+            }
+        }
 
         return [
             'api_url'       => $apiUrl,
@@ -196,11 +205,11 @@ if (!function_exists('rrbbPizzalogAuthedRequest')) {
     }
 }
 
-if (!function_exists('rrbbPizzalogGetProductMap')) {
-    function rrbbPizzalogGetProductMap(PDO $pdo): array {
+if (!function_exists('rrbbPizzalogGetSettingMap')) {
+    function rrbbPizzalogGetSettingMap(PDO $pdo, string $settingKey): array {
         try {
-            $st = $pdo->prepare("SELECT setting_value FROM site_settings WHERE setting_key = 'pizzalog_product_map' LIMIT 1");
-            $st->execute();
+            $st = $pdo->prepare("SELECT setting_value FROM site_settings WHERE setting_key = ? LIMIT 1");
+            $st->execute([$settingKey]);
             $raw = $st->fetchColumn();
             if ($raw === false) return [];
             $arr = json_decode((string)$raw, true);
@@ -210,17 +219,46 @@ if (!function_exists('rrbbPizzalogGetProductMap')) {
         }
     }
 
-    function rrbbPizzalogSaveProductMap(PDO $pdo, array $map): void {
+    function rrbbPizzalogSaveSettingMap(PDO $pdo, string $settingKey, array $map): void {
         try {
-            $st = $pdo->prepare("
-                INSERT INTO site_settings (setting_key, setting_value)
-                VALUES ('pizzalog_product_map', ?)
-                ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)
-            ");
-            $st->execute([json_encode($map)]);
+            $driver = strtolower((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
+            if ($driver === 'sqlite') {
+                $st = $pdo->prepare("
+                    INSERT INTO site_settings (setting_key, setting_value)
+                    VALUES (?, ?)
+                    ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value
+                ");
+            } else {
+                $st = $pdo->prepare("
+                    INSERT INTO site_settings (setting_key, setting_value)
+                    VALUES (?, ?)
+                    ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)
+                ");
+            }
+            $st->execute([$settingKey, json_encode($map)]);
         } catch (Throwable $e) {
-            error_log('pizzalog_product_map save: ' . $e->getMessage());
+            error_log($settingKey . ' save: ' . $e->getMessage());
         }
+    }
+}
+
+if (!function_exists('rrbbPizzalogGetProductMap')) {
+    function rrbbPizzalogGetProductMap(PDO $pdo): array {
+        return rrbbPizzalogGetSettingMap($pdo, 'pizzalog_product_map');
+    }
+
+    function rrbbPizzalogSaveProductMap(PDO $pdo, array $map): void {
+        rrbbPizzalogSaveSettingMap($pdo, 'pizzalog_product_map', $map);
+    }
+}
+
+if (!function_exists('rrbbPizzalogGetComboMap')) {
+    function rrbbPizzalogGetComboMap(PDO $pdo): array {
+        return rrbbPizzalogGetSettingMap($pdo, 'pizzalog_combo_map');
+    }
+
+    function rrbbPizzalogSaveComboMap(PDO $pdo, array $map): void {
+        rrbbPizzalogSaveSettingMap($pdo, 'pizzalog_combo_map', $map);
     }
 }
 
@@ -321,6 +359,9 @@ if (!function_exists('rrbbSyncItemToPizzalog')) {
             }
             $normTarget = rrbbPizzalogNormName($name);
             foreach ($cachedProds as $rp) {
+                if (isset($rp['is_active']) && (int)$rp['is_active'] === 0) {
+                    continue;
+                }
                 if (rrbbPizzalogNormName((string)($rp['name'] ?? '')) === $normTarget) {
                     $remoteId = (int)($rp['id'] ?? 0);
                     break;
@@ -366,7 +407,10 @@ if (!function_exists('rrbbSyncItemToPizzalog')) {
 
         if ($remoteId > 0) {
             $res = rrbbPizzalogAuthedRequest($plCfg, 'PUT', '/products/' . $remoteId, $body);
-            if ($res['code'] === 404) {
+            $updated = $res['data']['product'] ?? $res['data']['data']['product'] ?? null;
+            $isDeletedRemotely = ($res['code'] === 404)
+                || ($res['ok'] && is_array($updated) && isset($updated['is_active']) && (int)$updated['is_active'] === 0);
+            if ($isDeletedRemotely) {
                 // Fue borrado en Pizzalog; recreamos
                 $remoteId = 0;
             } elseif (!$res['ok']) {
@@ -374,6 +418,22 @@ if (!function_exists('rrbbSyncItemToPizzalog')) {
             } else {
                 $map[(string)$localId] = $remoteId;
                 rrbbPizzalogSaveProductMap($pdo, $map);
+                if (is_array($cachedProds)) {
+                    $foundInCache = false;
+                    foreach ($cachedProds as &$cp) {
+                        if ((int)($cp['id'] ?? 0) === $remoteId) {
+                            $cp['name'] = $name;
+                            $cp['is_active'] = 1;
+                            $cp['category_id'] = $plCatId;
+                            $foundInCache = true;
+                            break;
+                        }
+                    }
+                    unset($cp);
+                    if (!$foundInCache) {
+                        $cachedProds[] = ['id' => $remoteId, 'name' => $name, 'is_active' => 1, 'category_id' => $plCatId];
+                    }
+                }
                 return ['ok' => true, 'action' => 'updated', 'pizzalog_id' => $remoteId];
             }
         }
@@ -388,7 +448,7 @@ if (!function_exists('rrbbSyncItemToPizzalog')) {
             $map[(string)$localId] = $newRemoteId;
             rrbbPizzalogSaveProductMap($pdo, $map);
             if (is_array($cachedProds)) {
-                $cachedProds[] = ['id' => $newRemoteId, 'name' => $name];
+                $cachedProds[] = ['id' => $newRemoteId, 'name' => $name, 'is_active' => 1, 'category_id' => $plCatId];
             }
         }
         return ['ok' => true, 'action' => 'created', 'pizzalog_id' => $newRemoteId];
@@ -409,3 +469,762 @@ if (!function_exists('rrbbSetPizzalogAvailability')) {
         return ['ok' => $res['ok'], 'code' => $res['code'] ?? 0];
     }
 }
+
+if (!function_exists('rrbbPizzalogLoadArchivedMap')) {
+    function rrbbPizzalogLoadArchivedMap(PDO $pdo): array {
+        if (function_exists('getArchivedItemIds')) {
+            $res = getArchivedItemIds($pdo);
+            return is_array($res) ? $res : [];
+        }
+        try {
+            $st = $pdo->prepare("SELECT setting_value FROM site_settings WHERE setting_key = 'archived_items' LIMIT 1");
+            $st->execute();
+            $raw = $st->fetchColumn();
+            if ($raw === false || trim((string)$raw) === '') {
+                return [];
+            }
+            $decoded = json_decode((string)$raw, true);
+            if (!is_array($decoded)) {
+                return [];
+            }
+            $map = [];
+            foreach ($decoded as $k => $v) {
+                if (is_int($k) && is_numeric($v)) {
+                    $map[(int)$v] = true;
+                } elseif (!empty($v)) {
+                    $map[(int)$k] = true;
+                }
+            }
+            return $map;
+        } catch (Throwable $e) {
+            return [];
+        }
+    }
+}
+
+if (!function_exists('rrbbBuildCombosPizzalogCatalogContext')) {
+    /**
+     * Construye el snapshot editorial del catálogo para resolver combos hacia Pizzalog.
+     * Ignora franjas horarias del reloj para que editar combos fuera de horario no los
+     * marque como agotados ni en $0.
+     */
+    function rrbbBuildCombosPizzalogCatalogContext(PDO $pdo): array {
+        if (!function_exists('rrbbResolveSingleCombo')) {
+            require_once __DIR__ . '/_combos_helpers.php';
+        }
+        rrbbEnsureCombosSchema($pdo);
+        $cfg     = rrbbGetCombosConfig($pdo);
+        $archMap = rrbbPizzalogLoadArchivedMap($pdo);
+
+        $categories            = [];
+        $visibleCatNames       = [];
+        $editorialVisibleMap   = [];
+        $editorialVisibleByCat = [];
+        $allCatalogMap         = [];
+        $allItemsMeta          = [];
+        $variantsByItem        = [];
+
+        $catsStmt = $pdo->query("SELECT * FROM categories ORDER BY display_order ASC, id ASC");
+        foreach ($catsStmt ? $catsStmt->fetchAll(PDO::FETCH_ASSOC) : [] as $cat) {
+            $cid    = (int)($cat['id'] ?? 0);
+            $cname  = (string)($cat['name'] ?? '');
+            $cLower = mb_strtolower(trim($cname), 'UTF-8');
+            if ($cid <= 0 || $cLower === 'extras' || $cLower === 'carta secreta' || strpos($cLower, 'tienda') !== false) {
+                continue;
+            }
+            $categories[] = $cat;
+            $visibleCatNames[$cid] = $cname;
+            $editorialVisibleByCat[$cid] = [];
+        }
+
+        if (!empty($visibleCatNames)) {
+            $itemStmt = $pdo->prepare("
+                SELECT *
+                FROM menu_items
+                WHERE category_id = ?
+                ORDER BY display_order ASC, id ASC
+            ");
+            foreach ($categories as $cat) {
+                $cid   = (int)$cat['id'];
+                $cname = (string)$cat['name'];
+                $itemStmt->execute([$cid]);
+                $rows = $itemStmt->fetchAll(PDO::FETCH_ASSOC);
+                foreach ($rows as $it) {
+                    $iid = (int)($it['id'] ?? 0);
+                    if ($iid <= 0) continue;
+                    $itWithCat = $it + ['_category_name' => $cname];
+                    $allItemsMeta[$iid] = $itWithCat;
+                    if (!empty($it['is_secret_menu'])) {
+                        continue;
+                    }
+                    $allCatalogMap[$iid] = $itWithCat;
+                    if (!empty($it['is_visible']) && empty($archMap[$iid])) {
+                        $editorialVisibleMap[$iid] = $itWithCat;
+                        $editorialVisibleByCat[$cid][] = $itWithCat;
+                    }
+                }
+            }
+        }
+
+        try {
+            $vStmt = $pdo->query("SELECT * FROM menu_item_variants ORDER BY item_id ASC, display_order ASC, id ASC");
+            foreach ($vStmt ? $vStmt->fetchAll(PDO::FETCH_ASSOC) : [] as $v) {
+                $iid = (int)($v['item_id'] ?? 0);
+                if ($iid > 0) {
+                    $variantsByItem[$iid][] = $v;
+                }
+            }
+        } catch (Throwable $e) {
+            $variantsByItem = [];
+        }
+
+        $weeklyPizza = rrbbDetectCurrentWeeklyPizza($categories, $editorialVisibleByCat);
+
+        return [
+            'cfg'                   => $cfg,
+            'categories'            => $categories,
+            'visible_cat_names'     => $visibleCatNames,
+            'editorial_visible_map' => $editorialVisibleMap,
+            'all_catalog_map'       => $allCatalogMap,
+            'variants_by_item'      => $variantsByItem,
+            'weekly_pizza'          => $weeklyPizza,
+            'all_items_meta'        => $allItemsMeta,
+        ];
+    }
+}
+
+if (!function_exists('rrbbResolveComboForPizzalog')) {
+    /**
+     * Resuelve un registro de `carta_combos` al payload lógico que se envía a Pizzalog.
+     */
+    function rrbbResolveComboForPizzalog(PDO $pdo, array $comboRow, ?array $ctx = null): array {
+        if (!function_exists('rrbbResolveSingleCombo')) {
+            require_once __DIR__ . '/_combos_helpers.php';
+        }
+        $ctx = $ctx ?? rrbbBuildCombosPizzalogCatalogContext($pdo);
+        $cfg = is_array($ctx['cfg'] ?? null) ? $ctx['cfg'] : rrbbCombosDefaultConfig();
+
+        $resolved = rrbbResolveSingleCombo(
+            $comboRow,
+            $cfg,
+            $ctx['editorial_visible_map'],
+            $ctx['visible_cat_names'],
+            $ctx['variants_by_item'],
+            $ctx['weekly_pizza'],
+            $ctx['all_items_meta']
+        );
+
+        $fallback = null;
+        if (empty($resolved['available']) || (float)($resolved['combo_price'] ?? 0.0) <= 0.0) {
+            $fallback = rrbbResolveSingleCombo(
+                $comboRow,
+                $cfg,
+                $ctx['all_catalog_map'],
+                $ctx['visible_cat_names'],
+                $ctx['variants_by_item'],
+                $ctx['weekly_pizza'],
+                $ctx['all_items_meta']
+            );
+        }
+
+        $combosEnabled = !empty($cfg['enabled']);
+        $autoHide      = !empty($cfg['auto_hide_unavailable']);
+        $isActive      = !empty($resolved['is_active']);
+        $compAvailable = !empty($resolved['available']);
+        $livePrice     = (float)($resolved['combo_price'] ?? 0.0);
+
+        $isAvailable = $combosEnabled
+            && $isActive
+            && $livePrice > 0.0
+            && (!$autoHide || $compAvailable);
+
+        $effectivePrice = $livePrice > 0.0
+            ? $livePrice
+            : (float)($fallback['combo_price'] ?? 0.0);
+
+        $itemsSummary = ($compAvailable && trim((string)($resolved['items_summary'] ?? '')) !== '')
+            ? trim((string)$resolved['items_summary'])
+            : trim((string)($fallback['items_summary'] ?? $resolved['items_summary'] ?? ''));
+
+        $userDesc = trim((string)($resolved['description'] ?? ''));
+        if ($itemsSummary !== '' && $userDesc !== '') {
+            $description = (mb_stripos($userDesc, $itemsSummary, 0, 'UTF-8') !== false)
+                ? $userDesc
+                : ($itemsSummary . ' — ' . $userDesc);
+        } elseif ($itemsSummary !== '') {
+            $description = $itemsSummary;
+        } else {
+            $description = $userDesc;
+        }
+
+        $rawBadge = trim((string)($resolved['badge_text'] ?? ''));
+        if ($rawBadge === '') {
+            $effPct = (int)($resolved['effective_discount_percent'] ?? 0);
+            if ($effPct <= 0 && is_array($fallback)) {
+                $effPct = (int)($fallback['effective_discount_percent'] ?? 0);
+            }
+            if ($effPct > 0) {
+                $rawBadge = '-' . $effPct . '% OFF';
+            }
+        }
+        $badgeText = $rawBadge !== '' ? mb_substr($rawBadge, 0, 40, 'UTF-8') : '';
+
+        $primaryImg = trim((string)($resolved['primary_image'] ?? ''));
+        if ($primaryImg === '' && is_array($fallback)) {
+            $primaryImg = trim((string)($fallback['primary_image'] ?? ''));
+        }
+        $imageUrl = rrbbPizzalogAbsImageUrl($primaryImg);
+
+        $components = ($compAvailable || !is_array($fallback))
+            ? (array)($resolved['components'] ?? [])
+            : (array)($fallback['components'] ?? []);
+
+        return [
+            'resolved'     => $resolved,
+            'fallback'     => $fallback,
+            'is_available' => $isAvailable,
+            'price'        => round(max(0.0, $effectivePrice), 2),
+            'description'  => $description,
+            'badge_text'   => $badgeText,
+            'image_url'    => $imageUrl,
+            'components'   => $components,
+        ];
+    }
+}
+
+if (!function_exists('rrbbBuildPizzalogComboGroups')) {
+    /**
+     * Traduce los componentes resueltos de un combo al formato nativo de Pizzalog:
+     *   [ ['name' => string, 'select_count' => int, 'item_product_ids' => int[]], ... ]
+     * Retorna null si algún componente no se puede resolver a productos activos en Pizzalog.
+     */
+    function rrbbBuildPizzalogComboGroups(
+        array $components,
+        array $productMap,
+        array $cachedProds,
+        int $comboRemoteId,
+        array $allItemsMeta = []
+    ): ?array {
+        $activeById   = [];
+        $activeByName = [];
+        foreach ($cachedProds as $rp) {
+            if (!is_array($rp)) continue;
+            $rid = (int)($rp['id'] ?? 0);
+            if ($rid <= 0) continue;
+            if (isset($rp['is_active']) && (int)$rp['is_active'] === 0) continue;
+            $activeById[$rid] = $rp;
+            $norm = rrbbPizzalogNormName((string)($rp['name'] ?? ''));
+            if ($norm !== '' && !isset($activeByName[$norm])) {
+                $activeByName[$norm] = $rid;
+            }
+        }
+
+        $resolveRemotePid = static function (int $localItemId, string $fallbackName = '') use ($productMap, $activeById, $activeByName, $comboRemoteId, $allItemsMeta): int {
+            if ($localItemId > 0 && isset($productMap[(string)$localItemId])) {
+                $mapped = (int)$productMap[(string)$localItemId];
+                if ($mapped > 0 && $mapped !== $comboRemoteId && (empty($activeById) || isset($activeById[$mapped]))) {
+                    return $mapped;
+                }
+            }
+            $candidates = [];
+            if ($localItemId > 0 && !empty($allItemsMeta[$localItemId]['name'])) {
+                $candidates[] = (string)$allItemsMeta[$localItemId]['name'];
+            }
+            if ($fallbackName !== '') {
+                $candidates[] = $fallbackName;
+                if (strpos($fallbackName, ' — ') !== false) {
+                    $candidates[] = trim((string)explode(' — ', $fallbackName, 2)[0]);
+                }
+            }
+            foreach ($candidates as $cand) {
+                $norm = rrbbPizzalogNormName($cand);
+                if ($norm !== '' && isset($activeByName[$norm])) {
+                    $rid = (int)$activeByName[$norm];
+                    if ($rid > 0 && $rid !== $comboRemoteId) {
+                        return $rid;
+                    }
+                }
+            }
+            return 0;
+        };
+
+        $truncateGroupName = static function (string $base, string $suffix = ''): string {
+            $base = trim($base);
+            if ($base === '') $base = 'Opción';
+            if ($suffix === '') {
+                return mb_substr($base, 0, 80, 'UTF-8');
+            }
+            $maxBase = max(1, 80 - mb_strlen($suffix, 'UTF-8'));
+            return mb_substr($base, 0, $maxBase, 'UTF-8') . $suffix;
+        };
+
+        $groups = [];
+        foreach ($components as $comp) {
+            if (!is_array($comp)) continue;
+            $role  = (string)($comp['role'] ?? 'fixed');
+            $qty   = max(1, (int)($comp['qty'] ?? 1));
+            $label = trim((string)($comp['label'] ?? $comp['name'] ?? ''));
+
+            if ($role === 'category_choice') {
+                $options = is_array($comp['options'] ?? null) ? $comp['options'] : [];
+                $remoteIds = [];
+                $seenLocal = [];
+                foreach ($options as $opt) {
+                    if (!is_array($opt)) continue;
+                    $oid = (int)($opt['item_id'] ?? 0);
+                    if ($oid <= 0 || isset($seenLocal[$oid])) continue;
+                    $seenLocal[$oid] = true;
+                    $rid = $resolveRemotePid($oid, (string)($opt['name'] ?? ''));
+                    if ($rid > 0 && $rid !== $comboRemoteId) {
+                        $remoteIds[$rid] = $rid;
+                    }
+                }
+                $remoteIds = array_values($remoteIds);
+                if (empty($remoteIds)) {
+                    return null;
+                }
+                $baseLabel = $label !== '' ? $label : 'Opción a elección';
+                if (count($remoteIds) >= $qty) {
+                    $groups[] = [
+                        'name'             => $truncateGroupName($baseLabel),
+                        'select_count'     => $qty,
+                        'item_product_ids' => $remoteIds,
+                    ];
+                } else {
+                    for ($i = 1; $i <= $qty; $i++) {
+                        $groups[] = [
+                            'name'             => $truncateGroupName($baseLabel, " ({$i}/{$qty})"),
+                            'select_count'     => 1,
+                            'item_product_ids' => $remoteIds,
+                        ];
+                    }
+                }
+                continue;
+            }
+
+            $localId = (int)($comp['item_id'] ?? 0);
+            $fbName  = (string)($comp['name'] ?? $label);
+            $rid     = $resolveRemotePid($localId, $fbName);
+            if ($rid <= 0) {
+                return null;
+            }
+            $baseLabel = $label !== '' ? $label : ($fbName !== '' ? $fbName : 'Producto');
+            if ($qty === 1) {
+                $groups[] = [
+                    'name'             => $truncateGroupName($baseLabel),
+                    'select_count'     => 1,
+                    'item_product_ids' => [$rid],
+                ];
+            } else {
+                for ($i = 1; $i <= $qty; $i++) {
+                    $groups[] = [
+                        'name'             => $truncateGroupName($baseLabel, " ({$i}/{$qty})"),
+                        'select_count'     => 1,
+                        'item_product_ids' => [$rid],
+                    ];
+                }
+            }
+        }
+
+        return empty($groups) ? null : $groups;
+    }
+}
+
+if (!function_exists('rrbbSyncComboToPizzalog')) {
+    /**
+     * Crea o actualiza un combo de `carta_combos` en Pizzalog (categoría "Combos").
+     * Mantiene show_online = true y refleja la disponibilidad real en is_available y show_in_salon.
+     */
+    function rrbbSyncComboToPizzalog(
+        PDO $pdo,
+        ?array $config,
+        array $comboRow,
+        ?array $catalogCtx = null,
+        ?array &$cachedCats = null,
+        ?array &$cachedProds = null
+    ): array {
+        $plCfg = rrbbGetPizzalogConfig($config);
+        if (!$plCfg['is_ready']) {
+            return ['ok' => false, 'skipped' => true, 'reason' => 'not_configured'];
+        }
+
+        $comboId = (int)($comboRow['id'] ?? 0);
+        $name    = trim((string)($comboRow['name'] ?? ''));
+        if ($comboId <= 0 || $name === '') {
+            return ['ok' => false, 'error' => 'Combo inválido para sincronizar.'];
+        }
+
+        $catalogCtx = $catalogCtx ?? rrbbBuildCombosPizzalogCatalogContext($pdo);
+        $pkg        = rrbbResolveComboForPizzalog($pdo, $comboRow, $catalogCtx);
+
+        $comboMap   = rrbbPizzalogGetComboMap($pdo);
+        $productMap = rrbbPizzalogGetProductMap($pdo);
+        $remoteId   = isset($comboMap[(string)$comboId]) ? (int)$comboMap[(string)$comboId] : 0;
+
+        $plCatId = rrbbPizzalogResolveCategoryId($plCfg, 'Combos', $cachedCats);
+
+        if ($remoteId <= 0) {
+            if ($cachedProds === null) {
+                $pRes = rrbbPizzalogAuthedRequest($plCfg, 'GET', '/products');
+                if (!$pRes['ok']) {
+                    return ['ok' => false, 'error' => 'No se pudo leer catálogo de Pizzalog: ' . ($pRes['error'] ?: 'HTTP ' . $pRes['code'])];
+                }
+                $cachedProds = $pRes['data']['products'] ?? $pRes['data']['data']['products'] ?? [];
+                if (!is_array($cachedProds)) $cachedProds = [];
+            }
+
+            $claimedProductIds = [];
+            foreach ($productMap as $mappedPid) {
+                $mpid = (int)$mappedPid;
+                if ($mpid > 0) $claimedProductIds[$mpid] = true;
+            }
+
+            $normTarget = rrbbPizzalogNormName($name);
+            $fallbackMatchId = 0;
+            foreach ($cachedProds as $rp) {
+                if (!is_array($rp)) continue;
+                $rid = (int)($rp['id'] ?? 0);
+                if ($rid <= 0 || isset($claimedProductIds[$rid])) continue;
+                if (isset($rp['is_active']) && (int)$rp['is_active'] === 0) continue;
+                if (rrbbPizzalogNormName((string)($rp['name'] ?? '')) !== $normTarget) continue;
+
+                $isComboMatch = !empty($rp['is_combo']) || ($plCatId !== null && (int)($rp['category_id'] ?? 0) === $plCatId);
+                if ($isComboMatch) {
+                    $remoteId = $rid;
+                    break;
+                }
+                if ($fallbackMatchId <= 0) {
+                    $fallbackMatchId = $rid;
+                }
+            }
+            if ($remoteId <= 0 && $fallbackMatchId > 0) {
+                $remoteId = $fallbackMatchId;
+            }
+        }
+
+        $isAvailable = (bool)$pkg['is_available'];
+        $body = [
+            'name'          => $name,
+            'description'   => (string)$pkg['description'],
+            'price'         => round((float)$pkg['price'], 2),
+            'category_id'   => $plCatId,
+            'image_url'     => $pkg['image_url'],
+            'ingredients'   => [],
+            'is_combinable' => false,
+            'show_online'   => true,
+            'show_in_salon' => $isAvailable,
+            'is_available'  => $isAvailable,
+            'is_secret'     => false,
+            'is_vegan_opt'  => false,
+            'badge_text'    => (string)$pkg['badge_text'],
+        ];
+
+        $action = '';
+        if ($remoteId > 0) {
+            $res = rrbbPizzalogAuthedRequest($plCfg, 'PUT', '/products/' . $remoteId, $body);
+            $updated = $res['data']['product'] ?? $res['data']['data']['product'] ?? null;
+            $isDeletedRemotely = ($res['code'] === 404)
+                || ($res['ok'] && is_array($updated) && isset($updated['is_active']) && (int)$updated['is_active'] === 0);
+            if ($isDeletedRemotely) {
+                $remoteId = 0;
+            } elseif (!$res['ok']) {
+                return ['ok' => false, 'error' => 'Error actualizando combo en Pizzalog: ' . ($res['error'] ?: 'HTTP ' . $res['code'])];
+            } else {
+                $action = 'updated';
+            }
+        }
+
+        if ($remoteId <= 0) {
+            $res = rrbbPizzalogAuthedRequest($plCfg, 'POST', '/products', $body);
+            if (!$res['ok']) {
+                return ['ok' => false, 'error' => 'Error creando combo en Pizzalog: ' . ($res['error'] ?: 'HTTP ' . $res['code'])];
+            }
+            $created  = $res['data']['product'] ?? $res['data']['data']['product'] ?? [];
+            $remoteId = (int)($created['id'] ?? 0);
+            $action   = 'created';
+        }
+
+        if ($remoteId > 0) {
+            $comboMap[(string)$comboId] = $remoteId;
+            rrbbPizzalogSaveComboMap($pdo, $comboMap);
+
+            if (is_array($cachedProds)) {
+                $foundInCache = false;
+                foreach ($cachedProds as &$cp) {
+                    if ((int)($cp['id'] ?? 0) === $remoteId) {
+                        $cp['name']        = $name;
+                        $cp['is_active']   = 1;
+                        $cp['category_id'] = $plCatId;
+                        $foundInCache = true;
+                        break;
+                    }
+                }
+                unset($cp);
+                if (!$foundInCache) {
+                    $cachedProds[] = [
+                        'id'          => $remoteId,
+                        'name'        => $name,
+                        'is_active'   => 1,
+                        'category_id' => $plCatId,
+                        'is_combo'    => 0,
+                    ];
+                }
+            }
+        }
+
+        $groupsSynced = false;
+        if ($remoteId > 0) {
+            if ($cachedProds === null) {
+                $pRes = rrbbPizzalogAuthedRequest($plCfg, 'GET', '/products');
+                if ($pRes['ok']) {
+                    $cachedProds = $pRes['data']['products'] ?? $pRes['data']['data']['products'] ?? [];
+                    if (!is_array($cachedProds)) $cachedProds = [];
+                }
+            }
+            if (is_array($cachedProds)) {
+                $groups = rrbbBuildPizzalogComboGroups(
+                    $pkg['components'],
+                    $productMap,
+                    $cachedProds,
+                    $remoteId,
+                    $catalogCtx['all_items_meta'] ?? []
+                );
+                if (is_array($groups) && !empty($groups)) {
+                    $gRes = rrbbPizzalogAuthedRequest($plCfg, 'PUT', '/products/' . $remoteId . '/combo', [
+                        'groups' => $groups,
+                    ]);
+                    if ($gRes['ok']) {
+                        $groupsSynced = true;
+                        foreach ($cachedProds as &$cp) {
+                            if ((int)($cp['id'] ?? 0) === $remoteId) {
+                                $cp['is_combo'] = 1;
+                                break;
+                            }
+                        }
+                        unset($cp);
+                    } else {
+                        error_log('pizzalog combo groups sync #' . $comboId . ': ' . ($gRes['error'] ?: 'HTTP ' . $gRes['code']));
+                    }
+                }
+            }
+        }
+
+        return [
+            'ok'            => true,
+            'action'        => $action,
+            'pizzalog_id'   => $remoteId,
+            'is_available'  => $isAvailable,
+            'groups_synced' => $groupsSynced,
+        ];
+    }
+}
+
+if (!function_exists('rrbbSyncComboByIdToPizzalog')) {
+    function rrbbSyncComboByIdToPizzalog(
+        PDO $pdo,
+        ?array $config,
+        int $comboId,
+        ?array &$cachedCats = null,
+        ?array &$cachedProds = null
+    ): array {
+        $plCfg = rrbbGetPizzalogConfig($config);
+        if (!$plCfg['is_ready']) {
+            return ['ok' => false, 'skipped' => true, 'reason' => 'not_configured'];
+        }
+        if (!function_exists('rrbbGetComboById')) {
+            require_once __DIR__ . '/_combos_helpers.php';
+        }
+        $row = rrbbGetComboById($pdo, $comboId);
+        if (!is_array($row)) {
+            return ['ok' => false, 'error' => 'Combo no encontrado para sincronizar.'];
+        }
+        return rrbbSyncComboToPizzalog($pdo, $config, $row, null, $cachedCats, $cachedProds);
+    }
+}
+
+if (!function_exists('rrbbDeleteComboFromPizzalog')) {
+    function rrbbDeleteComboFromPizzalog(PDO $pdo, ?array $config, int $comboId): array {
+        $plCfg = rrbbGetPizzalogConfig($config);
+        if (!$plCfg['is_ready']) {
+            return ['ok' => false, 'skipped' => true, 'reason' => 'not_configured'];
+        }
+        $map = rrbbPizzalogGetComboMap($pdo);
+        $remoteId = (int)($map[(string)$comboId] ?? 0);
+        if ($remoteId <= 0) {
+            return ['ok' => true, 'skipped' => true, 'reason' => 'not_linked'];
+        }
+
+        $res = rrbbPizzalogAuthedRequest($plCfg, 'DELETE', '/products/' . $remoteId);
+        if ($res['ok'] || $res['code'] === 404) {
+            unset($map[(string)$comboId]);
+            rrbbPizzalogSaveComboMap($pdo, $map);
+            return ['ok' => true, 'action' => 'deleted', 'pizzalog_id' => $remoteId];
+        }
+        return ['ok' => false, 'error' => 'Error eliminando combo en Pizzalog: ' . ($res['error'] ?: 'HTTP ' . $res['code'])];
+    }
+}
+
+if (!function_exists('rrbbSyncAllCombosToPizzalog')) {
+    function rrbbSyncAllCombosToPizzalog(
+        PDO $pdo,
+        ?array $config,
+        ?array &$cachedCats = null,
+        ?array &$cachedProds = null
+    ): array {
+        $plCfg = rrbbGetPizzalogConfig($config);
+        if (!$plCfg['is_ready']) {
+            return ['ok' => false, 'skipped' => true, 'reason' => 'not_configured', 'created' => 0, 'updated' => 0, 'failed' => 0, 'total' => 0];
+        }
+        if (!function_exists('rrbbListCombos')) {
+            require_once __DIR__ . '/_combos_helpers.php';
+        }
+        $combos = rrbbListCombos($pdo);
+        if (empty($combos)) {
+            return ['ok' => true, 'skipped' => false, 'created' => 0, 'updated' => 0, 'failed' => 0, 'total' => 0];
+        }
+
+        $catalogCtx = rrbbBuildCombosPizzalogCatalogContext($pdo);
+        $created = 0; $updated = 0; $failed = 0;
+        foreach ($combos as $row) {
+            $res = rrbbSyncComboToPizzalog($pdo, $config, $row, $catalogCtx, $cachedCats, $cachedProds);
+            if (!empty($res['skipped'])) continue;
+            if (!empty($res['ok'])) {
+                if (($res['action'] ?? '') === 'created') $created++; else $updated++;
+            } else {
+                $failed++;
+            }
+        }
+        return [
+            'ok'      => ($failed === 0),
+            'skipped' => false,
+            'created' => $created,
+            'updated' => $updated,
+            'failed'  => $failed,
+            'total'   => count($combos),
+        ];
+    }
+}
+
+if (!function_exists('rrbbSyncCombosAffectedByItemsToPizzalog')) {
+    /**
+     * Sincroniza únicamente los combos afectados por cambios en los ítems/categorías indicados.
+     * Evita llamadas HTTP innecesarias cuando ningún combo depende de los ítems modificados.
+     */
+    function rrbbSyncCombosAffectedByItemsToPizzalog(
+        PDO $pdo,
+        ?array $config,
+        array $itemIds,
+        bool $includeWeekly = false,
+        array $extraCategoryIds = [],
+        ?array &$cachedCats = null,
+        ?array &$cachedProds = null
+    ): array {
+        $plCfg = rrbbGetPizzalogConfig($config);
+        if (!$plCfg['is_ready']) {
+            return ['ok' => false, 'skipped' => true, 'reason' => 'not_configured', 'created' => 0, 'updated' => 0, 'failed' => 0, 'total' => 0];
+        }
+        if (!function_exists('rrbbListCombos')) {
+            require_once __DIR__ . '/_combos_helpers.php';
+        }
+        $combos = rrbbListCombos($pdo);
+        if (empty($combos)) {
+            return ['ok' => true, 'skipped' => true, 'reason' => 'no_combos', 'created' => 0, 'updated' => 0, 'failed' => 0, 'total' => 0];
+        }
+
+        $normItemIds = [];
+        foreach ($itemIds as $iid) {
+            $n = (int)$iid;
+            if ($n > 0) $normItemIds[$n] = true;
+        }
+        $affectedCatIds = [];
+        foreach ($extraCategoryIds as $cid) {
+            $n = (int)$cid;
+            if ($n > 0) $affectedCatIds[$n] = true;
+        }
+
+        if (!empty($normItemIds)) {
+            try {
+                $idsList = array_keys($normItemIds);
+                $ph = implode(',', array_fill(0, count($idsList), '?'));
+                $st = $pdo->prepare("SELECT category_id FROM menu_items WHERE id IN ({$ph})");
+                $st->execute($idsList);
+                foreach ($st->fetchAll(PDO::FETCH_COLUMN) as $catIdVal) {
+                    $cInt = (int)$catIdVal;
+                    if ($cInt > 0) $affectedCatIds[$cInt] = true;
+                }
+            } catch (Throwable $e) {
+                // Continuar con $extraCategoryIds si la consulta falla
+            }
+        }
+
+        $affected = [];
+        foreach ($combos as $row) {
+            $rawItems = rrbbNormalizeComboItemsPayload($row['items_json'] ?? '[]');
+            $hit = false;
+
+            if ($includeWeekly && !empty($row['auto_sync_weekly'])) {
+                $hit = true;
+            }
+            if (!$hit) {
+                foreach ($rawItems as $slot) {
+                    $role = (string)($slot['role'] ?? 'fixed');
+                    if ($includeWeekly && $role === 'weekly_pizza') {
+                        $hit = true;
+                        break;
+                    }
+                    if ($role === 'category_choice') {
+                        $slotCatId = (int)($slot['category_id'] ?? 0);
+                        if ($slotCatId > 0 && isset($affectedCatIds[$slotCatId])) {
+                            $allowed = is_array($slot['allowed_item_ids'] ?? null) ? array_map('intval', $slot['allowed_item_ids']) : [];
+                            if (empty($allowed)) {
+                                $hit = true;
+                                break;
+                            }
+                            foreach ($allowed as $aid) {
+                                if (isset($normItemIds[$aid])) {
+                                    $hit = true;
+                                    break 2;
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    $slotItemId = (int)($slot['item_id'] ?? 0);
+                    if ($slotItemId > 0 && isset($normItemIds[$slotItemId])) {
+                        $hit = true;
+                        break;
+                    }
+                }
+            }
+
+            if ($hit) {
+                $affected[] = $row;
+            }
+        }
+
+        if (empty($affected)) {
+            return ['ok' => true, 'skipped' => true, 'reason' => 'none_affected', 'created' => 0, 'updated' => 0, 'failed' => 0, 'total' => 0];
+        }
+
+        $catalogCtx = rrbbBuildCombosPizzalogCatalogContext($pdo);
+        $created = 0; $updated = 0; $failed = 0;
+        foreach ($affected as $row) {
+            $res = rrbbSyncComboToPizzalog($pdo, $config, $row, $catalogCtx, $cachedCats, $cachedProds);
+            if (!empty($res['skipped'])) continue;
+            if (!empty($res['ok'])) {
+                if (($res['action'] ?? '') === 'created') $created++; else $updated++;
+            } else {
+                $failed++;
+            }
+        }
+        return [
+            'ok'      => ($failed === 0),
+            'skipped' => false,
+            'created' => $created,
+            'updated' => $updated,
+            'failed'  => $failed,
+            'total'   => count($affected),
+        ];
+    }
+}
+

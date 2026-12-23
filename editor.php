@@ -1073,6 +1073,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $id = (int)($_POST['id'] ?? 0);
             if ($id > 0) {
                 $itemSec = rrbbItemSection($pdo, $id);
+                $delCatId = 0;
+                $delWasWeekly = false;
+                try {
+                    $stDelMeta = $pdo->prepare("SELECT category_id, is_weekly_special FROM menu_items WHERE id = ? LIMIT 1");
+                    $stDelMeta->execute([$id]);
+                    $delMetaRow = $stDelMeta->fetch(PDO::FETCH_ASSOC);
+                    if (is_array($delMetaRow)) {
+                        $delCatId = (int)($delMetaRow['category_id'] ?? 0);
+                        $delWasWeekly = !empty($delMetaRow['is_weekly_special']);
+                    }
+                } catch (Throwable $e) {}
                 $pdo->prepare("DELETE FROM menu_item_subproducts WHERE parent_item_id = ? OR sub_item_id = ?")->execute([$id, $id]);
                 $pdo->prepare("DELETE FROM menu_item_variants WHERE item_id = ?")->execute([$id]);
                 $pdo->prepare("DELETE FROM menu_items WHERE id = ?")->execute([$id]);
@@ -1082,6 +1093,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     saveArchivedItemIds($pdo, $arch);
                 }
                 cleanupItemExcludedExtras($pdo, [$id]);
+                try {
+                    rrbbSetPizzalogAvailability($pdo, $config ?? null, $id, false);
+                    rrbbSyncCombosAffectedByItemsToPizzalog(
+                        $pdo,
+                        $config ?? null,
+                        [$id],
+                        $delWasWeekly,
+                        $delCatId > 0 ? [$delCatId] : []
+                    );
+                } catch (Throwable $plErr) {
+                    error_log('editor delete_item pizzalog sync: ' . $plErr->getMessage());
+                }
                 touchSeoLastmod($pdo, $itemSec);
                 $success[] = "Producto eliminado correctamente.";
             }
@@ -1091,12 +1114,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $isAjax = !empty($_POST['ajax']);
             if ($id > 0) {
                 $itemSec = rrbbItemSection($pdo, $id);
+                $archCatId = 0;
+                $archWasWeekly = false;
                 // Conservar registro de semana Jue-Dom si era Pizza de la semana
                 try {
-                    $stPrev = $pdo->prepare("SELECT is_weekly_special, weekly_special_text FROM menu_items WHERE id = ? LIMIT 1");
+                    $stPrev = $pdo->prepare("SELECT category_id, is_weekly_special, weekly_special_text FROM menu_items WHERE id = ? LIMIT 1");
                     $stPrev->execute([$id]);
                     $prevRow = $stPrev->fetch(PDO::FETCH_ASSOC);
                     if ($prevRow) {
+                        $archCatId = (int)($prevRow['category_id'] ?? 0);
+                        $archWasWeekly = !empty($prevRow['is_weekly_special']);
                         $wt = mb_strtolower((string)($prevRow['weekly_special_text'] ?? ''), 'UTF-8');
                         if (!empty($prevRow['is_weekly_special']) && strpos($wt, 'semana') !== false) {
                             rrbbRecordWeeklyPizzaWeek($pdo, $id, null, false);
@@ -1108,7 +1135,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $arch[$id] = true;
                 saveArchivedItemIds($pdo, $arch);
                 $pdo->prepare("UPDATE menu_items SET is_visible = 0, is_weekly_special = 0 WHERE id = ?")->execute([$id]);
-                try { rrbbSetPizzalogAvailability($pdo, $config ?? null, $id, false); } catch (Throwable $e) {}
+                try {
+                    rrbbSetPizzalogAvailability($pdo, $config ?? null, $id, false);
+                    rrbbSyncCombosAffectedByItemsToPizzalog(
+                        $pdo,
+                        $config ?? null,
+                        [$id],
+                        $archWasWeekly,
+                        $archCatId > 0 ? [$archCatId] : []
+                    );
+                } catch (Throwable $e) {}
                 touchSeoLastmod($pdo, $itemSec);
                 if ($isAjax) {
                     header('Content-Type: application/json; charset=utf-8');
@@ -1144,7 +1180,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     } else {
                         $pdo->prepare("UPDATE menu_items SET is_visible = 1 WHERE id = ?")->execute([$id]);
                     }
-                    try { rrbbSetPizzalogAvailability($pdo, $config ?? null, $id, true); } catch (Throwable $e) {}
+                    try {
+                        $unarchCatId = 0;
+                        $unarchWeekly = false;
+                        $stUnMeta = $pdo->prepare("SELECT category_id, is_weekly_special FROM menu_items WHERE id = ? LIMIT 1");
+                        $stUnMeta->execute([$id]);
+                        $unMetaRow = $stUnMeta->fetch(PDO::FETCH_ASSOC);
+                        if (is_array($unMetaRow)) {
+                            $unarchCatId = (int)($unMetaRow['category_id'] ?? 0);
+                            $unarchWeekly = !empty($unMetaRow['is_weekly_special']);
+                        }
+                        rrbbSetPizzalogAvailability($pdo, $config ?? null, $id, true);
+                        rrbbSyncCombosAffectedByItemsToPizzalog(
+                            $pdo,
+                            $config ?? null,
+                            [$id],
+                            $unarchWeekly,
+                            $unarchCatId > 0 ? [$unarchCatId] : []
+                        );
+                    } catch (Throwable $e) {}
                 }
                 touchSeoLastmod($pdo, rrbbItemSection($pdo, $id));
                 $success[] = $makeVisible
@@ -1294,7 +1348,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 'show_cart_suggestions'    => !empty($_POST['show_cart_suggestions']),
                 'price_rounding_step'      => (int)($_POST['price_rounding_step'] ?? 100),
             ]);
-            $success[] = 'Configuración de combos guardada correctamente.';
+            $plNote = '';
+            try {
+                $plAll = rrbbSyncAllCombosToPizzalog($pdo, $config ?? null);
+                if (empty($plAll['skipped']) && (int)($plAll['total'] ?? 0) > 0) {
+                    $plNote = " ✓ Pizzalog actualizado ({$plAll['created']} creados, {$plAll['updated']} actualizados" . ((int)($plAll['failed'] ?? 0) > 0 ? ", {$plAll['failed']} con error)." : ").");
+                }
+            } catch (Throwable $plErr) {
+                error_log('editor combos_save_settings pizzalog sync: ' . $plErr->getMessage());
+                $plNote = ' (Aviso Pizzalog: no se pudieron sincronizar los combos.)';
+            }
+            $success[] = 'Configuración de combos guardada correctamente.' . $plNote;
 
         } elseif ($action === 'combos_generate_ai') {
             $opts = [
@@ -1332,8 +1396,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 'source'              => (string)($_POST['source'] ?? 'manual'),
                 'ai_reason'           => (string)($_POST['ai_reason'] ?? ''),
             ]);
+            $plSync = ['ok' => false, 'skipped' => true];
+            if (!empty($saveRes['ok']) && !empty($saveRes['id'])) {
+                try {
+                    $plSync = rrbbSyncComboByIdToPizzalog($pdo, $config ?? null, (int)$saveRes['id']);
+                } catch (Throwable $plErr) {
+                    error_log('editor combos_save pizzalog sync: ' . $plErr->getMessage());
+                    $plSync = ['ok' => false, 'error' => $plErr->getMessage()];
+                }
+            }
             if ($isAjax) {
                 $payload = $saveRes;
+                $payload['pizzalog_sync'] = $plSync;
                 if (!empty($saveRes['ok']) && !empty($saveRes['id'])) {
                     $tzCba = new DateTimeZone('America/Argentina/Cordoba');
                     $nowCba = new DateTimeImmutable('now', $tzCba);
@@ -1364,9 +1438,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 exit;
             }
             if (!empty($saveRes['ok'])) {
-                $success[] = !empty($_POST['is_active'])
+                $plNote = '';
+                if (!empty($plSync['ok']) && empty($plSync['skipped'])) {
+                    $actTxt = (($plSync['action'] ?? '') === 'created') ? 'Creado' : 'Actualizado';
+                    $avlTxt = !empty($plSync['is_available']) ? 'disponible' : 'no disponible';
+                    $plNote = " ✓ {$actTxt} en Pizzalog ({$avlTxt}).";
+                } elseif (empty($plSync['skipped']) && !empty($plSync['error'])) {
+                    $plNote = ' (Aviso Pizzalog: ' . $plSync['error'] . ')';
+                }
+                $success[] = (!empty($_POST['is_active'])
                     ? 'Combo guardado y publicado en la Carta.'
-                    : 'Combo guardado como borrador.';
+                    : 'Combo guardado como borrador.') . $plNote;
             } else {
                 $errors[] = (string)($saveRes['error'] ?? 'No se pudo guardar el combo.');
             }
@@ -1376,14 +1458,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $cid    = (int)($_POST['id'] ?? 0);
             $active = !empty($_POST['is_active']);
             $ok     = rrbbToggleComboActive($pdo, $cid, $active);
+            $plSync = ['ok' => false, 'skipped' => true];
+            if ($ok) {
+                try {
+                    $plSync = rrbbSyncComboByIdToPizzalog($pdo, $config ?? null, $cid);
+                } catch (Throwable $plErr) {
+                    error_log('editor combos_toggle pizzalog sync: ' . $plErr->getMessage());
+                    $plSync = ['ok' => false, 'error' => $plErr->getMessage()];
+                }
+            }
             if ($isAjax) {
                 http_response_code($ok ? 200 : 404);
                 header('Content-Type: application/json; charset=utf-8');
-                echo json_encode(['ok' => $ok, 'id' => $cid, 'is_active' => $active ? 1 : 0], JSON_UNESCAPED_UNICODE);
+                echo json_encode(['ok' => $ok, 'id' => $cid, 'is_active' => $active ? 1 : 0, 'pizzalog_sync' => $plSync], JSON_UNESCAPED_UNICODE);
                 exit;
             }
             if ($ok) {
-                $success[] = $active ? 'Combo publicado en la Carta.' : 'Combo pausado.';
+                $plNote = '';
+                if (!empty($plSync['ok']) && empty($plSync['skipped'])) {
+                    $plNote = !empty($plSync['is_available'])
+                        ? ' ✓ Disponible en Pizzalog.'
+                        : ' ✓ No disponible en Pizzalog.';
+                } elseif (empty($plSync['skipped']) && !empty($plSync['error'])) {
+                    $plNote = ' (Aviso Pizzalog: ' . $plSync['error'] . ')';
+                }
+                $success[] = ($active ? 'Combo publicado en la Carta.' : 'Combo pausado.') . $plNote;
             } else {
                 $errors[] = 'No se pudo cambiar el estado del combo.';
             }
@@ -1391,7 +1490,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         } elseif ($action === 'combos_delete') {
             $cid = (int)($_POST['id'] ?? 0);
             if (rrbbDeleteCombo($pdo, $cid)) {
-                $success[] = 'Combo eliminado.';
+                $plNote = '';
+                try {
+                    $plDel = rrbbDeleteComboFromPizzalog($pdo, $config ?? null, $cid);
+                    if (!empty($plDel['ok']) && empty($plDel['skipped'])) {
+                        $plNote = ' ✓ Eliminado en Pizzalog.';
+                    } elseif (empty($plDel['skipped']) && !empty($plDel['error'])) {
+                        $plNote = ' (Aviso Pizzalog: ' . $plDel['error'] . ')';
+                    }
+                } catch (Throwable $plErr) {
+                    error_log('editor combos_delete pizzalog sync: ' . $plErr->getMessage());
+                }
+                $success[] = 'Combo eliminado.' . $plNote;
             } else {
                 $errors[] = 'No se encontró el combo a eliminar.';
             }
@@ -1401,6 +1511,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $dir = ((string)($_POST['dir'] ?? '') === 'up') ? 'up' : 'down';
             if (rrbbReorderCombo($pdo, $cid, $dir)) {
                 $success[] = 'Orden de combos actualizado.';
+            }
+
+        } elseif ($action === 'combos_sync_pizzalog') {
+            $plCfg = rrbbGetPizzalogConfig($config ?? null);
+            if (!$plCfg['is_ready']) {
+                $errors[] = "Faltan las credenciales de Pizzalog en config.php.";
+            } else {
+                try {
+                    $cRes = rrbbSyncAllCombosToPizzalog($pdo, $config ?? null);
+                    if (!empty($cRes['ok'])) {
+                        $success[] = "Sincronización de combos con Pizzalog finalizada: {$cRes['created']} creados, {$cRes['updated']} actualizados.";
+                    } else {
+                        $errors[] = "Sincronización de combos con errores: {$cRes['created']} creados, {$cRes['updated']} actualizados, {$cRes['failed']} con error.";
+                    }
+                } catch (Throwable $plErr) {
+                    error_log('editor combos_sync_pizzalog: ' . $plErr->getMessage());
+                    $errors[] = 'No se pudieron sincronizar los combos en Pizzalog: ' . $plErr->getMessage();
+                }
             }
 
         } elseif ($action === 'weekly_board_save_vegetarian') {
@@ -1930,7 +2058,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                         $failed++;
                     }
                 }
-                $success[] = "Sincronización con Pizzalog finalizada: {$created} creados, {$updated} actualizados" . ($failed > 0 ? ", {$failed} con error." : ".");
+                $comboSummary = '';
+                try {
+                    $cRes = rrbbSyncAllCombosToPizzalog($pdo, $config ?? null, $cachedCats, $cachedProds);
+                    if (empty($cRes['skipped']) && (int)($cRes['total'] ?? 0) > 0) {
+                        $comboSummary = " Combos: {$cRes['created']} creados, {$cRes['updated']} actualizados" . ((int)($cRes['failed'] ?? 0) > 0 ? ", {$cRes['failed']} con error." : ".");
+                    }
+                } catch (Throwable $plErr) {
+                    error_log('editor sync_all_to_pizzalog combos: ' . $plErr->getMessage());
+                    $comboSummary = ' (Aviso combos: no se pudieron sincronizar.)';
+                }
+                $success[] = "Sincronización con Pizzalog finalizada: {$created} productos creados, {$updated} actualizados" . ($failed > 0 ? ", {$failed} con error." : ".") . $comboSummary;
             }
 
         } elseif ($action === 'update_item') {
@@ -2053,6 +2191,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $updSets[] = 'no_delivery = ?';
                 $updVals[] = $no_delivery;
             }
+            $prevCatId = 0;
+            $prevWasWeekly = false;
+            try {
+                $stPrevItem = $pdo->prepare("SELECT category_id, is_weekly_special FROM menu_items WHERE id = ? LIMIT 1");
+                $stPrevItem->execute([$id]);
+                $prevItemRow = $stPrevItem->fetch(PDO::FETCH_ASSOC);
+                if (is_array($prevItemRow)) {
+                    $prevCatId = (int)($prevItemRow['category_id'] ?? 0);
+                    $prevWasWeekly = !empty($prevItemRow['is_weekly_special']);
+                }
+            } catch (Throwable $e) {}
+
             $updVals[] = $id;
             $stmt = $pdo->prepare("UPDATE menu_items SET " . implode(', ', $updSets) . " WHERE id = ?");
             $stmt->execute($updVals);
@@ -2155,6 +2305,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 } elseif (empty($plSync['skipped']) && !empty($plSync['error'])) {
                     $plNote = ' (Aviso Pizzalog: ' . $plSync['error'] . ')';
                 }
+                rrbbSyncCombosAffectedByItemsToPizzalog(
+                    $pdo,
+                    $config ?? null,
+                    [$id],
+                    $prevWasWeekly || !empty($is_weekly_special),
+                    array_values(array_unique(array_filter([$prevCatId, $category_id])))
+                );
             } catch (Throwable $plErr) {
                 error_log('editor update_item pizzalog sync: ' . $plErr->getMessage());
             }
@@ -2268,7 +2425,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 
         } elseif ($action === 'bulk_update_prices') {
             if (!empty($_POST['prices']) && is_array($_POST['prices'])) {
+                $changedItemIds = [];
+                $changedCatIds  = [];
                 if (!empty($_POST['delete_ids']) && is_array($_POST['delete_ids'])) {
+                    $del_meta = $pdo->prepare("SELECT category_id FROM menu_items WHERE id = ? LIMIT 1");
                     $del_sub  = $pdo->prepare("DELETE FROM menu_item_subproducts WHERE parent_item_id = ? OR sub_item_id = ?");
                     $del_var  = $pdo->prepare("DELETE FROM menu_item_variants WHERE item_id = ?");
                     $del_item = $pdo->prepare("DELETE FROM menu_items WHERE id = ?");
@@ -2276,6 +2436,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     foreach ($_POST['delete_ids'] as $del_id) {
                         $del_id = (int)$del_id;
                         if ($del_id > 0) {
+                            $del_meta->execute([$del_id]);
+                            $delCatId = (int)($del_meta->fetchColumn() ?: 0);
+                            if ($delCatId > 0) $changedCatIds[] = $delCatId;
+                            $changedItemIds[] = $del_id;
                             $del_sub->execute([$del_id, $del_id]);
                             $del_var->execute([$del_id]);
                             $del_item->execute([$del_id]);
@@ -2309,7 +2473,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                     } else {
                         $stmt->execute([$price_val, $item_id]);
                     }
+                    $changedItemIds[] = $item_id;
                     $updated++;
+                }
+                if (!empty($changedItemIds)) {
+                    try {
+                        rrbbSyncCombosAffectedByItemsToPizzalog(
+                            $pdo,
+                            $config ?? null,
+                            array_values(array_unique($changedItemIds)),
+                            true,
+                            array_values(array_unique($changedCatIds))
+                        );
+                    } catch (Throwable $plErr) {
+                        error_log('editor bulk_update_prices pizzalog combos sync: ' . $plErr->getMessage());
+                    }
                 }
                 $msg = "Precios actualizados correctamente ({$updated} productos).";
                 if ($clearedOffers > 0) {
@@ -2325,10 +2503,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $id = (int)($_POST['id'] ?? 0);
             if ($id <= 0) { echo json_encode(['ok' => false, 'error' => 'ID inválido']); exit; }
             $pdo->prepare("UPDATE menu_items SET is_visible = NOT is_visible WHERE id = ?")->execute([$id]);
-            $stVis = $pdo->prepare("SELECT is_visible FROM menu_items WHERE id = ?");
+            $stVis = $pdo->prepare("SELECT is_visible, category_id, is_weekly_special FROM menu_items WHERE id = ?");
             $stVis->execute([$id]);
+            $visRow = $stVis->fetch(PDO::FETCH_ASSOC) ?: [];
+            $newVisible = !empty($visRow['is_visible']);
+            $visCatId   = (int)($visRow['category_id'] ?? 0);
+            $visWeekly  = !empty($visRow['is_weekly_special']);
+            try {
+                rrbbSetPizzalogAvailability($pdo, $config ?? null, $id, $newVisible);
+                rrbbSyncCombosAffectedByItemsToPizzalog(
+                    $pdo,
+                    $config ?? null,
+                    [$id],
+                    $visWeekly,
+                    $visCatId > 0 ? [$visCatId] : []
+                );
+            } catch (Throwable $plErr) {
+                error_log('editor toggle_visibility pizzalog sync: ' . $plErr->getMessage());
+            }
             touchSeoLastmod($pdo, rrbbItemSection($pdo, $id));
-            echo json_encode(['ok' => true, 'is_visible' => (bool)$stVis->fetchColumn()]);
+            echo json_encode(['ok' => true, 'is_visible' => $newVisible]);
             exit;
 
         } elseif ($action === 'reorder_items' || $action === 'update_order') {
@@ -2742,8 +2936,9 @@ $mp_token_preview    = $mp_cfg['has_token']      ? (substr($mp_cfg['access_token
 $mp_pubkey_preview   = $mp_cfg['has_public_key'] ? (substr($mp_cfg['public_key'],   0, 12) . '••••••••') : '';
 
 $deepseek_cfg  = rrbbGetDeepSeekConfig(isset($config) && is_array($config) ? $config : null);
-$pizzalog_cfg  = rrbbGetPizzalogConfig(isset($config) && is_array($config) ? $config : null);
-$pizzalog_map  = rrbbPizzalogGetProductMap($pdo);
+$pizzalog_cfg       = rrbbGetPizzalogConfig(isset($config) && is_array($config) ? $config : null);
+$pizzalog_map       = rrbbPizzalogGetProductMap($pdo);
+$pizzalog_combo_map = rrbbPizzalogGetComboMap($pdo);
 $ing_cache_cnt = count(rrbbLoadIngredientCache($pdo));
 
 $weekly_pizza_meta = rrbbGetWeeklyPizzaMeta($pdo);

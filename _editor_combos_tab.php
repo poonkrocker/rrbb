@@ -23,6 +23,8 @@ $__c_sales   = $__c_ctx['sales_insights'] ?? [];
 $__c_orders  = (int)($__c_sales['order_count'] ?? 0);
 $__c_avg_tkt = (float)($__c_sales['avg_ticket'] ?? 0);
 $__c_weekly  = $__c_ctx['weekly_pizza'] ?? null;
+$__c_pl_ready = !empty($pizzalog_cfg['is_ready']);
+$__c_pl_map   = is_array($pizzalog_combo_map ?? null) ? $pizzalog_combo_map : [];
 
 $__c_categories_js = array_values(array_map(static fn(array $c): array => [
     'id'    => (int)$c['id'],
@@ -395,7 +397,28 @@ $__fmt_combo_ars = static function ($amount): string {
 
     <!-- 4. Combos guardados -->
     <section class="cb-card" aria-labelledby="cb-saved-heading">
-        <h3 id="cb-saved-heading">4. Combos guardados (<?php echo count($__c_list); ?>)</h3>
+        <?php
+        $__c_pl_linked_cnt = 0;
+        foreach ($__c_list as $__tmpC) {
+            if (isset($__c_pl_map[(string)(int)$__tmpC['id']])) {
+                $__c_pl_linked_cnt++;
+            }
+        }
+        ?>
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;">
+            <h3 id="cb-saved-heading" style="margin:0;">4. Combos guardados (<?php echo count($__c_list); ?>)</h3>
+            <?php if ($__c_pl_ready): ?>
+                <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
+                    <span class="cb-pill cb-pill--ok">🍕 Pizzalog sync activo · <?php echo $__c_pl_linked_cnt; ?>/<?php echo count($__c_list); ?> vinculados</span>
+                    <form method="POST" action="editor.php?tab=combos" style="margin:0;">
+                        <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($__c_csrf, ENT_QUOTES, 'UTF-8'); ?>">
+                        <input type="hidden" name="action" value="combos_sync_pizzalog">
+                        <input type="hidden" name="active_tab" value="combos">
+                        <button type="submit" class="cb-btn cb-btn--blue cb-btn--sm">🔄 Sincronizar combos en Pizzalog</button>
+                    </form>
+                </div>
+            <?php endif; ?>
+        </div>
         <?php if (empty($__c_list)): ?>
             <p class="cb-hint">Todavía no creaste combos. Probá el <strong>Creador automático</strong> arriba o armá uno manualmente.</p>
         <?php else: ?>
@@ -405,6 +428,8 @@ $__fmt_combo_ars = static function ($amount): string {
                     $__active = !empty($__c['is_active']);
                     $__avail  = !empty($__c['available']);
                     $__reasons = is_array($__c['unavailable_reasons'] ?? null) ? $__c['unavailable_reasons'] : [];
+                    $__eff_pl_avail = !empty($__c_cfg['enabled']) && $__active && ($__avail || empty($__c_cfg['auto_hide_unavailable'])) && (float)($__c['combo_price'] ?? 0) > 0;
+                    $__pl_linked_here = isset($__c_pl_map[(string)$__cid]);
                 ?>
                 <article class="cb-saved-item<?php echo ($__active && !$__avail) ? ' is-unavailable' : ''; ?>">
                     <div class="cb-saved-main">
@@ -416,6 +441,15 @@ $__fmt_combo_ars = static function ($amount): string {
                                 <span class="cb-pill cb-pill--warn">⚠ Oculto automáticamente</span>
                             <?php else: ?>
                                 <span class="cb-pill">Borrador</span>
+                            <?php endif; ?>
+                            <?php if ($__c_pl_ready): ?>
+                                <?php if (!$__pl_linked_here): ?>
+                                    <span class="cb-pill">🍕 Sin sincronizar</span>
+                                <?php elseif ($__eff_pl_avail): ?>
+                                    <span class="cb-pill cb-pill--ok">🍕 Pizzalog: Disponible</span>
+                                <?php else: ?>
+                                    <span class="cb-pill cb-pill--warn">🍕 Pizzalog: No disponible</span>
+                                <?php endif; ?>
                             <?php endif; ?>
                             <?php if ((int)$__c['effective_discount_percent'] > 0): ?>
                                 <span class="cb-pill cb-pill--err">-<?php echo (int)$__c['effective_discount_percent']; ?>% OFF</span>
@@ -1030,9 +1064,12 @@ $__fmt_combo_ars = static function ($amount): string {
                             throw new Error((data && data.error) || 'No se pudo guardar.');
                         }
                         card.classList.add('is-saved');
-                        msgEl.textContent = active
+                        const plNote = (data.pizzalog_sync && data.pizzalog_sync.ok && !data.pizzalog_sync.skipped)
+                            ? ' · Sincronizado en Pizzalog.'
+                            : '';
+                        msgEl.textContent = (active
                             ? '✓ Guardado y publicado. Recargá la pestaña para verlo en la lista.'
-                            : '✓ Guardado como borrador. Recargá la pestaña para verlo en la lista.';
+                            : '✓ Guardado como borrador. Recargá la pestaña para verlo en la lista.') + plNote;
                         msgEl.style.color = '#166534';
                     } catch (err) {
                         msgEl.textContent = err.message || 'Error al guardar.';
