@@ -66,6 +66,34 @@ rrbb_test_assert(strpos($noDelivHtml, 'data-no-delivery="true"') !== false, 'no_
 rrbb_test_assert(strpos($noDelivHtml, 'store-nodelivery-note') !== false, 'no_delivery item must render pill note');
 rrbb_test_assert(strpos($noDelivHtml, 'No requiere retiro ni envío') !== false, 'no_delivery item note copy missing');
 
+// 1b. Full product detail payload, trigger button, explicit + Agregar handler, and native dialog markup
+$longDesc = "Primera línea con detalle completo.\nSegunda línea con medidas, materiales y cuidado.\nTercera línea que supera el clamp visual de la tarjeta.";
+$detailCardHtml = $renderCard([
+    'id'                => 999004,
+    'name'              => 'Camiseta Edición Limitada',
+    'description'       => $longDesc,
+    'price'             => 28000,
+    'secondary_price'   => 3,
+    'image_url'         => 'https://arrabbiata.com.ar/Uploads/Img005.webp',
+    'is_weekly_special' => 0,
+    'no_delivery'       => 0,
+]);
+rrbb_test_assert(strpos($detailCardHtml, 'store-detail-trigger') !== false, 'Store card must render .store-detail-trigger button');
+rrbb_test_assert(strpos($detailCardHtml, 'incrementStoreCardItem(this.closest(\'.store-card\'));">+ Agregar</button>') !== false, '+ Agregar button must invoke incrementStoreCardItem explicitly');
+rrbb_test_assert(preg_match('/data-store-product="([^"]+)"/', $detailCardHtml, $mProd) === 1, 'Store card must emit data-store-product attribute');
+$decodedProd = json_decode(html_entity_decode($mProd[1], ENT_QUOTES, 'UTF-8'), true);
+rrbb_test_assert(is_array($decodedProd), 'data-store-product must be valid JSON');
+rrbb_test_assert_equals($longDesc, $decodedProd['description'] ?? null, 'data-store-product must preserve full untruncated description');
+rrbb_test_assert_equals(3, $decodedProd['stockLeft'] ?? null, 'data-store-product must include stockLeft');
+
+$storeCartSrc = (string)file_get_contents(RRBB_ROOT . '/_store_cart.php');
+rrbb_test_assert(preg_match('/<dialog\s+id="storeProductDialog"[^>]*>/', $storeCartSrc, $mDlg) === 1, '_store_cart.php must define native <dialog id="storeProductDialog">');
+rrbb_test_assert(strpos($mDlg[0], 'closedby="any"') !== false, 'storeProductDialog must declare closedby="any"');
+rrbb_test_assert(strpos($mDlg[0], 'role="dialog"') === false, 'Native <dialog> must not duplicate role="dialog"');
+rrbb_test_assert(strpos($mDlg[0], 'aria-modal') === false, 'Native <dialog> must not duplicate aria-modal');
+rrbb_test_assert(strpos($storeCartSrc, 'openStoreProductDetail(card);') !== false, 'Store card click handler must open product detail dialog');
+rrbb_test_assert(strpos($storeCartSrc, "const card = e.target.closest('.store-card');\n        if (!card) return;\n        openStoreProductDetail(card);") !== false, 'Store card tap must open detail instead of adding directly to cart');
+
 // ── 2. End-to-end checkout scenarios: retiro, envio, sin_entrega, and mixed cart ──
 $tiendaCatId   = (int)$pdo->query("SELECT id FROM categories WHERE LOWER(name) LIKE '%tienda%' LIMIT 1")->fetchColumn();
 $createdCatId  = 0;

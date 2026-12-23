@@ -47,6 +47,36 @@ $featured_ribbon_text = $has_featured_ribbon
     ? (trim((string)($item['weekly_special_text'] ?? '')) ?: '¡Destacado!')
     : '';
 $__store_ribbon_txt   = !$soldout ? (string)($store_discount['ribbon_text'] ?? '') : '';
+
+$store_product_variants_payload = [];
+foreach ($item_variants as $__sv) {
+    $__svCmp = rrbbResolveVariantComparePrice($__sv, $item, $item_variants);
+    $store_product_variants_payload[] = [
+        'id'           => (int)$__sv['id'],
+        'name'         => (string)($__sv['name'] ?? ''),
+        'description'  => (string)($__sv['description'] ?? ''),
+        'price'        => (float)($__sv['price'] ?? 0),
+        'comparePrice' => $__svCmp !== null ? (float)$__svCmp : null,
+    ];
+}
+$store_product_payload = [
+    'id'           => (int)$item['id'],
+    'anchor'       => $prodAnchor,
+    'category'     => trim((string)($category['name'] ?? 'Tienda')),
+    'name'         => (string)($item['name'] ?? ''),
+    'description'  => (string)($item['description'] ?? ''),
+    'image'        => $imgUrl,
+    'srcset'       => (string)($__img_meta['srcset'] ?? ''),
+    'alt'          => $imgAlt,
+    'price'        => (float)($item['price'] ?? 0),
+    'comparePrice' => $store_base_compare !== null ? (float)$store_base_compare : null,
+    'soldout'      => $soldout,
+    'stockLeft'    => $stock_left,
+    'noDelivery'   => $no_delivery,
+    'featuredText' => $has_featured_ribbon ? $featured_ribbon_text : '',
+    'variants'     => $store_product_variants_payload,
+];
+$store_product_json = (string)json_encode($store_product_payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 ?>
 <article id="<?php echo htmlspecialchars($prodAnchor, ENT_QUOTES, 'UTF-8'); ?>"
          class="pizza-item store-card <?php echo $soldout ? 'store-soldout' : ''; ?> <?php echo $has_variants ? 'has-variants' : ''; ?> <?php echo $has_featured_ribbon ? 'is-pizza-semana' : ''; ?>"
@@ -56,7 +86,8 @@ $__store_ribbon_txt   = !$soldout ? (string)($store_discount['ribbon_text'] ?? '
          data-item-compare-price="<?php echo $store_base_compare !== null ? (float)$store_base_compare : ''; ?>"
          data-item-image="<?php echo htmlspecialchars($imgUrl, ENT_QUOTES, 'UTF-8'); ?>"
          data-has-variants="<?php echo $has_variants ? 'true' : 'false'; ?>"
-         data-no-delivery="<?php echo $no_delivery ? 'true' : 'false'; ?>">
+         data-no-delivery="<?php echo $no_delivery ? 'true' : 'false'; ?>"
+         data-store-product="<?php echo htmlspecialchars($store_product_json, ENT_QUOTES, 'UTF-8'); ?>">
 
     <div class="added-toast" aria-live="polite">✓ Agregado</div>
 
@@ -101,6 +132,12 @@ $__store_ribbon_txt   = !$soldout ? (string)($store_discount['ribbon_text'] ?? '
             <?php if ($stock_left !== null && $stock_left <= 5): ?>
                 <span class="store-stock-note">Quedan <?php echo $stock_left; ?> en stock</span>
             <?php endif; ?>
+            <button type="button"
+                    class="store-detail-trigger"
+                    onclick="event.stopPropagation(); openStoreProductDetail(this.closest('.store-card'));"
+                    aria-label="Ver ficha completa de <?php echo htmlspecialchars((string)$item['name'], ENT_QUOTES, 'UTF-8'); ?>">
+                Ver ficha <span aria-hidden="true">→</span>
+            </button>
         </div>
     </div>
 
@@ -137,7 +174,7 @@ $__store_ribbon_txt   = !$soldout ? (string)($store_discount['ribbon_text'] ?? '
             </div>
             <div class="card-cta-group">
                 <?php if (!$soldout): ?>
-                    <button type="button" class="store-add-btn">+ Agregar</button>
+                    <button type="button" class="store-add-btn" onclick="event.stopPropagation(); incrementStoreCardItem(this.closest('.store-card'));">+ Agregar</button>
                 <?php endif; ?>
             </div>
         </div>
@@ -156,7 +193,7 @@ $__store_ribbon_txt   = !$soldout ? (string)($store_discount['ribbon_text'] ?? '
                         <span class="card-step-qty">0</span>
                         <button type="button" class="card-step-btn" onclick="event.stopPropagation(); incrementStoreCardItem(this.closest('.store-card'))" aria-label="Agregar otra unidad">+</button>
                     </div>
-                    <button type="button" class="store-add-btn">+ Agregar</button>
+                    <button type="button" class="store-add-btn" onclick="event.stopPropagation(); incrementStoreCardItem(this.closest('.store-card'));">+ Agregar</button>
                 <?php endif; ?>
             </div>
         </div>
