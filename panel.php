@@ -880,21 +880,25 @@ $extrasAttachPct = $kpi['pedidos'] > 0 ? ($ordersWithExtras / $kpi['pedidos']) *
 
     .search-input{padding:6px 12px;border:1.5px solid var(--ocre-d);border-radius:6px;font-size:.85rem;font-family:inherit;min-width:220px}
 </style>
+<link rel="stylesheet" href="admin.css?v=1">
 </head>
-<body>
-    <div class="topbar">
-        <h1>📊 Estadísticas Comerciales — Arrabbiata</h1>
-        <nav>
-            <a href="<?php echo htmlspecialchars(filterUrl(['export' => 'csv']), ENT_QUOTES, 'UTF-8'); ?>" class="btn-csv">⬇ Exportar Pedidos CSV</a>
-            <a href="panel_archivo.php">📚 Estadísticas del Archivo</a>
-            <a href="panel_concurso.php">🍕 Archivo «Armá tu pizza»</a>
-            <a href="panel_pizzas_semana.php">📅 Pizzas de la semana (calendario)</a>
-            <a href="editor.php">← Editor de Carta</a>
-            <a href="logout.php">Salir</a>
-        </nav>
-    </div>
+<body class="rrbb-admin-body rrbb-admin-stats">
+    <?php
+    $admin_nav_section = 'stats';
+    $admin_nav_sub     = 'comercial';
+    $admin_nav_actions = [
+        ['href' => filterUrl(['export' => 'csv']), 'label' => '⬇ Exportar CSV', 'class' => 'rrbb-sub-btn--green'],
+    ];
+    include __DIR__ . '/_admin_header.php';
+    ?>
 
     <div class="wrap">
+        <div class="rrbb-page-head">
+            <div>
+                <h1>Estadísticas Comerciales</h1>
+                <p class="rrbb-page-head__sub">Rango activo: <?php echo htmlspecialchars($sinceDt->format('d/m/Y'), ENT_QUOTES, 'UTF-8'); ?> al <?php echo htmlspecialchars($untilDt->format('d/m/Y'), ENT_QUOTES, 'UTF-8'); ?> · Embudo, ventas y atribución.</p>
+            </div>
+        </div>
         <div class="disclaimer">
             <div>
                 Comparativa automática contra los <b><?php echo (int)round($periodSeconds / 86400); ?> días previos</b> (<?php echo $prevSinceDt->format('d/m'); ?> al <?php echo $prevUntilDt->format('d/m'); ?>).
@@ -1577,7 +1581,7 @@ $extrasAttachPct = $kpi['pedidos'] > 0 ? ($ordersWithExtras / $kpi['pedidos']) *
                     <input type="search" id="orderSearch" class="search-input" placeholder="🔍 Buscar por código, pizza, pago, horario...">
                 </div>
                 <?php if ($recentOrders): ?>
-                <div style="overflow-x:auto">
+                <div class="table-scroll" tabindex="0" role="region" aria-label="Últimos pedidos">
                     <table class="data-table" id="ordersTable">
                         <thead>
                             <tr>

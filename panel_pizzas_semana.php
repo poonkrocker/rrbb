@@ -173,10 +173,25 @@ td img{width:46px;height:46px;object-fit:cover;border-radius:6px}
 dialog{border:0;border-radius:12px;padding:20px;max-width:480px;width:92%;margin:auto}dialog::backdrop{background:#0008}
 dialog img{width:100%;border-radius:8px;margin-bottom:10px}
 .hide{display:none}
-</style></head><body>
-<div class="topbar"><strong>🍕 Pizzas de la semana <?= $year ?></strong>
-<nav><a href="panel.php">← Panel</a><a href="editor.php">Editor</a></nav></div>
+</style>
+<link rel="stylesheet" href="admin.css?v=1">
+</head>
+<body class="rrbb-admin-body rrbb-admin-stats">
+<?php
+$admin_nav_section = 'stats';
+$admin_nav_sub     = 'calendario';
+$admin_nav_actions = [
+    ['href' => 'editor.php?tab=semanales', 'label' => '✏️ Editor Semanales'],
+];
+include __DIR__ . '/_admin_header.php';
+?>
 <main>
+<div class="rrbb-page-head">
+    <div>
+        <h1>Pizzas de la semana <?= (int)$year ?></h1>
+        <p class="rrbb-page-head__sub">Calendario semanal, faltantes e importación rápida al catálogo.</p>
+    </div>
+</div>
 <?php foreach ($flash as $m): ?><div class="msg"><?= $h($m) ?></div><?php endforeach; ?>
 <?php foreach ($errors as $m): ?><div class="msg err"><?= $h($m) ?></div><?php endforeach; ?>
 
@@ -222,6 +237,7 @@ dialog img{width:100%;border-radius:8px;margin-bottom:10px}
 </section>
 
 <section id="list" class="hide">
+<div class="table-scroll" tabindex="0" role="region" aria-label="Listado de pizzas de la semana">
 <table><thead><tr><th>#</th><th>Semana</th><th></th><th>Pizza</th><th>Ingredientes</th><th class="num">Precio</th><th>Estado</th></tr></thead><tbody>
 <?php foreach ($weeks as $w): $rows = $w['items'] ?: [null]; foreach ($rows as $it): ?>
 <tr class="<?= $w['items'] ? '' : $w['status'] ?>" data-st="<?= $w['status'] ?>">
@@ -242,6 +258,7 @@ dialog img{width:100%;border-radius:8px;margin-bottom:10px}
 </tr>
 <?php endforeach; endforeach; ?>
 </tbody></table>
+</div>
 </section>
 </main>
 

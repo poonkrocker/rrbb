@@ -235,19 +235,26 @@ $jsonFlags   = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP;
     .footnote{margin-top:10px;font-size:.78rem;color:#7a6a54;line-height:1.45}
     .table-scroll{overflow-x:auto}
 </style>
+<link rel="stylesheet" href="admin.css?v=1">
 </head>
-<body>
-    <div class="topbar">
-        <h1>📚 Estadísticas del Archivo — Pizzas de la Semana</h1>
-        <nav>
-            <a href="<?php echo $h($basePrefix . 'archivo'); ?>" target="_blank" rel="noopener">👁️ Ver /archivo</a>
-            <a href="editor.php?tab=semanales">📅 Editor Semanales</a>
-            <a href="panel.php">← Panel Comercial</a>
-            <a href="logout.php">Salir</a>
-        </nav>
-    </div>
+<body class="rrbb-admin-body rrbb-admin-stats">
+    <?php
+    $admin_nav_section = 'stats';
+    $admin_nav_sub     = 'archivo';
+    $admin_nav_actions = [
+        ['href' => $basePrefix . 'archivo', 'label' => '👁️ Ver /archivo', 'target' => '_blank'],
+        ['href' => 'editor.php?tab=semanales', 'label' => '✏️ Editar Semanales'],
+    ];
+    include __DIR__ . '/_admin_header.php';
+    ?>
 
     <div class="wrap">
+        <div class="rrbb-page-head">
+            <div>
+                <h1>Estadísticas del Archivo</h1>
+                <p class="rrbb-page-head__sub">Rendimiento histórico de Pizzas de la Semana, vistas rápidas y filtros más usados.</p>
+            </div>
+        </div>
         <div class="disclaimer">
             <div>
                 <?php if ($rangePreset === 'all'): ?>

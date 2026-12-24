@@ -1,0 +1,760 @@
+/* ==========================================================================
+   ARRABBIATA — admin.css
+   Sistema visual compartido entre Editor (editor.php) y Paneles de
+   Estadísticas (panel.php, panel_archivo.php, panel_concurso.php,
+   panel_pizzas_semana.php).
+   Sin resets globales `*` para no interferir con Cropper.js / Chart.js / SortableJS.
+   ========================================================================== */
+
+@font-face {
+  font-family: 'Alberdini';
+  src: url('rrbb.woff2') format('woff2'), url('rrbb.woff') format('woff');
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  /* Tier 1 & 2: Marca Arrabbiata (con alias heredados para retrocompatibilidad) */
+  --rojo: #CC1414;
+  --rojo-d: #A50E0E;
+  --rojo-f: #D73828;
+  --rojo-soft: #FDECEC;
+
+  --marron: #2B1A0A;
+  --marron-soft: #4B3520;
+  --ink-muted: #6E5B45;
+
+  --crema: #F3EAD8;
+  --blanco: #FFFFFF;
+  --ocre: #DFCFAF;
+  --ocre-d: #C6AD7E;
+  --amarillo: #FDB740;
+  --dorado: #FDB740;
+  --oro: #FDB740;
+
+  --azul: #1A5FBF;
+  --azul-elec: #1A5FBF;
+  --azul-barra: #2F7BD6;
+  --azul-barra-d: #1A5FAA;
+  --azul-soft: #EEF4FF;
+
+  --verde: #15803D;
+  --verde-wa: #25D366;
+  --verde-wa-d: #128C7E;
+
+  /* Tier 3: Tokens semánticos de administración */
+  --admin-bg: #F3EAD8;
+  --admin-surface: #FFFFFF;
+  --admin-surface-soft: #FAF6EE;
+  --admin-border: #DFCFAF;
+  --admin-border-strong: #C6AD7E;
+  --admin-line-subtle: #EFE3CD;
+  --admin-shadow-sm: 0 1px 2px rgba(43, 26, 10, 0.05), 0 4px 14px rgba(43, 26, 10, 0.06);
+  --admin-shadow-md: 0 6px 20px rgba(43, 26, 10, 0.10);
+  --admin-radius: 12px;
+  --admin-radius-sm: 8px;
+  --admin-max-w: 1240px;
+
+  --font-display: 'Alberdini', 'DM Serif Display', Georgia, serif;
+  --font-body: 'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
+}
+
+/* Base compartida */
+body.rrbb-admin-body {
+  margin: 0;
+  padding: 0 0 64px;
+  background: var(--admin-bg);
+  color: var(--marron);
+  font-family: var(--font-body);
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+body.rrbb-admin-body :where(a, button, summary, input, select, textarea):focus-visible {
+  outline: 2.5px solid var(--azul-elec);
+  outline-offset: 2px;
+}
+
+/* ── Cabecera principal unificada (Editor ↔ Estadísticas) ───────────────── */
+.rrbb-admin-header {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 9000;
+  background: var(--marron);
+  color: #FFFFFF;
+  border-block-end: 3px solid var(--rojo);
+  box-shadow: 0 2px 10px rgba(43, 26, 10, 0.18);
+}
+
+.rrbb-admin-header__inner {
+  max-inline-size: var(--admin-max-w);
+  margin-inline: auto;
+  padding: 10px 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.rrbb-admin-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: #FFFFFF;
+  text-decoration: none;
+  flex-shrink: 0;
+}
+
+.rrbb-admin-brand img {
+  inline-size: 30px;
+  block-size: 30px;
+  border-radius: 7px;
+  object-fit: cover;
+  border: 1.5px solid rgba(255, 255, 255, 0.25);
+  background: #FFFFFF;
+}
+
+.rrbb-admin-brand__name {
+  font-family: var(--font-display);
+  font-size: 1.48rem;
+  font-weight: normal;
+  letter-spacing: 0.03em;
+  line-height: 1;
+  color: #FFF8EB;
+}
+
+.rrbb-env-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--amarillo);
+  color: var(--marron);
+  font-family: var(--font-body);
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  line-height: 1.3;
+}
+
+.rrbb-workspace-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.10);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.rrbb-workspace-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 7px;
+  color: rgba(255, 248, 235, 0.88);
+  font-size: 0.88rem;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.rrbb-workspace-link:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #FFFFFF;
+}
+
+.rrbb-workspace-link[aria-current="page"] {
+  background: var(--rojo);
+  color: #FFFFFF;
+  font-weight: 700;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+}
+
+.rrbb-admin-utils {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rrbb-util-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 248, 235, 0.90);
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.rrbb-util-link:hover {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.40);
+  color: #FFFFFF;
+}
+
+.rrbb-util-link--logout {
+  border-color: rgba(253, 183, 64, 0.40);
+  color: #FDE7BD;
+}
+
+.rrbb-util-link--logout:hover {
+  background: var(--rojo);
+  border-color: var(--rojo);
+  color: #FFFFFF;
+}
+
+/* ── Sub-navegación contextual (Tabs del workspace) ─────────────────────── */
+.rrbb-admin-subnav {
+  background: var(--admin-surface);
+  border-block-end: 1.5px solid var(--admin-border);
+  box-shadow: 0 1px 3px rgba(43, 26, 10, 0.04);
+}
+
+.rrbb-admin-subnav__inner {
+  max-inline-size: var(--admin-max-w);
+  margin-inline: auto;
+  padding: 0 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.rrbb-subnav-list {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
+}
+
+.rrbb-subnav-link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 14px;
+  color: var(--ink-muted);
+  font-size: 0.88rem;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  border-block-end: 3px solid transparent;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.rrbb-subnav-link:hover {
+  color: var(--marron);
+  background: var(--admin-surface-soft);
+}
+
+.rrbb-subnav-link[aria-current="page"] {
+  color: var(--rojo);
+  font-weight: 700;
+  background: linear-gradient(to top, rgba(204, 20, 20, 0.06), transparent 65%);
+  border-block-end-color: var(--rojo);
+}
+
+.rrbb-nav-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 19px;
+  block-size: 19px;
+  padding-inline: 5px;
+  border-radius: 999px;
+  background: var(--rojo);
+  color: #FFFFFF;
+  font-size: 0.7rem;
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.rrbb-subnav-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-block: 7px;
+}
+
+.rrbb-sub-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: var(--admin-radius-sm);
+  border: 1.5px solid var(--admin-border-strong);
+  background: var(--admin-surface-soft);
+  color: var(--marron);
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.rrbb-sub-btn:hover {
+  background: var(--admin-border);
+  border-color: var(--marron);
+  color: var(--marron);
+}
+
+.rrbb-sub-btn--green {
+  background: var(--verde);
+  border-color: #14532D;
+  color: #FFFFFF;
+}
+
+.rrbb-sub-btn--green:hover {
+  background: #166534;
+  border-color: #14532D;
+  color: #FFFFFF;
+}
+
+/* ── Encabezado de página compartido ────────────────────────────────────── */
+.rrbb-page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-block-end: 18px;
+  padding-block-end: 12px;
+  border-block-end: 1.5px solid var(--admin-border);
+}
+
+.rrbb-page-head h1,
+.rrbb-page-head h2 {
+  margin: 0 !important;
+  text-align: start !important;
+  font-family: var(--font-display) !important;
+  font-size: clamp(1.7rem, 2.4vw, 2.15rem) !important;
+  font-weight: normal !important;
+  color: var(--rojo) !important;
+  text-shadow: none !important;
+  letter-spacing: 0.02em;
+  line-height: 1.08;
+}
+
+.rrbb-page-head__sub {
+  margin: 4px 0 0;
+  font-size: 0.88rem;
+  color: var(--ink-muted);
+  line-height: 1.4;
+}
+
+/* ── Armonización de paneles de Estadísticas ────────────────────────────── */
+body.rrbb-admin-stats .wrap,
+body.rrbb-admin-stats main {
+  max-inline-size: var(--admin-max-w);
+  margin-inline: auto;
+  padding: 20px 16px 0;
+}
+
+body.rrbb-admin-stats .disclaimer {
+  background: var(--admin-surface);
+  border: 1.5px solid var(--admin-border);
+  border-inline-start: 4px solid var(--azul-elec);
+  border-radius: 10px;
+  padding: 11px 14px;
+  box-shadow: var(--admin-shadow-sm);
+}
+
+body.rrbb-admin-stats .filter-bar,
+body.rrbb-admin-stats .bar {
+  background: var(--admin-surface);
+  border: 1.5px solid var(--admin-border);
+  border-radius: var(--admin-radius);
+  padding: 12px 14px;
+  box-shadow: var(--admin-shadow-sm);
+}
+
+body.rrbb-admin-stats .kpi {
+  background: var(--admin-surface);
+  border: 1.5px solid var(--admin-border);
+  border-block-start: 3.5px solid var(--rojo);
+  border-radius: var(--admin-radius);
+  box-shadow: var(--admin-shadow-sm);
+  font-variant-numeric: tabular-nums;
+  transition: box-shadow 0.16s ease, transform 0.16s ease;
+}
+
+body.rrbb-admin-stats .kpi.good {
+  border-block-start-color: var(--verde);
+}
+
+body.rrbb-admin-stats .kpi.bad {
+  border-block-start-color: var(--rojo);
+}
+
+body.rrbb-admin-stats .kpi:hover {
+  box-shadow: var(--admin-shadow-md);
+  transform: translateY(-1px);
+}
+
+body.rrbb-admin-stats .card {
+  background: var(--admin-surface);
+  border: 1.5px solid var(--admin-border);
+  border-radius: var(--admin-radius);
+  box-shadow: var(--admin-shadow-sm);
+}
+
+body.rrbb-admin-stats .card h2 {
+  color: var(--marron);
+  font-family: var(--font-body);
+  font-weight: 700;
+}
+
+body.rrbb-admin-stats .pill-btn {
+  border: 1.5px solid var(--admin-border-strong);
+  border-radius: 999px;
+  color: var(--marron);
+  background: var(--admin-surface-soft);
+  font-weight: 600;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+body.rrbb-admin-stats .pill-btn:hover {
+  background: var(--azul-soft);
+  border-color: var(--azul-elec);
+  color: var(--azul-elec);
+}
+
+body.rrbb-admin-stats .pill-btn.active {
+  background: var(--azul-elec);
+  border-color: var(--azul-elec);
+  color: #FFFFFF;
+}
+
+body.rrbb-admin-stats .pill-btn.ch.active,
+body.rrbb-admin-stats .pill-btn.src.active {
+  background: var(--rojo);
+  border-color: var(--rojo-d);
+  color: #FFFFFF;
+}
+
+body.rrbb-admin-stats .pill-btn.src {
+  border-color: rgba(204, 20, 20, 0.35);
+  color: var(--rojo);
+}
+
+body.rrbb-admin-stats .pill-btn.src:hover {
+  background: var(--rojo-soft);
+  border-color: var(--rojo);
+}
+
+body.rrbb-admin-stats .custom-dates input[type="date"],
+body.rrbb-admin-stats .search-input,
+body.rrbb-admin-stats .select-input {
+  border: 1.5px solid var(--admin-border-strong);
+  border-radius: var(--admin-radius-sm);
+  background: var(--admin-surface);
+  color: var(--marron);
+}
+
+body.rrbb-admin-stats .data-table th,
+body.rrbb-admin-stats .ing-table th,
+body.rrbb-admin-stats table th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background: var(--admin-surface-soft);
+  border-block-end: 1.5px solid var(--admin-border);
+}
+
+body.rrbb-admin-stats .cell {
+  border: 1.5px solid var(--admin-border);
+  border-radius: 10px;
+  box-shadow: var(--admin-shadow-sm);
+}
+
+/* ── Contenedores de tabla scrolleables accesibles ──────────────────────── */
+.table-scroll,
+.rrbb-table-wrap {
+  overflow-x: auto;
+  max-inline-size: 100%;
+  border-radius: var(--admin-radius-sm);
+}
+
+.table-scroll:focus-visible,
+.rrbb-table-wrap:focus-visible {
+  outline: 2.5px solid var(--azul-elec);
+  outline-offset: 2px;
+}
+
+/* ── Armonización del Editor (editor.php) ───────────────────────────────── */
+body.rrbb-admin-editor .section {
+  background: transparent;
+  padding: 20px 16px 60px;
+  min-block-size: auto;
+}
+
+body.rrbb-admin-editor .editor-container {
+  max-inline-size: var(--admin-max-w);
+  margin-inline: auto;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+body.rrbb-admin-editor .editor-container > details {
+  background: var(--admin-surface);
+  border: 1.5px solid var(--admin-border);
+  border-radius: var(--admin-radius);
+  box-shadow: var(--admin-shadow-sm);
+  margin-block-end: 14px;
+  overflow: hidden;
+}
+
+body.rrbb-admin-editor .editor-container > details > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 18px;
+  background: var(--admin-surface);
+  color: var(--marron);
+  font-family: var(--font-display);
+  font-size: 1.24rem;
+  font-weight: normal;
+  text-transform: none;
+  letter-spacing: 0.02em;
+  border-block-end: 1px solid transparent;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+body.rrbb-admin-editor .editor-container > details > summary::after {
+  content: '▾';
+  font-family: var(--font-body);
+  font-size: 15px;
+  color: var(--ink-muted);
+  margin-inline-start: auto;
+  flex-shrink: 0;
+  transition: transform 0.18s ease, color 0.15s ease;
+}
+
+body.rrbb-admin-editor .editor-container > details > summary:hover {
+  background: var(--admin-surface-soft);
+  color: var(--rojo);
+}
+
+body.rrbb-admin-editor .editor-container > details[open] > summary {
+  background: var(--admin-surface-soft);
+  color: var(--rojo);
+  border-block-end: 1.5px solid var(--admin-border);
+}
+
+body.rrbb-admin-editor .editor-container > details[open] > summary::after {
+  transform: rotate(180deg);
+  color: var(--rojo);
+}
+
+body.rrbb-admin-editor .item-card {
+  background: var(--admin-surface);
+  border: 1.5px solid var(--admin-border);
+  border-radius: 10px;
+  box-shadow: var(--admin-shadow-sm);
+}
+
+body.rrbb-admin-editor .item-card:hover {
+  border-color: var(--admin-border-strong);
+  box-shadow: var(--admin-shadow-md);
+  transform: translateY(-2px);
+}
+
+body.rrbb-admin-editor .editor-form button,
+body.rrbb-admin-editor .modal-form button {
+  border-radius: var(--admin-radius-sm);
+  box-shadow: 0 2px 0 rgba(165, 14, 14, 0.35);
+}
+
+body.rrbb-admin-editor .editor-form button:hover,
+body.rrbb-admin-editor .modal-form button:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 10px rgba(204, 20, 20, 0.22);
+}
+
+body.rrbb-admin-editor .ae-card,
+body.rrbb-admin-editor .ae-details,
+body.rrbb-admin-editor .cb-card,
+body.rrbb-admin-editor .he-card,
+body.rrbb-admin-editor .wk-card {
+  border-color: var(--admin-border) !important;
+  border-width: 1.5px !important;
+  border-radius: var(--admin-radius) !important;
+  box-shadow: var(--admin-shadow-sm) !important;
+}
+
+body.rrbb-admin-editor .ae-header,
+body.rrbb-admin-editor .cb-header,
+body.rrbb-admin-editor .he-header {
+  border-block-end-color: var(--admin-border);
+}
+
+body.rrbb-admin-editor .cb-wrap {
+  max-inline-size: none;
+}
+
+body.rrbb-admin-editor .error,
+body.rrbb-admin-editor .success {
+  border-radius: 10px;
+  border-width: 1.5px;
+  border-inline-start-width: 4px;
+  box-shadow: var(--admin-shadow-sm);
+}
+
+body.rrbb-admin-editor .edit-cat-heading {
+  background: var(--admin-surface-soft);
+  border-inline-start-color: var(--rojo);
+  color: var(--marron);
+}
+
+body.rrbb-admin-editor .edit-cat-heading .cat-count {
+  border-color: var(--admin-border);
+  color: var(--rojo);
+}
+
+body.rrbb-admin-editor .edit-cat-pill {
+  border-color: var(--admin-border-strong);
+  color: var(--marron);
+}
+
+body.rrbb-admin-editor .edit-cat-pill:hover {
+  background: var(--azul-soft);
+  border-color: var(--azul-elec);
+  color: var(--azul-elec);
+}
+
+body.rrbb-admin-editor .edit-cat-pill.active {
+  background: var(--azul-elec);
+  border-color: var(--azul-elec);
+  color: #FFFFFF;
+}
+
+/* ── Selector de origen en Actualizador 1-Click (/rdi ↔ /github) ────────── */
+.deploy-source-switch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-block-end: 10px;
+}
+
+.deploy-source-lbl {
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+  margin-inline-end: 2px;
+}
+
+.deploy-src-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1.5px solid var(--admin-border-strong);
+  background: #FFFFFF;
+  color: var(--marron);
+  font-size: 0.8rem;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-decoration: none;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.deploy-src-pill:hover {
+  background: var(--azul-soft);
+  border-color: var(--azul-elec);
+  color: var(--azul-elec);
+}
+
+.deploy-src-pill.is-active,
+.deploy-src-pill[aria-current="page"] {
+  background: var(--azul-elec);
+  border-color: var(--azul-elec);
+  color: #FFFFFF;
+}
+
+/* ── Responsivo ─────────────────────────────────────────────────────────── */
+@media (max-width: 768px) {
+  .rrbb-admin-header__inner {
+    padding: 8px 12px;
+    gap: 8px;
+  }
+
+  .rrbb-admin-brand__name {
+    font-size: 1.25rem;
+  }
+
+  .rrbb-workspace-nav {
+    order: 3;
+    inline-size: 100%;
+    justify-content: stretch;
+  }
+
+  .rrbb-workspace-link {
+    flex: 1 1 50%;
+    justify-content: center;
+    padding: 7px 10px;
+    font-size: 0.84rem;
+  }
+
+  .rrbb-admin-utils {
+    margin-inline-start: auto;
+  }
+
+  .rrbb-util-link--public {
+    display: none;
+  }
+
+  .rrbb-admin-subnav__inner {
+    padding: 0 10px;
+  }
+
+  .rrbb-subnav-link {
+    padding: 10px 11px;
+    font-size: 0.83rem;
+  }
+
+  .rrbb-subnav-actions {
+    inline-size: 100%;
+    padding: 0 0 8px;
+  }
+
+  body.rrbb-admin-editor .section {
+    padding: 14px 10px 44px;
+  }
+}
+
+/* ── Accesibilidad: movimiento reducido ─────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  body.rrbb-admin-body * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

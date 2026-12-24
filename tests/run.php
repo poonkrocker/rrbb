@@ -55,6 +55,7 @@ $suites = [
     __DIR__ . '/11_product_discount_ribbon_test.php',
     __DIR__ . '/12_archivo_stats_test.php',
     __DIR__ . '/13_pizzalog_combo_sync_test.php',
+    __DIR__ . '/14_rdi_deploy_and_admin_harmony_test.php',
 ];
 
 $passed = 0;

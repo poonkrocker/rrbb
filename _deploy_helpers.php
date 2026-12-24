@@ -12,24 +12,77 @@ if (!defined('RRBB_DEPLOY_MAX_LOG_ENTRIES')) {
 }
 
 /**
- * Resuelve rutas origen/destino de publicación permitiendo override de raíz para tests.
+ * Resuelve rutas origen/destino de publicación permitiendo override de raíz y origen para tests.
  */
-function rrbbResolveDeployPaths(?string $baseDir = null): array {
+function rrbbResolveDeployPaths(?string $baseDir = null, ?string $sourcePreference = null): array {
     $here = $baseDir !== null
         ? rtrim(str_replace('\\', '/', $baseDir), '/')
         : rtrim(str_replace('\\', '/', __DIR__), '/');
 
-    if (strtolower(basename($here)) === 'github') {
-        return [
-            'is_running_in_github' => true,
-            'src'                  => $here,
-            'dst'                  => dirname($here),
-        ];
+    $pref = ($sourcePreference !== null) ? strtolower(trim($sourcePreference)) : null;
+    if ($pref === '') {
+        $pref = null;
     }
+
+    $baseLower    = strtolower(basename($here));
+    $parentDir    = dirname($here);
+    $parentIsProd = ($parentDir !== $here) && is_file($parentDir . '/index.php') && !is_link($parentDir);
+    $hereIsRepoSubdir = in_array($baseLower, ['github', 'rdi'], true)
+        || ($parentIsProd && is_dir($here . '/.git') && !is_link($here . '/.git') && is_file($here . '/index.php'));
+
+    $availableSources = [];
+    if ($hereIsRepoSubdir) {
+        $dst = $parentDir;
+        foreach (['rdi', 'github'] as $candKey) {
+            $candDir = $dst . '/' . $candKey;
+            if (is_dir($candDir) && !is_link($candDir) && is_file($candDir . '/index.php')) {
+                $availableSources[$candKey] = $candDir;
+            }
+        }
+        if (!in_array($baseLower, ['rdi', 'github'], true) && is_file($here . '/index.php') && !is_link($here)) {
+            $availableSources[$baseLower] = $here;
+        }
+
+        if ($pref !== null && isset($availableSources[$pref])) {
+            $sourceKey = $pref;
+        } elseif (isset($availableSources[$baseLower])) {
+            $sourceKey = $baseLower;
+        } elseif (!empty($availableSources)) {
+            $keys      = array_keys($availableSources);
+            $sourceKey = (string)$keys[0];
+        } else {
+            $sourceKey = $baseLower;
+        }
+        $src = $availableSources[$sourceKey] ?? $here;
+    } else {
+        $dst = $here;
+        foreach (['github', 'rdi'] as $candKey) {
+            $candDir = $dst . '/' . $candKey;
+            if (is_dir($candDir) && !is_link($candDir) && is_file($candDir . '/index.php')) {
+                $availableSources[$candKey] = $candDir;
+            }
+        }
+
+        if ($pref !== null && isset($availableSources[$pref])) {
+            $sourceKey = $pref;
+        } elseif (isset($availableSources['github'])) {
+            $sourceKey = 'github';
+        } elseif (isset($availableSources['rdi'])) {
+            $sourceKey = 'rdi';
+        } else {
+            $sourceKey = 'github';
+        }
+        $src = $availableSources[$sourceKey] ?? ($here . '/github');
+    }
+
     return [
-        'is_running_in_github' => false,
-        'src'                  => $here . '/github',
-        'dst'                  => $here,
+        'is_running_in_github' => ($baseLower === 'github'),
+        'is_running_in_rdi'    => ($baseLower === 'rdi'),
+        'source_key'           => $sourceKey,
+        'source_label'         => '/' . $sourceKey,
+        'available_sources'    => $availableSources,
+        'src'                  => $src,
+        'dst'                  => $dst,
     ];
 }
 
@@ -67,7 +120,7 @@ function rrbbAuthorizeDeployAdmin(PDO $pdo, array $session, ?array $config = nul
 }
 
 /**
- * Lee metadata básica de .git en origen (commit hash, fecha, mensaje).
+ * Lee metadata básica de .git en origen (rama, commit hash, fecha, mensaje).
  */
 function rrbbGetGitRepoMeta(string $srcDir): ?array {
     $gitDir = $srcDir . '/.git';
@@ -75,9 +128,18 @@ function rrbbGetGitRepoMeta(string $srcDir): ?array {
         return null;
     }
 
-    $hash = '';
-    $msg  = '';
-    $date = '';
+    $hash   = '';
+    $msg    = '';
+    $date   = '';
+    $branch = '';
+
+    $headFile = $gitDir . '/HEAD';
+    if (is_readable($headFile) && !is_link($headFile)) {
+        $headRaw = trim((string)@file_get_contents($headFile));
+        if (strpos($headRaw, 'ref: refs/heads/') === 0) {
+            $branch = trim(substr($headRaw, strlen('ref: refs/heads/')));
+        }
+    }
 
     $logFile = $gitDir . '/logs/HEAD';
     if (is_readable($logFile) && !is_link($logFile)) {
@@ -94,8 +156,8 @@ function rrbbGetGitRepoMeta(string $srcDir): ?array {
         }
     }
 
-    if ($hash === '' && is_readable($gitDir . '/HEAD') && !is_link($gitDir . '/HEAD')) {
-        $head = trim((string)@file_get_contents($gitDir . '/HEAD'));
+    if ($hash === '' && is_readable($headFile) && !is_link($headFile)) {
+        $head = trim((string)@file_get_contents($headFile));
         if (strpos($head, 'ref: ') === 0) {
             $refName = trim(substr($head, 5));
             if (strpos($refName, '..') === false && preg_match('#^refs/[a-zA-Z0-9/_.-]+$#', $refName)) {
@@ -110,9 +172,10 @@ function rrbbGetGitRepoMeta(string $srcDir): ?array {
     }
 
     return [
-        'hash' => $hash ?: 'sin-hash',
-        'date' => $date,
-        'msg'  => $msg,
+        'branch' => $branch,
+        'hash'   => $hash ?: 'sin-hash',
+        'date'   => $date,
+        'msg'    => $msg,
     ];
 }
 
@@ -271,23 +334,27 @@ function rrbbDeployValidateSourceFile(string $srcReal, string $relPath): void {
 /**
  * Compara archivos desplegables entre /github y destino sin modificar nada.
  */
-function rrbbInspectDeployStatus(?string $baseDir = null): array {
-    $paths  = rrbbResolveDeployPaths($baseDir);
+function rrbbInspectDeployStatus(?string $baseDir = null, ?string $sourcePreference = null): array {
+    $paths  = rrbbResolveDeployPaths($baseDir, $sourcePreference);
     $srcDir = $paths['src'];
     $dstDir = $paths['dst'];
 
     if (!is_dir($srcDir) || is_link($srcDir) || !is_file($srcDir . '/index.php')) {
         return [
-            'available'   => false,
-            'in_github'   => $paths['is_running_in_github'],
-            'src'         => $srcDir,
-            'dst'         => $dstDir,
-            'git'         => null,
-            'candidates'  => [],
-            'pending'     => [],
-            'obsolete'    => [],
-            'rejected'    => [],
-            'total_files' => 0,
+            'available'         => false,
+            'in_github'         => $paths['is_running_in_github'],
+            'in_rdi'            => $paths['is_running_in_rdi'],
+            'source_key'        => $paths['source_key'],
+            'source_label'      => $paths['source_label'],
+            'available_sources' => $paths['available_sources'],
+            'src'               => $srcDir,
+            'dst'               => $dstDir,
+            'git'               => null,
+            'candidates'        => [],
+            'pending'           => [],
+            'obsolete'          => [],
+            'rejected'          => [],
+            'total_files'       => 0,
         ];
     }
 
@@ -370,16 +437,20 @@ function rrbbInspectDeployStatus(?string $baseDir = null): array {
     sort($obsolete);
 
     return [
-        'available'   => true,
-        'in_github'   => $paths['is_running_in_github'],
-        'src'         => $srcDir,
-        'dst'         => $dstDir,
-        'git'         => rrbbGetGitRepoMeta($srcDir),
-        'candidates'  => $candidates,
-        'pending'     => $pending,
-        'obsolete'    => $obsolete,
-        'rejected'    => $rejected,
-        'total_files' => count($candidates),
+        'available'         => true,
+        'in_github'         => $paths['is_running_in_github'],
+        'in_rdi'            => $paths['is_running_in_rdi'],
+        'source_key'        => $paths['source_key'],
+        'source_label'      => $paths['source_label'],
+        'available_sources' => $paths['available_sources'],
+        'src'               => $srcDir,
+        'dst'               => $dstDir,
+        'git'               => rrbbGetGitRepoMeta($srcDir),
+        'candidates'        => $candidates,
+        'pending'           => $pending,
+        'obsolete'          => $obsolete,
+        'rejected'          => $rejected,
+        'total_files'       => count($candidates),
     ];
 }
 
@@ -629,11 +700,12 @@ function rrbbExecuteDeploy(
     bool $cleanObsolete,
     bool $forceAll = false,
     ?string $baseDir = null,
-    ?array $hooks = null
+    ?array $hooks = null,
+    ?string $sourcePreference = null
 ): array {
-    $plan = rrbbInspectDeployStatus($baseDir);
+    $plan = rrbbInspectDeployStatus($baseDir, $sourcePreference);
     if (!$plan['available']) {
-        throw new RuntimeException("No se encontró el directorio del repositorio en {$plan['src']}. Verificá que el clon de Ferozo esté en /public_html/github.");
+        throw new RuntimeException("No se encontró el directorio del repositorio en {$plan['src']}. Verificá que el clon de Ferozo esté en /public_html/github o /public_html/rdi.");
     }
 
     $srcReal = realpath($plan['src']);

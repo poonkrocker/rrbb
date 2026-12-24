@@ -317,18 +317,26 @@ if (!empty($byDateMap)) {
     .badge-win{display:inline-block;padding:2px 7px;border-radius:99px;font-size:.7rem;font-weight:700;background:var(--oro);color:var(--marron)}
     .badge-staff{display:inline-block;padding:2px 7px;border-radius:99px;font-size:.7rem;font-weight:700;background:var(--rojo);color:#fff}
 </style>
+<link rel="stylesheet" href="admin.css?v=1">
 </head>
-<body>
-    <div class="topbar">
-        <h1>🍕 Estadísticas «Armá tu pizza» (Archivo)</h1>
-        <nav>
-            <a href="cumple/admin/panel.php">⚙️ Moderación y Exportador de Pizzas</a>
-            <a href="cumple/api.php?action=admin-csv">⬇ Exportar Participantes CSV</a>
-            <a href="panel.php">← Volver al Panel Principal</a>
-        </nav>
-    </div>
+<body class="rrbb-admin-body rrbb-admin-stats">
+    <?php
+    $admin_nav_section = 'stats';
+    $admin_nav_sub     = 'concurso';
+    $admin_nav_actions = [
+        ['href' => 'cumple/admin/panel.php', 'label' => '⚙️ Moderación'],
+        ['href' => 'cumple/api.php?action=admin-csv', 'label' => '⬇ Exportar CSV', 'class' => 'rrbb-sub-btn--green'],
+    ];
+    include __DIR__ . '/_admin_header.php';
+    ?>
 
     <div class="wrap">
+        <div class="rrbb-page-head">
+            <div>
+                <h1>Archivo «Armá tu pizza»</h1>
+                <p class="rrbb-page-head__sub">Estadísticas históricas de combinaciones, votos e ingredientes del concurso interactivo.</p>
+            </div>
+        </div>
         <div class="disclaimer">
             Archivo de análisis del editor interactivo <b>«Armá tu pizza»</b>. Lee las pizzas guardadas en <code><?php echo htmlspecialchars($folderKey); ?>/data/pizzas</code> y traduce cada ingrediente desde <code>ingredients.json</code>. Por defecto muestra <b>todo el historial</b> del concurso.
         </div>

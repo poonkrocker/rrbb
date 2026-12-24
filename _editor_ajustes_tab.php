@@ -661,33 +661,57 @@ $__pl_combos_linked = is_array($pizzalog_combo_map ?? null) ? count($pizzalog_co
 </details>
 
 <!-- 4. PUBLICAR DESDE GITHUB A PRODUCCIÓN (SIN FTP) -->
-<?php if ($deploy_status['available']):
-    $pendingCount = count($deploy_status['pending']);
-    $obsCount     = count($deploy_status['obsolete']);
-    $hasWork      = ($pendingCount > 0 || $obsCount > 0);
+<?php if (!empty($deploy_status['available'])):
+    $pendingCount    = count($deploy_status['pending']);
+    $obsCount        = count($deploy_status['obsolete']);
+    $hasWork         = ($pendingCount > 0 || $obsCount > 0);
+    $__depSrcKey     = (string)($deploy_status['source_key'] ?? 'github');
+    $__depSrcLabel   = (string)($deploy_status['source_label'] ?? ('/' . $__depSrcKey));
+    $__depAvailSrcs  = is_array($deploy_status['available_sources'] ?? null) ? $deploy_status['available_sources'] : [];
+    $__depBranch     = trim((string)($deploy_status['git']['branch'] ?? ''));
+    $__depRunningLbl = !empty($deploy_status['in_rdi'])
+        ? '/rdi/editor.php'
+        : (!empty($deploy_status['in_github']) ? '/github/editor.php' : '');
 ?>
-<details class="ae-details">
+<details class="ae-details" <?php echo $hasWork ? 'open' : ''; ?>>
     <summary>
         <span class="ae-sum-wrap">
             🚀 Publicar desde GitHub a Producción (Sin FTP)
             <?php if ($pendingCount > 0): ?>
                 <span class="deploy-summary-badge"><?php echo $pendingCount; ?> cambio(s)</span>
+            <?php elseif ($obsCount > 0): ?>
+                <span class="deploy-summary-badge"><?php echo $obsCount; ?> obsoleto(s)</span>
             <?php else: ?>
                 <span class="deploy-summary-badge ok">Al día</span>
             <?php endif; ?>
         </span>
     </summary>
     <div class="ae-details-body" style="background:<?php echo $hasWork ? '#fffbf2' : '#f8fbff'; ?>;">
+    <?php if (count($__depAvailSrcs) > 1): ?>
+        <div class="deploy-source-switch" role="navigation" aria-label="Origen de publicación">
+            <span class="deploy-source-lbl">Origen:</span>
+            <?php foreach ($__depAvailSrcs as $__sk => $__sp):
+                $__isCurSrc = ($__sk === $__depSrcKey);
+            ?>
+                <a href="editor.php?tab=ajustes&amp;deploy_src=<?php echo urlencode((string)$__sk); ?>"
+                   class="deploy-src-pill<?php echo $__isCurSrc ? ' is-active' : ''; ?>"
+                   <?php echo $__isCurSrc ? 'aria-current="page"' : ''; ?>>
+                    /<?php echo htmlspecialchars((string)$__sk, ENT_QUOTES, 'UTF-8'); ?>
+                </a>
+            <?php endforeach; ?>
+        </div>
+    <?php endif; ?>
     <div class="deploy-meta">
-        <?php if ($deploy_status['in_github']): ?>
-            <strong>Estás en el editor de pruebas (<code>/github/editor.php</code>).</strong> Al publicar, también se actualizará <code>arrabbiata.com.ar/editor.php</code>.<br>
+        <?php if ($__depRunningLbl !== ''): ?>
+            <strong>Estás en el editor de pruebas (<code><?php echo htmlspecialchars($__depRunningLbl, ENT_QUOTES, 'UTF-8'); ?></code>).</strong> Al publicar desde <code><?php echo htmlspecialchars($__depSrcLabel, ENT_QUOTES, 'UTF-8'); ?></code>, también se actualizará <code>arrabbiata.com.ar/editor.php</code>.<br>
         <?php endif; ?>
-        Origen: <code><?php echo htmlspecialchars($deploy_status['src'], ENT_QUOTES, 'UTF-8'); ?></code> &rarr;
-        Destino: <code><?php echo htmlspecialchars($deploy_status['dst'], ENT_QUOTES, 'UTF-8'); ?></code>
+        Origen: <code><?php echo htmlspecialchars((string)$deploy_status['src'], ENT_QUOTES, 'UTF-8'); ?></code> &rarr;
+        Destino: <code><?php echo htmlspecialchars((string)$deploy_status['dst'], ENT_QUOTES, 'UTF-8'); ?></code>
         <?php if (!empty($deploy_status['git']['hash'])): ?>
-            <br>Última versión en <code>/github</code>: <strong><code><?php echo htmlspecialchars($deploy_status['git']['hash'], ENT_QUOTES, 'UTF-8'); ?></code></strong>
-            <?php if (!empty($deploy_status['git']['date'])): ?>(<?php echo htmlspecialchars($deploy_status['git']['date'], ENT_QUOTES, 'UTF-8'); ?>)<?php endif; ?>
-            <?php if (!empty($deploy_status['git']['msg'])): ?> — <em><?php echo htmlspecialchars($deploy_status['git']['msg'], ENT_QUOTES, 'UTF-8'); ?></em><?php endif; ?>
+            <br>Última versión en <code><?php echo htmlspecialchars($__depSrcLabel, ENT_QUOTES, 'UTF-8'); ?></code><?php if ($__depBranch !== ''): ?> (rama <strong><code><?php echo htmlspecialchars($__depBranch, ENT_QUOTES, 'UTF-8'); ?></code></strong>)<?php endif; ?>:
+            <strong><code><?php echo htmlspecialchars((string)$deploy_status['git']['hash'], ENT_QUOTES, 'UTF-8'); ?></code></strong>
+            <?php if (!empty($deploy_status['git']['date'])): ?>(<?php echo htmlspecialchars((string)$deploy_status['git']['date'], ENT_QUOTES, 'UTF-8'); ?>)<?php endif; ?>
+            <?php if (!empty($deploy_status['git']['msg'])): ?> — <em><?php echo htmlspecialchars((string)$deploy_status['git']['msg'], ENT_QUOTES, 'UTF-8'); ?></em><?php endif; ?>
         <?php endif; ?>
     </div>
 
@@ -695,14 +719,14 @@ $__pl_combos_linked = is_array($pizzalog_combo_map ?? null) ? count($pizzalog_co
         <p style="font-size:0.9rem;font-weight:700;color:#92400e;">Hay <?php echo $pendingCount; ?> archivo(s) con cambios listos para pasar a producción:</p>
         <div class="deploy-pill-list">
             <?php foreach ($deploy_status['pending'] as $pf): ?>
-                <span class="deploy-pill <?php echo htmlspecialchars($pf['status'], ENT_QUOTES, 'UTF-8'); ?>">
-                    <?php echo ($pf['status'] === 'nuevo' ? '+ ' : '↻ ') . htmlspecialchars($pf['file'], ENT_QUOTES, 'UTF-8'); ?>
+                <span class="deploy-pill <?php echo htmlspecialchars((string)$pf['status'], ENT_QUOTES, 'UTF-8'); ?>">
+                    <?php echo ($pf['status'] === 'nuevo' ? '+ ' : '↻ ') . htmlspecialchars((string)$pf['file'], ENT_QUOTES, 'UTF-8'); ?>
                 </span>
             <?php endforeach; ?>
         </div>
     <?php else: ?>
         <p style="font-size:0.92rem;font-weight:700;color:#166534;margin-bottom:8px;">
-            ✓ Producción (<code>public_html</code>, <code>/carta</code> y <code>/tienda</code>) está 100% al día con <code>/github</code> (<?php echo (int)$deploy_status['total_files']; ?> archivos verificados).
+            ✓ Producción (<code>public_html</code>, <code>/carta</code> y <code>/tienda</code>) está 100% al día con <code><?php echo htmlspecialchars($__depSrcLabel, ENT_QUOTES, 'UTF-8'); ?></code> (<?php echo (int)$deploy_status['total_files']; ?> archivos verificados).
         </p>
     <?php endif; ?>
 
@@ -710,7 +734,7 @@ $__pl_combos_linked = is_array($pizzalog_combo_map ?? null) ? count($pizzalog_co
         <p style="font-size:0.86rem;font-weight:700;color:#991b1b;margin-top:6px;">Archivos viejos / inseguros detectados en producción:</p>
         <div class="deploy-pill-list">
             <?php foreach ($deploy_status['obsolete'] as $of): ?>
-                <span class="deploy-pill obs">🗑 <?php echo htmlspecialchars($of, ENT_QUOTES, 'UTF-8'); ?></span>
+                <span class="deploy-pill obs">🗑 <?php echo htmlspecialchars((string)$of, ENT_QUOTES, 'UTF-8'); ?></span>
             <?php endforeach; ?>
         </div>
     <?php endif; ?>
@@ -719,15 +743,16 @@ $__pl_combos_linked = is_array($pizzalog_combo_map ?? null) ? count($pizzalog_co
         <p style="font-size:0.84rem;font-weight:700;color:#991b1b;margin-top:6px;">Archivos ignorados por seguridad (symlinks / rutas no permitidas):</p>
         <div class="deploy-pill-list">
             <?php foreach ($deploy_status['rejected'] as $rf): ?>
-                <span class="deploy-pill obs">⚠ <?php echo htmlspecialchars($rf, ENT_QUOTES, 'UTF-8'); ?></span>
+                <span class="deploy-pill obs">⚠ <?php echo htmlspecialchars((string)$rf, ENT_QUOTES, 'UTF-8'); ?></span>
             <?php endforeach; ?>
         </div>
     <?php endif; ?>
 
-    <form method="POST" action="editor.php?tab=ajustes" onsubmit="return confirm('¿Publicar ahora los archivos desde /github hacia public_html, /carta, /tienda, /api/marketing y /migrations? Se creará un snapshot previo en .deploy_backups/.');" style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-top:8px;">
+    <form method="POST" action="editor.php?tab=ajustes" onsubmit="return confirm('¿Publicar ahora los archivos desde <?php echo htmlspecialchars($__depSrcLabel, ENT_QUOTES, 'UTF-8'); ?> hacia public_html, /carta, /tienda, /api/marketing y /migrations? Se creará un snapshot previo en .deploy_backups/.');" style="display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-top:8px;">
         <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($__csrf, ENT_QUOTES, 'UTF-8'); ?>">
         <input type="hidden" name="action" value="deploy_from_github">
         <input type="hidden" name="active_tab" value="ajustes">
+        <input type="hidden" name="deploy_source" value="<?php echo htmlspecialchars($__depSrcKey, ENT_QUOTES, 'UTF-8'); ?>">
         <?php if ($pendingCount === 0 && $obsCount === 0): ?>
             <input type="hidden" name="force_all" value="1">
         <?php endif; ?>
@@ -739,7 +764,7 @@ $__pl_combos_linked = is_array($pizzalog_combo_map ?? null) ? count($pizzalog_co
         <?php endif; ?>
         <label class="ae-check" style="font-size:13px;">
             <input type="checkbox" name="confirm_deploy" value="1" required>
-            <span>Confirmo publicar desde <code>/github</code> generando snapshot de respaldo previo</span>
+            <span>Confirmo publicar desde <code><?php echo htmlspecialchars($__depSrcLabel, ENT_QUOTES, 'UTF-8'); ?></code> generando snapshot de respaldo previo</span>
         </label>
         <button type="submit" class="btn-deploy-now">
             <?php echo ($pendingCount > 0 || $obsCount > 0) ? '🚀 Publicar cambios a Producción ahora' : '🔄 Re-sincronizar todos los archivos'; ?>
@@ -774,6 +799,7 @@ $__pl_combos_linked = is_array($pizzalog_combo_map ?? null) ? count($pizzalog_co
     <?php if (!empty($deploy_audit_log)): ?>
         <div style="margin-top:16px;padding-top:14px;border-top:1px solid #e2e8f0;">
             <h4 style="margin:0 0 8px;font-size:13.5px;color:#0f172a;">Historial de publicaciones y recuperaciones</h4>
+            <div class="table-scroll" tabindex="0" role="region" aria-label="Historial de publicaciones y recuperaciones">
             <table class="ae-audit-table">
                 <thead>
                     <tr>
@@ -801,8 +827,27 @@ $__pl_combos_linked = is_array($pizzalog_combo_map ?? null) ? count($pizzalog_co
                     <?php endforeach; ?>
                 </tbody>
             </table>
+            </div>
         </div>
     <?php endif; ?>
+    </div>
+</details>
+<?php else: ?>
+<details class="ae-details">
+    <summary>
+        <span class="ae-sum-wrap">
+            🚀 Publicar desde GitHub a Producción (Sin FTP)
+            <span class="deploy-summary-badge">No detectado</span>
+        </span>
+    </summary>
+    <div class="ae-details-body">
+        <p class="ae-note" style="margin:0 0 6px;">
+            No se encontró un repositorio desplegable (ni <code>/github</code> ni <code>/rdi</code> con <code>index.php</code>) en las rutas verificadas:
+        </p>
+        <div class="deploy-meta" style="margin-bottom:0;">
+            Origen buscado: <code><?php echo htmlspecialchars((string)($deploy_status['src'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></code><br>
+            Destino buscado: <code><?php echo htmlspecialchars((string)($deploy_status['dst'] ?? ''), ENT_QUOTES, 'UTF-8'); ?></code>
+        </div>
     </div>
 </details>
 <?php endif; ?>

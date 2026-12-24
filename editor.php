@@ -247,8 +247,8 @@ $editor_today_ymd       = rrbbCurrentDateYmdCordoba();
 // menu_item_subproducts se gestiona de forma explícita y confirmada desde Ajustes.
 
 // ── Motor de Publicación 1-Click desde /github hacia public_html (implementado en _deploy_helpers.php) ───
-function resolveDeployPaths(?string $baseDir = null): array {
-    return rrbbResolveDeployPaths($baseDir);
+function resolveDeployPaths(?string $baseDir = null, ?string $sourcePreference = null): array {
+    return rrbbResolveDeployPaths($baseDir, $sourcePreference);
 }
 
 function getGitRepoMeta(string $srcDir): ?array {
@@ -259,8 +259,8 @@ function isDeployableRepoFile(string $filename): bool {
     return rrbbIsDeployableRepoFile($filename);
 }
 
-function inspectDeployStatus(?string $baseDir = null): array {
-    return rrbbInspectDeployStatus($baseDir);
+function inspectDeployStatus(?string $baseDir = null, ?string $sourcePreference = null): array {
+    return rrbbInspectDeployStatus($baseDir, $sourcePreference);
 }
 
 function executeDeployFromGithub(bool $cleanObsolete, bool $forceAll = false, ?PDO $db = null, ?array $cfg = null, ?string $baseDir = null): array {
@@ -2781,8 +2781,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             $deployAdmin = rrbbAuthorizeDeployAdmin($pdo, $_SESSION, isset($config) && is_array($config) ? $config : null);
             $cleanObs    = !empty($_POST['clean_obsolete']);
             $forceAll    = !empty($_POST['force_all']);
-            $res         = rrbbExecuteDeploy($pdo, $deployAdmin, $cleanObs, $forceAll);
-            $msgParts = ["¡Publicación completada por {$deployAdmin['admin_username']}! {$res['copied']} archivo(s) sincronizados (snapshot {$res['backup_id']})"];
+            $rawDepSrc   = (string)($_POST['deploy_source'] ?? '');
+            $depSrcPref  = in_array($rawDepSrc, ['github', 'rdi'], true) ? $rawDepSrc : null;
+            $res         = rrbbExecuteDeploy($pdo, $deployAdmin, $cleanObs, $forceAll, null, null, $depSrcPref);
+            $srcLbl      = $depSrcPref ? ('/' . $depSrcPref) : '/github';
+            $msgParts = ["¡Publicación completada desde {$srcLbl} por {$deployAdmin['admin_username']}! {$res['copied']} archivo(s) sincronizados (snapshot {$res['backup_id']})"];
             if ($res['deleted'] > 0) {
                 $msgParts[] = "{$res['deleted']} archivo(s) obsoleto(s) eliminado(s)";
             }
@@ -2927,7 +2930,10 @@ $meta_pixel_id       = getSetting($pdo, 'meta_pixel_id',       '313442609878673'
 $ga4_id              = getSetting($pdo, 'ga4_id',              '');
 $store_shipping_cost = getSetting($pdo, 'store_shipping_cost', '0');
 
-$deploy_status = inspectDeployStatus();
+$rawDeploySrc        = (string)($_POST['deploy_source'] ?? $_GET['deploy_src'] ?? '');
+$deploy_source_pref  = in_array($rawDeploySrc, ['github', 'rdi'], true) ? $rawDeploySrc : null;
+$deploy_status       = inspectDeployStatus(null, $deploy_source_pref);
+$deploy_pending_count = !empty($deploy_status['available']) ? count($deploy_status['pending'] ?? []) : 0;
 
 $mp_cfg              = rrbbGetMpConfig(isset($config) && is_array($config) ? $config : null);
 $mp_token_configured = $mp_cfg['is_ready'];
@@ -3079,7 +3085,8 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="robots" content="noindex, nofollow">
     <title>Editor de Menú - Pizzería Arrabbiata</title>
-    <link rel="icon" type="image/png" href="/favicon.png"/>
+    <link rel="icon" type="image/png" href="favicon.png"/>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&display=swap">
     <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/cropperjs@1.6.2/dist/cropper.min.css">
     <script src="https://cdn.jsdelivr.net/npm/cropperjs@1.6.2/dist/cropper.min.js"></script>
@@ -3124,7 +3131,6 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
             src: url('dk.woff2') format('woff2'), url('dk.woff') format('woff');
             font-weight: normal; font-style: normal;
         }
-        @import url('https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,500;0,9..40,700&display=swap');
 
         :root {
             --ocre: #D4B483; --ocre-d: #B8955A; --azul-elec: #1A5FBF;
@@ -3820,28 +3826,19 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
             .modal-form input, .modal-form select, .modal-form textarea { max-width: 100% !important; }
         }
     </style>
+    <link rel="stylesheet" href="admin.css?v=1">
 </head>
-<body>
-    <nav class="nav-menu">
-        <ul>
-            <li><a href="index.php#home" target="_blank">Ver Home</a></li>
-            <li><a href="carta/" target="_blank">Ver Carta</a></li>
-            <li><a href="tienda/" target="_blank">Ver Tienda</a></li>
-            <li><a href="panel.php">Estadísticas</a></li>
-            <li><a href="logout.php">Logout</a></li>
-        </ul>
-    </nav>
+<body class="rrbb-admin-body rrbb-admin-editor">
+    <?php
+    $admin_nav_section    = 'editor';
+    $admin_nav_sub        = $active_editor_tab;
+    $admin_nav_actions    = [];
+    $admin_deploy_pending = $deploy_pending_count ?? 0;
+    include __DIR__ . '/_admin_header.php';
+    ?>
 
     <section class="section">
         <div class="editor-container">
-            <div class="editor-tabs" role="tablist" aria-label="Secciones del editor">
-                <a href="editor.php?tab=carta" role="tab" aria-selected="<?php echo $active_editor_tab === 'carta' ? 'true' : 'false'; ?>" class="editor-tab<?php echo $active_editor_tab === 'carta' ? ' is-active' : ''; ?>">🍕 Carta</a>
-                <a href="editor.php?tab=combos" role="tab" aria-selected="<?php echo $active_editor_tab === 'combos' ? 'true' : 'false'; ?>" class="editor-tab<?php echo $active_editor_tab === 'combos' ? ' is-active' : ''; ?>">🎁 Combos</a>
-                <a href="editor.php?tab=ajustes" role="tab" aria-selected="<?php echo $active_editor_tab === 'ajustes' ? 'true' : 'false'; ?>" class="editor-tab<?php echo $active_editor_tab === 'ajustes' ? ' is-active' : ''; ?>">⚙️ Ajustes y Datos</a>
-                <a href="editor.php?tab=home" role="tab" aria-selected="<?php echo $active_editor_tab === 'home' ? 'true' : 'false'; ?>" class="editor-tab<?php echo $active_editor_tab === 'home' ? ' is-active' : ''; ?>">🏠 Home</a>
-                <a href="editor.php?tab=semanales" role="tab" aria-selected="<?php echo $active_editor_tab === 'semanales' ? 'true' : 'false'; ?>" class="editor-tab<?php echo $active_editor_tab === 'semanales' ? ' is-active' : ''; ?>">📅 Pizzas semana</a>
-            </div>
-
             <?php foreach ($errors as $error): ?>
                 <p class="error"><?php echo htmlspecialchars($error, ENT_QUOTES, 'UTF-8'); ?></p>
             <?php endforeach; ?>
@@ -3858,7 +3855,12 @@ $evalCardVeg = static function (array $it, string $catName, bool $isArch) use ($
             <?php elseif ($active_editor_tab === 'ajustes'): ?>
                 <?php include __DIR__ . '/_editor_ajustes_tab.php'; ?>
             <?php else: ?>
-            <h2>Editor de Menú</h2>
+            <div class="rrbb-page-head">
+                <div>
+                    <h2>Editor de Carta y Tienda</h2>
+                    <p class="rrbb-page-head__sub">Gestioná horarios, categorías, precios, visibilidad y productos desde un solo lugar.</p>
+                </div>
+            </div>
 
             <!-- 1. Horarios de Atención (un solo paso con cruce de medianoche) -->
             <details>
